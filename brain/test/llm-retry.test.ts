@@ -113,8 +113,11 @@ describe('重试、用量回调、测试连接', () => {
     await watched.generate(REQ)
     await watched.generate({ ...REQ, minTimeoutMs: 20 * 60_000 })
     assert.equal(seen[0], undefined)
-    const usual = (globalThis as unknown as Record<symbol, object>)[Symbol.for('undici.globalDispatcher.1')]!
-    assert.ok(typeof seen[1] === 'object' && seen[1] !== null && seen[1] !== usual && seen[1].constructor === usual.constructor, 'a dispatcher of its own, of the same kind as the global one')
+    // 是它自己的一个连接器（能发请求：上面那次调用就是经它发出去并拿到回答的），不是全局的那个。
+    // 全局的挂在哪个 symbol 上随 Node 的版本变（见 http.ts），这里两处都排除
+    const globals = globalThis as unknown as Record<symbol, object | undefined>
+    const usual = [globals[Symbol.for('undici.globalDispatcher.2')], globals[Symbol.for('undici.globalDispatcher.1')]]
+    assert.ok(typeof seen[1] === 'object' && seen[1] !== null && !usual.includes(seen[1]) && typeof (seen[1] as { dispatch?: unknown }).dispatch === 'function', 'a dispatcher of its own, not the global one')
   })
 
   it('每次成功的调用都把用量交给回调；失败的尝试不计', async () => {

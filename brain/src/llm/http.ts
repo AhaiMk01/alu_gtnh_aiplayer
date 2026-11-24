@@ -26,19 +26,30 @@ let patient: object | null | undefined
 export function patientDispatcher(): object | undefined {
   if (patient === undefined) {
     patient = null
-    try {
-      const key = Symbol.for('undici.globalDispatcher.1')
-      const globals = globalThis as unknown as Record<symbol, { constructor?: new (opts: Record<string, unknown>) => object } | undefined>
-      // 进程里还没用过 fetch 时全局的连接器还没建：发一个不出门的请求让它建出来
-      if (globals[key] === undefined) void fetch('data:,').catch(() => {})
-      const Agent = globals[key]?.constructor
-      if (typeof Agent === 'function') patient = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
-    } catch {
-      patient = null
+    const globals = globalThis as unknown as Record<symbol, { constructor?: new (opts: Record<string, unknown>) => { dispatch?: unknown } } | undefined>
+    // 进程里还没用过 fetch 时全局的连接器还没建：发一个不出门的请求让它建出来
+    if (GLOBAL_DISPATCHER_KEYS.every((key) => globals[Symbol.for(key)] === undefined)) void fetch('data:,').catch(() => {})
+    for (const key of GLOBAL_DISPATCHER_KEYS) {
+      const Agent = globals[Symbol.for(key)]?.constructor
+      if (typeof Agent !== 'function') continue
+      try {
+        const made = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
+        if (typeof made.dispatch !== 'function') continue
+        patient = made
+        break
+      } catch {
+        // 这个 symbol 上挂的不是能照着新建的那种（Node 26 的 .1 是一层包装）：看下一个
+      }
     }
   }
   return patient ?? undefined
 }
+
+/**
+ * Node 把全局的 undici 连接器挂在这几个 symbol 上，新的在前：Node 26 起真正的连接器在 .2，.1 上是给老代码看的一层包装，
+ * 照它的类新建不出连接器；更早的 Node 只有 .1。
+ */
+const GLOBAL_DISPATCHER_KEYS = ['undici.globalDispatcher.2', 'undici.globalDispatcher.1']
 
 export interface PostJsonOptions {
   fetch?: typeof fetch | undefined
