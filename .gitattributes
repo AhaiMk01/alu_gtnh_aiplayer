@@ -1,3 +1,7 @@
+# Check text files out with LF on every platform. The brain reads its manuals, vendored planner sources and test
+# fixtures byte for byte (first-line summaries, recorded hashes), so a CRLF checkout on Windows changes behaviour.
+* text=auto eol=lf
+
 # Keep vendored source bytes identical to their recorded hashes, including upstream whitespace.
 brain/vendor/gtnh-planner/** linguist-vendored whitespace=-blank-at-eol,-blank-at-eof
 brain/vendor/gtnh-planner/dist/** linguist-generated
