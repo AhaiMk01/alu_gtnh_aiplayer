@@ -33,7 +33,7 @@ import { recentChat, report, stopWork, tellWorker, workerStatus } from './lines.
 import { readGuide } from './guide.ts'
 import { readLog } from './log.ts'
 import { listManuals, readManual, writeManual } from './manuals.ts'
-import { forget, remember, setReminder } from './memory.ts'
+import { forget, recall, remember, setReminder } from './memory.ts'
 import { baseMethods, setBaseMethod } from './methods.ts'
 import { todo } from './todo.ts'
 import {
@@ -107,21 +107,15 @@ export const WORK_TOOLS: readonly Tool[] = [
   followPlayer,
   goHome,
   runCommand,
-  flattenArea,
-  clearArea,
-  fillArea,
   digBlocks,
   placeBlocks,
   listDesigns,
-  buildBlueprint,
   runProgramTool,
   startRoutine,
   routineStatus,
   stopRoutine,
   viewImage,
   viewDraft,
-  publishDraft,
-  deleteDraft,
   depositItems,
   withdrawItems,
   collectItems,
@@ -131,8 +125,6 @@ export const WORK_TOOLS: readonly Tool[] = [
   clickSlot,
   useControl,
   closeScreen,
-  pressKey,
-  holdKeys,
   findItem,
   findRecipes,
   findInStorage,
@@ -146,6 +138,7 @@ export const WORK_TOOLS: readonly Tool[] = [
   taskStatus,
   cancelTask,
   remember,
+  recall,
   forget,
   setReminder,
   baseMethods,
@@ -190,6 +183,7 @@ export const TALK_TOOLS: readonly Tool[] = [
   readGuide,
   taskStatus,
   remember,
+  recall,
   forget,
   setReminder,
   baseMethods,
@@ -204,7 +198,7 @@ export const TALK_TOOLS: readonly Tool[] = [
 /**
  * 子思维的工具：对话线所有只查不改的（世界、箱子库存、配方、任务书、指南、手册、看图、基地的做法、身体的任务和干活线的现状）、
  * run_program（程序里也只能查；画图纸草稿也在这里）和意见簿（给维护的人报工具的问题，不是她的记忆；工具出问题时手里有调用记录的是它）。
- * 没有的：说话、交事和叫停、再派子思维、记忆、提醒、基地的做法的记和改、工作清单、写手册，和任何会动身体的、发布或删草稿的。
+ * 记忆它只能读（recall）。没有的：说话、交事和叫停、再派子思维、记和忘记忆、提醒、基地的做法的记和改、工作清单、写手册，和任何会动身体的、发布或删草稿的。
  * 写成一份明写的清单而不是“对话线的减去几个”：对话线以后多一个会改东西的工具，不会惄悄到它这里。
  */
 export const HELPER_TOOLS: readonly Tool[] = [
@@ -229,6 +223,7 @@ export const HELPER_TOOLS: readonly Tool[] = [
   getQuest,
   readGuide,
   taskStatus,
+  recall,
   baseMethods,
   listManuals,
   readManual,
@@ -263,6 +258,15 @@ export const LIBRARY_TOOLS: readonly Tool[] = [
   checkStructure,
   totalMaterials,
   productionPlan,
+  // 低频地形/图纸/按键动作工具：不占每轮 WORK_TOOLS 清单底噪，保留在库索引中且干活线可直接按名调用或在例程中调用
+  { ...flattenArea, brief: '{x1,z1,x2,z2,y,...}: flatten terrain to y -> task' },
+  { ...clearArea, brief: '{x1,y1,z1,x2,y2,z2,...}: clear blocks in region -> task' },
+  { ...fillArea, brief: '{x1,y1,z1,x2,y2,z2,item,...}: fill region with block -> task' },
+  { ...buildBlueprint, brief: '{name,x,y,z,...}: build schematic blueprint -> task' },
+  { ...publishDraft, brief: '{draft,name}: publish design draft as schematic -> ok' },
+  { ...deleteDraft, brief: '{draft}: delete a design draft -> ok' },
+  { ...pressKey, brief: '{key}: tap a keybind once -> ok' },
+  { ...holdKeys, brief: '{keys,ms}: hold keybinds for ms -> ok' },
 ]
 
 /**
@@ -276,8 +280,18 @@ export function programTools(tools: readonly Tool[]): Tool[] {
   return [...tools, ...[...LIBRARY_TOOLS, ...LEGACY_TOOLS].filter((hidden) => !tools.some((t) => t.name === hidden.name))]
 }
 
-/** 库函数里会开任务的：不是“只看不动”，run_program 里调不了，只能在例程里调。 */
-const LIBRARY_TASKS: readonly string[] = [haulItems.name]
+/** 库函数里会开任务或改游戏/草稿状态的：不是“只看不动”，run_program 里调不了，只能在干活线直接调或在例程里调。 */
+const LIBRARY_TASKS: readonly string[] = [
+  haulItems.name,
+  flattenArea.name,
+  clearArea.name,
+  fillArea.name,
+  buildBlueprint.name,
+  publishDraft.name,
+  deleteDraft.name,
+  pressKey.name,
+  holdKeys.name,
+]
 
 /**
  * 只看不动的：run_program 的程序里可以调（它在模型的这一轮里跑完，不能去开任务）。
@@ -303,6 +317,7 @@ export const QUERY_TOOLS: readonly string[] = [
   'get_quest',
   'read_guide',
   'task_status',
+  'recall',
   'base_methods',
   ...LIBRARY_TOOLS.map((t) => t.name).filter((name) => !LIBRARY_TASKS.includes(name)),
   // 旧名字里只查不动的

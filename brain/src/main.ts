@@ -119,7 +119,7 @@ async function main(): Promise<void> {
   const log = new ActivityLog(dataDir)
   // 它写的程序（例程、run_program）每次运行的全量记录：logs/runs/
   const runLogs = new RunLogStore(dataDir)
-  const memory = new MemoryStore(dataDir, () => config.get().bot.limits.memoryMaxChars)
+  const memory = new MemoryStore(dataDir, () => config.get().bot.limits.memoryMaxChars, () => config.get().bot.limits.memoryRecallMaxChars)
   // 手册：默认的随代码发布（brain/manuals），主人写的和改过的在数据目录里；同名时主人的盖住默认的
   const manuals = new ManualStore(path.join(BRAIN_ROOT, 'manuals'), path.join(dataDir, 'manuals'))
   // 两条线各有一份历史和状态（docs/TALK_WORK.md）。干活线沿用原来的文件名（history.json、agent-state.json）：
@@ -252,6 +252,8 @@ async function main(): Promise<void> {
     models: {
       talk: lineModel('talk'),
       work: lineModel('work'),
+      // 压缩历史复用对话线模型（通常是无思考的轻量档），避免用带思考的主模型烧大量 output
+      compact: lineModel('talk'),
       helper: {
         llm: () => helperLlm.client,
         name: () => {

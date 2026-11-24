@@ -38,7 +38,12 @@ const POINTING = { block: { x: 12, y: 64, z: 3 }, facing: 'north', lookingAt: { 
 
 /** 干活线第 n 次请求里“需要你处理的事”那一节（到下一节为止）。 */
 function todo(text: string): string {
-  return text.split('\n\n[')[0] ?? ''
+  return fromTodo(text).split('\n\n[')[0] ?? ''
+}
+
+/** 一轮开头那条消息从“需要你处理的事”起的部分（它前面可能有一块手册目录、基地的做法和记忆：全貌或变动）。 */
+function fromTodo(text: string): string {
+  return text.slice(Math.max(0, text.indexOf('[需要你处理的事]')))
 }
 
 describe('对话线说话：写的字只给主人在面板上看，在游戏里说话用 say、whisper', () => {
@@ -785,7 +790,7 @@ describe('干活线还在干的时候留下的话', () => {
     const asked = h.talk.lastUserText(2)
     assert.match(
       asked,
-      /\n干活线：还在干，这会儿没有在想——在等它自己开的任务结束。任务一结束（做完、失败或被取消）它自己会被叫醒接着做，不需要提醒。\n {2}它开的任务 t1（withdraw）：在跑，进度 3\/8，已经跑了 1[23] 秒。\n {2}它最近一次送来的（还在干，中途留下的话，\d+ 秒前）：正在从箱子取 8 个铁粉；取到后会放回 3 个\n\n\[谁在跟你说话\] /,
+      /\n干活线：还在干，这会儿没有在想——在等它自己开的任务结束。任务一结束（做完、失败或被取消）它自己会被叫醒接着做，不需要提醒。\n {2}它开的任务 t1（withdraw）：在跑，进度 3\/8，已经跑了 1[23] 秒。\n {2}它最近一次送来的（还在干，中途留下的话，\d+ 秒前）：正在从箱子取 8 个铁粉；取到后会放回 3 个\n\n[\s\S]*\[谁在跟你说话\] /,
     )
     assert.match(asked.slice(asked.indexOf('[最近发生的事')), /干活线还在干（在等它开的任务结束：t1（withdraw）），这是它中途留下的话：正在从箱子取 8 个铁粉；取到后会放回 3 个/)
     assert.equal(todo(asked).includes('干活线'), false)
@@ -1215,7 +1220,7 @@ describe('有人进服', () => {
     h.agent.handleBridgeEvent({ seq: 1, time, event: 'player.join', data: { player, uuid: `u-${player}`, ...(isBot ? { isBot: true } : {}) } })
   const leave = (h: AgentHarness, player: string, time: number): void => h.agent.handleBridgeEvent({ seq: 1, time, event: 'player.leave', data: { player, uuid: `u-${player}` } })
   /** 对话线被叫醒的那几轮里“需要你处理的事”那一节。 */
-  const woken = (h: AgentHarness): string[] => h.talk.requests.map((_, n) => h.talk.lastUserText(n).split('[最近发生的事')[0]!.split('[当前状态]')[0]!)
+  const woken = (h: AgentHarness): string[] => h.talk.requests.map((_, n) => fromTodo(h.talk.lastUserText(n)).split('[最近发生的事')[0]!.split('[当前状态]')[0]!)
 
   it('真人进服叫醒对话线一次（事件只写事实：谁进来了、距他上次离开多久、他上次说话是多久以前）；别的 bot 进服、有人离开只作背景；同一个人 10 分钟内再进服只作背景，过了 10 分钟再叫醒', async (t) => {
     const clock = { now: Date.now() }

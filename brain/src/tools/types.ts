@@ -10,6 +10,7 @@ import type { LogPage, LogQuery } from '../store/activity-log.ts'
 import type { FeedbackInput } from '../store/feedback.ts'
 import type { ChatLine } from '../store/chat-log.ts'
 import type { Manual } from '../store/manuals.ts'
+import type { MemoryHit, MemoryNote } from '../store/memory.ts'
 import type { QuestProgressCache } from './quest-progress.ts'
 import type { SurroundingsCache } from './recipe-book.ts'
 import type { ObjectSchema } from './schema.ts'
@@ -53,9 +54,14 @@ export interface ManualAccess {
 
 /** 工具需要的记忆接口（store/memory.ts 的 MemoryStore 满足）。 */
 export interface MemoryAccess {
-  set(key: string, text: string): void
+  /** pinned：常驻（全文一直在眼前）还是按需（只列键和开头）。不给：已有的留在原来那一档，新的算常驻。 */
+  set(key: string, text: string, opts?: { pinned?: boolean }): void
   delete(key: string): boolean
-  totalChars(): number
+  get(key: string): MemoryNote | undefined
+  list(): MemoryNote[]
+  /** 按词找（每个词都要在键或正文里）；没有词是全部。 */
+  search(query: string): MemoryHit[]
+  totalChars(pinned?: boolean): number
 }
 
 /** 工具需要的意见簿接口。提交时的现场（这一轮的指令、最近的工具调用……）由上层附上。 */

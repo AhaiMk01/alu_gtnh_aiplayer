@@ -9,7 +9,7 @@ import { ConfigStore, maskSecret, overridesFromEnv } from '../src/store/config.t
 import { ensureDir } from '../src/store/files.ts'
 import { HistoryStore } from '../src/store/history.ts'
 import { MANUAL_BODY_MAX_CHARS, MANUAL_SUMMARY_MAX_CHARS, ManualError, ManualStore } from '../src/store/manuals.ts'
-import { MemoryStore } from '../src/store/memory.ts'
+import { MEMORY_INDEX_MAX_CHARS, MemoryStore } from '../src/store/memory.ts'
 import type { Reminder } from '../src/store/reminders.ts'
 import { ReminderStore } from '../src/store/reminders.ts'
 import { UsageStore } from '../src/store/usage.ts'
@@ -284,7 +284,64 @@ describe('记忆、历史、用量', () => {
     a.set('home:base', 'y'.repeat(40))
     const b = new MemoryStore(tmp.dir, () => 50)
     assert.deepEqual(b.list().map((n) => [n.key, n.text]), [['home:base', 'y'.repeat(40)]])
-    assert.equal(b.render(), `- home:base: ${'y'.repeat(40)}`)
+    assert.equal(b.render(), `常驻的（全文都在这里）：\n- home:base: ${'y'.repeat(40)}`)
+  })
+
+  it('记忆分两档：常驻的全文给模型看、合计上限小；按需的只给键和开头、另有一个大上限；哪一档记在文件里，分档之前记下的都算常驻', (t) => {
+    const tmp = tmpDir()
+    t.after(tmp.cleanup)
+    // 分两档之前留下的文件：没有 pinned
+    fs.writeFileSync(path.join(tmp.dir, 'memory.json'), JSON.stringify({ notes: { 主人的习惯: { text: '动接着管道的容器之前先问', updatedAt: 1 } } }))
+    const a = new MemoryStore(tmp.dir, () => 60, () => 400)
+    assert.equal(a.get('主人的习惯')?.pinned, true)
+    // 常驻的那一档满了，按需的照样记得下
+    assert.throws(() => a.set('规矩', 'x'.repeat(60), { pinned: true }), /memory is full: the notes kept always in view would be \d+ characters, over their limit of 60; .*always: false/)
+    const long = `主仓库在 (100,64,200)，${'南边那排压缩箱子放矿，'.repeat(8)}抽屉矩阵在二楼`
+    a.set('home:base', long, { pinned: false, now: 2 })
+    a.set('home:mine', '(10,12,-4) 矿洞口', { pinned: false, now: 3 })
+    assert.throws(() => a.set('太长', 'y'.repeat(400), { pinned: false }), /memory is full: the on-demand notes would be \d+ characters, over their limit of 400/)
+    // 不说哪一档：已有的留在原来那一档，新的算常驻
+    a.set('home:mine', '(10,12,-4) 矿洞口，有梯子', { now: 4 })
+    assert.equal(a.get('home:mine')?.pinned, false)
+    a.set('job', '平地', { now: 5 })
+    assert.equal(a.get('job')?.pinned, true)
+    assert.equal(a.totalChars(true), '主人的习惯'.length + '动接着管道的容器之前先问'.length + 'job'.length + '平地'.length)
+
+    const b = new MemoryStore(tmp.dir, () => 60, () => 400)
+    assert.deepEqual(b.list().map((n) => [n.key, n.pinned]), [['home:base', false], ['home:mine', false], ['job', true], ['主人的习惯', true]]) // prettier-ignore
+    assert.equal(
+      b.render(),
+      [
+        '常驻的（全文都在这里）：',
+        '- job: 平地',
+        '- 主人的习惯: 动接着管道的容器之前先问',
+        '按需的（这里只有键和开头；recall 按键读全文、按词找）：',
+        `- home:base: ${long.slice(0, 40)}…`,
+        '- home:mine: (10,12,-4) 矿洞口，有梯子',
+      ].join('\n'),
+    )
+    // 按词找：每个词都要在键或正文里；词都在键里的在前
+    assert.deepEqual(b.search('home').map((h) => [h.note.key, h.inKey]), [['home:mine', true], ['home:base', true]]) // prettier-ignore
+    assert.deepEqual(b.search('抽屉 仓库').map((h) => h.note.key), ['home:base']) // prettier-ignore
+    assert.deepEqual(b.search('矿').map((h) => h.note.key), ['home:mine', 'home:base'])
+    assert.deepEqual(b.search('没有这个词'), [])
+  })
+
+  it('按需的记忆太多、键和开头那几行放不下时：最近改过的照常列，其余的只说各个前缀下有几条、怎么看', (t) => {
+    const tmp = tmpDir()
+    t.after(tmp.cleanup)
+    const m = new MemoryStore(tmp.dir, () => 4000)
+    for (let i = 0; i < 60; i++) m.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { pinned: false, now: 100 + i })
+    for (let i = 0; i < 5; i++) m.set(`杂项${i}`, '零碎的一条', { pinned: false, now: i })
+    const text = m.render()
+    const listed = text.split('\n').filter((l) => l.startsWith('- '))
+    assert.ok(listed.length < 65 && listed.length > 20, `${listed.length} listed`)
+    assert.ok(listed.join('\n').length <= MEMORY_INDEX_MAX_CHARS)
+    // 列出来的是最近改过的（编号大的），按键排
+    assert.equal(listed.at(-1)!.startsWith('- home:59: '), true)
+    assert.equal(text.includes('- 杂项0'), false)
+    const rest = 65 - listed.length
+    assert.match(text, new RegExp(`\\n另有 ${rest} 条按需的这里放不下，没有列（列出来的是最近改过的）：home: 开头的 ${rest - 5} 条、键里没有冒号的 5 条。recall 不带参数列全部的键，带 query 按词找。$`))
   })
 
   it('历史重启后还在，轮的编号接着往下排', (t) => {

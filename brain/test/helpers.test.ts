@@ -84,7 +84,7 @@ describe('子思维：派出去、想完了交回', () => {
     // 它自己的上下文：子思维的提示词（带着她的记忆，只读）、子思维的清单、对话线写的任务
     const req = h.helper!.requests[0]!
     assert.match(req.system, HELPER_SYSTEM)
-    assert.match(req.system, /# 她的记忆（只读，两条线每一轮看到的就是这一份）\n.*主仓库在 \(100,64,200\)/)
+    assert.ok(req.system.endsWith('# 她的记忆（只读，派你出来这一刻的样子；按需的用 recall 读全文）\n常驻的（全文都在这里）：\n- 仓库: 主仓库在 (100,64,200)'), req.system.slice(-200))
     assert.match(req.system, /base_methods 看全部，你这里只能看，要记、要改的写进交回的话里。/)
     assert.equal(req.system.includes('set_base_method'), false)
     const opening = req.messages[0]!.content[0]!
@@ -162,7 +162,7 @@ describe('子思维：只查不改', () => {
   const OFFERED = [
     'worker_status', 'get_status', 'look_around', 'scan_area', 'inspect_block', 'find_blocks', 'list_containers', 'get_player_position',
     'list_designs', 'run_program', 'view_draft', 'find_item', 'find_recipes', 'find_in_storage', 'find_machines', 'find_quests', 'get_quest',
-    'read_guide', 'task_status', 'base_methods', 'list_manuals', 'read_manual', 'report_problem',
+    'read_guide', 'task_status', 'recall', 'base_methods', 'list_manuals', 'read_manual', 'report_problem',
   ]
   const RECORDING = 'records something, and what gets kept is for the talk line (the part of you that sent you) to decide. Put what is worth keeping in what you hand back.'
   const TALKS = 'is the talk line\'s: you do not speak in the game, hand work to the worker or send helpers. What you write last goes back to the talk line, which decides what to say, to whom, and what to hand to the worker.'

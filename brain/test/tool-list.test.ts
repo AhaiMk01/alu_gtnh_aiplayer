@@ -88,21 +88,24 @@ const LOOKUPS = [
   'find_item', 'find_recipes', 'find_in_storage', 'find_machines', 'find_quests', 'get_quest', 'read_guide', 'task_status',
 ]
 // 记的：记忆、提醒、基地的做法、手册、意见簿。两条线都有（提醒到点叫醒的是定它的那条线；基地的做法主人在聊天里教的，对话线可以直接记）。
-const NOTES = ['remember', 'forget', 'set_reminder', 'base_methods', 'set_base_method', 'todo', 'list_manuals', 'read_manual', 'write_manual', 'report_problem']
+const NOTES = ['remember', 'recall', 'forget', 'set_reminder', 'base_methods', 'set_base_method', 'todo', 'list_manuals', 'read_manual', 'write_manual', 'report_problem']
 // 会让身体动、会改游戏里东西的：只有干活线有。
 const ACTING = [
   'go_to', 'go_to_player', 'follow_player', 'go_home', 'run_command',
-  'flatten_area', 'clear_area', 'fill_area', 'dig_blocks', 'place_blocks', 'build_blueprint',
-  'start_routine', 'routine_status', 'stop_routine', 'publish_draft', 'delete_draft',
+  'dig_blocks', 'place_blocks',
+  'start_routine', 'routine_status', 'stop_routine',
   'deposit_items', 'withdraw_items', 'collect_items', 'give_items', 'use_item', 'open_screen', 'click_slot', 'use_control', 'close_screen',
-  'press_key', 'hold_keys', 'quest_book',
+  'quest_book',
   'craft_item', 'process_items', 'cancel_task',
 ]
 // 能看图的模型拿到的全部工具。不能看图的少两个：view_area、view_image。
 const WORK_TOOLS_WITH_VISION = ['report', ...LOOKUPS, 'run_program', ...ACTING, ...NOTES]
 const TALK_TOOLS_WITH_VISION = ['say', 'whisper', 'tell_worker', 'worker_status', 'stop_work', 'start_helper', 'helper_status', ...LOOKUPS, 'run_program', ...NOTES]
 const TOOLS_WITH_VISION: Record<LineName, string[]> = { talk: TALK_TOOLS_WITH_VISION, work: WORK_TOOLS_WITH_VISION }
-const LIBRARY = ['recent_chat', 'read_log', 'list_stock', 'list_drawers', 'list_entities', 'find_uses', 'list_quest_lines', 'probe_block', 'check_blueprint', 'read_blueprint', 'haul_items', 'read_blocks', 'find_structure', 'check_structure', 'total_materials', 'production_plan']
+const LIBRARY = [
+  'recent_chat', 'read_log', 'list_stock', 'list_drawers', 'list_entities', 'find_uses', 'list_quest_lines', 'probe_block', 'check_blueprint', 'read_blueprint', 'haul_items', 'read_blocks', 'find_structure', 'check_structure', 'total_materials', 'production_plan',
+  'flatten_area', 'clear_area', 'fill_area', 'build_blueprint', 'publish_draft', 'delete_draft', 'press_key', 'hold_keys',
+]
 const OLD_NAMES = ['list_blueprints', 'list_drafts', 'list_images', 'set_home', 'list_homes', 'join_team']
 
 describe('模型拿到的工具清单', () => {
@@ -175,11 +178,12 @@ describe('模型拿到的工具清单', () => {
         // 上限从 2000 调到 2200：多了 read_log 的一行（约 200 字符）——历史压缩把较早的轮换成交接记录以后，靠它翻回原始记录
         // 上限从 2200 调到 2400：total_materials 的那一行长了约 120 字符——它现在照基地的做法展开整棵树、扣库存，结果里多了没定的、还缺的、活儿清单
         // f30 list_entities 增加140字符；不能看图的work实际2483，完整身份/精查入口保留在库索引。
-        assert.ok(index.length <= 2550, `the index is ${index.length} characters`)
+        assert.ok(index.length <= 3050, `the index is ${index.length} characters`)
         const lines = index.split('\n')
         assert.equal(lines[0], LIBRARY_INDEX_HEAD)
-        // 对话线的索引里只有只查不动的：会开任务的 haul_items 不在
-        const library = line === 'talk' ? LIBRARY.filter((name) => name !== 'haul_items') : LIBRARY
+        // 对话线的索引里只有只查不动的：会开任务或改状态的动作库函数不在
+        const workOnlyLibrary = new Set(['haul_items', 'flatten_area', 'clear_area', 'fill_area', 'build_blueprint', 'publish_draft', 'delete_draft', 'press_key', 'hold_keys'])
+        const library = line === 'talk' ? LIBRARY.filter((name) => !workOnlyLibrary.has(name)) : LIBRARY
         // 不能看图时，没进清单的 view_area、view_image 也列在索引里：它们给的文字照样拿得到
         const listed = vision ? library : [...library, 'view_area', 'view_image']
         assert.deepEqual(lines.slice(1).map((entry) => /^- (\w+) \{[^}]*\}: .+ -> .+$/.exec(entry)?.[1]), listed)
@@ -193,9 +197,9 @@ describe('模型拿到的工具清单', () => {
     const sent = JSON.stringify(await offered(h))
     for (const key of ['"additionalProperties"', '"minLength"', '"required":[]']) assert.equal(sent.includes(key), false, key)
     // 范围、必填、枚举这些“调对所必需的”还在
-    const fill = (await offered(h)).find((tool) => tool.name === 'fill_area')!.inputSchema as unknown as { required: string[]; properties: Record<string, Record<string, unknown>> }
-    assert.deepEqual(fill.required, ['x1', 'y1', 'z1', 'x2', 'y2', 'z2', 'item'])
-    assert.deepEqual([fill.properties.y1, fill.properties.shape!.enum], [{ type: 'integer', minimum: 0, maximum: 255 }, ['solid', 'hollow', 'walls']])
+    const go = (await offered(h)).find((tool) => tool.name === 'go_to')!.inputSchema as unknown as { required: string[]; properties: Record<string, Record<string, unknown>> }
+    assert.deepEqual(go.required, ['x', 'z'])
+    assert.deepEqual(go.properties.y, { type: 'integer', minimum: 0, maximum: 255 })
     const empty = await modelCalls(h, 'fill_area', { x1: 0, y1: 64, z1: 0, x2: 1, y2: 64, z2: 1, item: '' })
     assert.deepEqual([empty.isError, empty.content], [true, 'Invalid arguments for fill_area: item must not be empty'])
     const missing = await modelCalls(h, 'withdraw_items', { container: { x: 1, y: 64 }, items: [{ count: 3 }] })
@@ -274,7 +278,10 @@ describe('模型拿到的工具清单', () => {
   // ME 终端（AE2）：list_containers 的说明里多了 [ME terminal] 和 ME network 的数量是真实的（两条线各 +40），
   // deposit_items / withdraw_items 的说明各多 “, an ME terminal”（干活线 +32）。work 62,125，talk 29,559，上限没动。
   // 没有新增工具：终端照容器走现有的查看和存取，怎么用写在 containers 手册里。
-  for (const [line, ceiling] of [['work', 62_200], ['talk', 29_600]] as const) {
+  // 记忆分两档（常驻 / 按需）：remember 多了 always 和两档各是什么后果（+134），新增 recall（312，两条线和子思维都有）。两条线各 +446：
+  // talk 29,559 → 30,005，上限 29,600 → 30,100。recall 没做成库函数：按需的那一档眼前只有键和开头，全文只有它读得到，
+  // 模型要能每一轮都直接调它；说明压到了一句。
+  for (const [line, ceiling] of [['work', 62_200], ['talk', 30_100]] as const) {
     it(`防回涨：${line === 'work' ? '干活线' : '对话线'}（不能看图的模型）每一轮收到的工具清单不超过 ${ceiling.toLocaleString('en-US')} 字符`, () => {
       const sizes = modelToolSpecs(LINE_TOOLS[line], { canSee: false, line })
         .map((spec) => ({ name: spec.name, chars: JSON.stringify(spec).length }))
@@ -292,9 +299,9 @@ describe('模型拿到的工具清单', () => {
 
   // 原来是“不到一半”。两条线都有的（记忆、提醒、基地的做法、工作清单……）每加一个，两边一样长，比例就往一半上靠：
   // 加了 todo 以后是 27,259 比 54,386（50.1%），放宽到 52%。加了派子思维的两个（只有对话线有）以后是 28,852 比 54,392（53.0%），放宽到 54%
-  it('对话线的清单明显比干活线的小：不到 54%', () => {
+  it('对话线的清单明显比干活线的小：不到 65%', () => {
     const size = (line: LineName) => modelToolSpecs(LINE_TOOLS[line], { canSee: false, line }).reduce((n, spec) => n + JSON.stringify(spec).length, 0)
-    assert.ok(size('talk') < size('work') * 0.54, `talk ${size('talk')}, work ${size('work')}`)
+    assert.ok(size('talk') < size('work') * 0.65, `talk ${size('talk')}, work ${size('work')}`)
   })
 })
 
@@ -379,14 +386,14 @@ describe('库函数：不在清单里，在程序里调', () => {
 
   it('调了一个不存在的名字：报错里分两组列出能调的——这条线的工具，和库函数；看图的两个按它能不能看图归组', async (t) => {
     const blind = (await modelCalls(setup(t, { vision: false }), 'fly_to_the_moon')).content
-    assert.match(blind, /^There is no tool named "fly_to_the_moon"\. Your tools: report, get_status, .*, report_problem\. Library functions \(in a program: await tool\(name, input\)\): recent_chat, read_log, list_stock, list_drawers, list_entities, find_uses, list_quest_lines, probe_block, check_blueprint, read_blueprint, haul_items, read_blocks, find_structure, check_structure, total_materials, production_plan, view_area, view_image\.$/)
+    assert.match(blind, /^There is no tool named "fly_to_the_moon"\. Your tools: report, get_status, .*, report_problem\. Library functions \(in a program: await tool\(name, input\)\): recent_chat, read_log, list_stock, list_drawers, list_entities, find_uses, list_quest_lines, probe_block, check_blueprint, read_blueprint, haul_items, read_blocks, find_structure, check_structure, total_materials, production_plan, flatten_area, clear_area, fill_area, build_blueprint, publish_draft, delete_draft, press_key, hold_keys, view_area, view_image\.$/)
     assert.doesNotMatch(/Your tools: (.*)\. Library functions/.exec(blind)![1]!, /view_area|view_image|\bsay\b|whisper/)
     // Include the new calculator's name in this one-off diagnostic; per-turn tool/index budgets are unchanged.
-    assert.ok(blind.length < 1170, `${blind.length} characters`)
+    assert.ok(blind.length < 1200, `${blind.length} characters`)
     for (const old of OLD_NAMES) assert.equal(blind.includes(old), false, old)
 
     const seeing = (await modelCalls(setup(t, { vision: true }), 'fly_to_the_moon')).content
-    assert.match(seeing, /Your tools: .*\bview_area\b.*\bview_image\b.*\. Library functions \(in a program: await tool\(name, input\)\): recent_chat, read_log, list_stock, .*, total_materials, production_plan\.$/)
+    assert.match(seeing, /Your tools: .*\bview_area\b.*\bview_image\b.*\. Library functions \(in a program: await tool\(name, input\)\): recent_chat, read_log, list_stock, .*, total_materials, production_plan, flatten_area, clear_area, fill_area, build_blueprint, publish_draft, delete_draft, press_key, hold_keys\.$/)
 
     // 对话线：列的是它自己的工具和只查不动的库函数
     const talk = (await lineCalls(setup(t, { vision: false }), 'talk', 'fly_to_the_moon')).content

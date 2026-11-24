@@ -159,7 +159,9 @@ it('端到端：聊天 → 对话线应一声并交给干活线 → 干活线启
   assert.match(firstUser.content, /Steve 说：Alu 把 0,0 到 15,15 这块平到 64/)
   assert.match(firstUser.content, /Alu: online in overworld/)
   const workTools = (firstTurn.body.tools as { function: { name: string } }[]).map((x) => x.function.name)
-  assert.ok(workTools.includes('flatten_area') && workTools.includes('report') && !workTools.includes('say') && !workTools.includes('whisper') && !workTools.includes('tell_worker'), workTools.join(' '))
+  // 平地是库函数：不在每轮发的清单里（run_program 的说明里列着），它按名字直接调照常执行
+  assert.ok(workTools.includes('dig_blocks') && !workTools.includes('flatten_area') && workTools.includes('report') && !workTools.includes('say') && !workTools.includes('whisper') && !workTools.includes('tell_worker'), workTools.join(' '))
+  assert.match((firstTurn.body.tools as { function: { name: string; description: string } }[]).find((x) => x.function.name === 'run_program')!.function.description, /\n- flatten_area /)
   // 任务在跑，模型没有被再次调用
   assert.equal(bridge.bots.get('Alu')?.task?.type, 'flatten')
 
@@ -682,8 +684,9 @@ it('端到端：主人在面板写了一本手册，然后问“任务书下一�
   await waitFor('turn finished', () => llm.requests.length === 4, 10_000).catch((e) => assert.fail(`${e.message}${diag()}`))
   const seen = (n: number) => JSON.stringify(llm.requests[n]!.body.messages.at(-1))
 
-  // 提示词里只有手册目录：默认的和主人刚写的；正文没塞进去
-  const system = JSON.stringify(llm.requests[0]!.body.system)
+  // 给模型的只有手册目录：默认的和主人刚写的；正文没塞进去。目录不在 system 里，在头一轮开头那条消息里（和记忆、基地的做法一起，只追加）
+  const system = JSON.stringify(llm.requests[0]!.body.messages[0])
+  assert.equal(JSON.stringify(llm.requests[0]!.body.system).includes('# 手册'), false)
   assert.match(system, /# 手册/)
   assert.match(system, /- quests：[^\\]+/)
   assert.match(system, /- 基地布局（主人写的）：要在基地里找仓库、机器、工作台时看。/)
@@ -839,10 +842,10 @@ it('端到端：主人在面板传一张图，叫它做成像素画 → 它写�
   await waitFor('first turn finished', () => llm.requests.length === 3, 10_000).catch((e) => assert.fail(`${e.message}${diag()}`))
   const seen = (n: number) => JSON.stringify(llm.requests[n]!.body.messages.at(-1))
   // 提示词里指了路：手册目录里有 design
-  assert.match(JSON.stringify(llm.requests[0]!.body.messages[0]), /- design：[^\\]+/)
-  // 这两个名字都不在发给它的工具清单里
+  assert.match(JSON.stringify(llm.requests[0]!.body.messages), /- design：[^\\]+/)
+  // 这两个名字都不在发给它的工具清单里；照图纸盖的 build_blueprint 也是库函数，同样不在清单里、按名字调照常执行
   const offered = (llm.requests[0]!.body.tools as { function: { name: string } }[]).map((tool) => tool.function.name)
-  assert.deepEqual([offered.includes('list_images'), offered.includes('check_blueprint'), offered.includes('list_designs'), offered.includes('build_blueprint')], [false, false, true, true])
+  assert.deepEqual([offered.includes('list_images'), offered.includes('check_blueprint'), offered.includes('list_designs'), offered.includes('build_blueprint')], [false, false, true, false])
   assert.match(seen(1), /1 image\(s\) \(name: width×height in pixels\):\\n- heart: 3×3/)
   assert.match(seen(2), /Saved draft \\"heart-art\\": 3×3×1 \(x east-west × y up × z north-south\), 6 block\(s\) of 1 kind\(s\)\./)
   assert.match(seen(2), /- 6× minecraft:wool\/14 \\"红色羊毛\\"/)

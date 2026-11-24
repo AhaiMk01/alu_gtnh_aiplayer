@@ -6,7 +6,7 @@ import { buildTimeline } from './logmodel.js'
 import { api, bus } from './ui.js'
 
 /** 浏览器里最多留这么多条；再多就把最早的丢掉（还能往上翻回来）。 */
-const MAX_ENTRIES = 6000
+const MAX_ENTRIES = 500
 const PAGE = 300
 
 const byId = new Map()

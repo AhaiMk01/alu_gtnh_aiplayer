@@ -480,7 +480,8 @@ function compactionLog(h: ReturnType<typeof makeAgent>): string[] {
 describe('agent 跑久了以后的历史', () => {
   it('上下文超过阈值：较早的轮换成一份交接记录，最近两轮原样留着；之后发给模型的消息以这份记录开头，开头那句把事实写全；日志里交代了每一步', async (t) => {
     // 这一条看的是压成什么样、日志怎么写：开关关着，一轮结束时就地压（在后台写的见下面“在后台写交接记录”）
-    const h = makeAgent({ settings: { historyTokenThreshold: 6000, backgroundCompaction: false } })
+    // 阈值 6450：比各轮的经过多出来的四百多 token 是头一轮开头那段手册目录、基地的做法和记忆的全貌（一千三百多字，和这一轮一起在历史里）
+    const h = makeAgent({ settings: { historyTokenThreshold: 6450, backgroundCompaction: false } })
     t.after(h.cleanup)
     // 每一轮：扫一次地形（结果八百来 token）再结束。写记录的调用（不带工具）按标签回草稿和正文。
     h.game.handlers['world.scan'] = (p) => ({ x1: p.x1, z1: p.z1, x2: p.x2, z2: p.z2, heights: Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => 64)) })
@@ -518,14 +519,14 @@ describe('agent 跑久了以后的历史', () => {
     // 那句“状态快照已经拿掉了”是留给它自己看的，不给写记录的模型看
     assert.equal(shown.includes('状态快照已经从历史里拿掉了'), false)
     assert.match(shown, new RegExp(`\\n=== 第 ${ids[1]} 轮 ===\\n\\[它看到的\\] \\[需要你处理的事\\]\\n\\[[\\d:]+\\] 任务 t2（flatten）完成了。\\n\\[它调用工具\\] scan_area `))
-    assert.match(written[0]!.system, /上限 2700 字，/)
+    assert.match(written[0]!.system, /上限 2902 字，/)
     // 活动日志：先说为什么动、收拾了什么（历史从多少变成多少），再说换了哪几轮、记录多长、调了几次模型、上下文前后多大；草稿另记一条
     const log = h.log.recent(0, 500).filter((e) => e.agent === 'work' && e.kind === 'info' && /历史|交接记录/.test(e.text))
     assert.deepEqual(
       log.map((e) => e.text.replace(/\d+ (字符|token|秒)/g, 'N $1')),
       [
         '历史超过了阈值（上下文约 N token），先收拾最近 2 轮以外的：拿掉了 6 段旧的状态快照（每轮开头那段“当前状态”）。历史从 N 字符变成 N 字符。',
-        `收拾完还是太长，把较早的 6 轮（第 ${ids[0]} 轮到第 ${ids[5]} 轮）换成了交接记录（N 字符，上限 2700），写它调了 1 次模型、给它看了 N 字符、等了 N 秒。上下文从约 N token 变成约 N token。`,
+        `收拾完还是太长，把较早的 6 轮（第 ${ids[0]} 轮到第 ${ids[5]} 轮）换成了交接记录（N 字符，上限 2902），写它调了 1 次模型、给它看了 N 字符、等了 N 秒。上下文从约 N token 变成约 N token。`,
         '写交接记录前它打的草稿（不存进历史）。',
       ],
     )
@@ -541,12 +542,14 @@ describe('agent 跑久了以后的历史', () => {
   })
 
   it('旧轮里的状态快照拿掉就够了的时候：不调模型写记录；日志里记一条拿掉了多少；模型下一轮看到的旧轮里是那句说明，最近的状态还在', async (t) => {
-    // 一轮（一句话就结束的）连状态 160 多 token，其中状态占大半：1300 的阈值到第 8 轮超，拿掉前六轮的状态就回到阈值的七成以下
+    // 一轮（一句话就结束的）连状态 160 多 token，其中状态占大半；头一轮开头另有手册目录、基地的做法和记忆的全貌（四百多 token，不拿掉）：
+    // 2350 的阈值到第 12 轮超（第 11 轮 2274，第 12 轮 2437），最近那一段（阈值的四分之一放得下的）是三轮，拿掉前九轮的状态（一段 90 来 token）剩一千六百来，在阈值的七成以下。
+    // 轮数要这么多：那段全貌拿不掉，轮数少的时候光拿状态降不到七成
     // 开关关着：一轮结束时就地收拾
-    const h = makeAgent({ settings: { historyTokenThreshold: 1300, backgroundCompaction: false } })
+    const h = makeAgent({ settings: { historyTokenThreshold: 2350, backgroundCompaction: false } })
     t.after(h.cleanup)
     let summaries = 0
-    for (let i = 1; i <= 10; i++) {
+    for (let i = 1; i <= 14; i++) {
       h.llm.enqueue((req) => {
         if (req.tools.length === 0) summaries++
         return reply(`做完第 ${i} 件`)
@@ -556,18 +559,21 @@ describe('agent 跑久了以后的历史', () => {
     }
     assert.equal(summaries, 0)
     assert.equal(h.history.get().summary, '')
-    assert.equal(h.history.get().turns.length, 10)
-    // 第 8 轮结束时超了阈值：当时最近两轮以外的是前六轮
-    assert.deepEqual(compactionLog(h), ['历史超过了阈值（上下文约 N token），先收拾最近 2 轮以外的：拿掉了 6 段旧的状态快照（每轮开头那段“当前状态”）。历史从 N 字符变成 N 字符。'])
-    // 再来一轮，看发给模型的：前六轮开头是“任务完成了”加那句说明，没有当时的背包和位置；之后的几轮和这一轮带着状态
+    assert.equal(h.history.get().turns.length, 14)
+    // 第 12 轮结束时超了阈值：当时最近三轮以外的是前九轮
+    assert.deepEqual(compactionLog(h), ['历史超过了阈值（上下文约 N token），先收拾最近 3 轮以外的：拿掉了 9 段旧的状态快照（每轮开头那段“当前状态”）。历史从 N 字符变成 N 字符。'])
+    // 再来一轮，看发给模型的：前九轮开头是“任务完成了”加那句说明，没有当时的背包和位置；之后的几轮和这一轮带着状态
     h.llm.enqueue(reply('好'))
     h.agent.handleEvent(taskEnded('t99', 'done'))
     await h.agent.whenIdle()
-    const openings = h.llm.requests.at(-1)!.messages.filter((m) => m.role === 'user' && m.content[0]!.type === 'text' && m.content[0]!.text.startsWith('[需要你处理的事]')).map((m) => (m.content[0]!.type === 'text' ? m.content[0]!.text : ''))
-    assert.equal(openings.length, 11)
+    // 每一轮开头那条消息里讲这一轮的事的那一块（头一轮的前面还有一块手册目录、基地的做法和记忆的全貌：它不是状态，不拿掉）
+    const openings = h.llm.requests.at(-1)!.messages.flatMap((m) => (m.role === 'user' ? m.content.flatMap((p) => (p.type === 'text' && p.text.startsWith('[需要你处理的事]') ? [p.text] : [])) : []))
+    assert.equal(openings.length, 15)
+    const whole = h.llm.requests.at(-1)!.messages[0]!.content[0]!
+    assert.ok(whole.type === 'text' && whole.text.startsWith('[手册目录、基地的做法、你的记忆：下面是现在的全貌。') && whole.text.endsWith('# 你的记忆\n（还没有记下任何东西）'))
     assert.match(openings[1]!, new RegExp(`^\\[需要你处理的事\\]\\n\\[[\\d:]+\\] 任务 t2（flatten）完成了。\\n\\n${STATE_DROPPED.replace(/[[\]]/g, '\\$&')}$`))
-    assert.equal(openings.slice(0, 6).filter((text) => text.includes('[当前状态]')).length, 0)
-    assert.equal(openings.slice(6).filter((text) => /\n\n\[当前状态\]\nAlu: online /.test(text)).length, 5)
+    assert.equal(openings.slice(0, 9).filter((text) => text.includes('[当前状态]')).length, 0)
+    assert.equal(openings.slice(9).filter((text) => /\n\n\[当前状态\]\nAlu: online /.test(text)).length, 6)
   })
 
   it('攒了很多轮才压（阈值调小了）：一次看不完就分几次写，日志里写清换了哪几轮、调了几次；每一轮都进了某一次', async (t) => {
@@ -633,8 +639,9 @@ describe('agent 跑久了以后的历史', () => {
     h.agent.handleEvent(told('开始'))
     await h.agent.whenIdle()
     // 调过一次以后：光提示词和工具清单就两万五千多 token，历史本身按字符估才两千多
+    // （上界 2500 → 3000：头一轮开头那段手册目录、基地的做法和记忆的全貌现在和这一轮一起在历史里，四百多 token）
     const one = h.history.get()
-    assert.ok(historyTokens(one.summary, one.turns) < 2500)
+    assert.ok(historyTokens(one.summary, one.turns) < 3000)
     // 上界 32,000 → 34,000：工具清单和提示词一路长了（工作清单的 todo、基地的做法……），约 32,400；
     // 34,000 → 35,000：看图纸、任务书、朝向、走路的参数又长了一千多字符（tool-list.test.ts 的防回涨记着每一笔），现在约 34,100
     // 第三批通用移动选择及开工自查后约36,222；保留真实token校准检查，不将旧工具清单大小当作业务条件。

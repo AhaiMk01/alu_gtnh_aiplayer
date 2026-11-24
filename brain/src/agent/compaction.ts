@@ -13,6 +13,7 @@ import { LOG_KEEP_DAYS } from '../store/activity-log.ts'
 import type { SummaryRange, Turn } from '../store/history.ts'
 import { manualInText } from '../store/manuals.ts'
 import { errorText } from '../util.ts'
+import { isStandingText } from './standing.ts'
 
 /** 估算 token：字符数 / 3。 */
 export function estimateTokens(value: unknown): number {
@@ -99,7 +100,8 @@ export function dropOldStates(turns: readonly Turn[], keepRecent: number = KEEP_
     if (!first || first.role !== 'user') return turn
     let changed = false
     const content = first.content.map((p) => {
-      if (p.type !== 'text') return p
+      // 手册目录、基地的做法、记忆那一段（全貌或变动）不动：它不是当时的状态，后面的轮靠它
+      if (p.type !== 'text' || isStandingText(p.text)) return p
       // 状态总是这条消息的最后一节
       const at = p.text.startsWith(STATE_HEAD) ? 0 : p.text.lastIndexOf(`\n\n${STATE_HEAD}`)
       if (at < 0) return p
@@ -180,7 +182,7 @@ function clipText(text: string, max: number, room = 0): string {
 }
 
 /** 写交接记录的模型一次看这么多字符的记录；要换掉的更多就分成几段，一段一次调用。接口说太长就减半再试。 */
-export const SEGMENT_MAX_CHARS = 240_000
+export const SEGMENT_MAX_CHARS = 180_000
 /** 减半减到这么小还说太长，就算这一段没写成。 */
 export const SEGMENT_MIN_CHARS = 8_000
 /** 给写交接记录的模型看的记录里，工具调用的参数留这么多字符。 */
@@ -214,6 +216,8 @@ function transcriptLines(turn: Turn, label: string): string[] {
     } else {
       for (const p of m.content) {
         // 第一步留在旧轮开头的那句“状态快照已经拿掉了”是给它自己看的，写记录的模型用不着
+        // 手册目录、基地的做法、记忆那一段不进记录：它们一直都在，交接记录之后的头一轮会重给全貌
+        if (p.type === 'text' && isStandingText(p.text)) continue
         if (p.type === 'text') lines.push(`[它看到的] ${p.text.replace(STATE_DROPPED, '').trimEnd()}`)
         else if (p.type === 'image') lines.push(`[它看到的图] ${p.image.label}`)
         else lines.push(`[工具结果 ${names.get(p.toolCallId) ?? ''}${p.isError ? ' 出错' : ''}] ${clipText(p.content, OLD_RESULT_MAX_CHARS, SHORTENED_NOTE_ROOM)}`)
@@ -443,6 +447,10 @@ async function summarizeSegment(
   if (result.stopReason === 'max_tokens') throw new Error('the record was cut off by the output limit of the model (max_tokens), so it was not kept; raise the maximum output of this model')
   const out = splitSummary(textOf(result.message.content))
   if (out.summary.length === 0) throw new Error('the model returned an empty record')
+  const hardCap = Math.max(Math.round(opts.capChars * 1.25), opts.capChars + 2000)
+  if (out.summary.length > hardCap) {
+    out.summary = `${out.summary.slice(0, hardCap).trimEnd()}\n\n…（摘要超出硬上限 ${hardCap} 字，末尾已截断）`
+  }
   return out
 }
 
@@ -514,7 +522,8 @@ export async function summarize(llm: LlmClient, previousSummary: string, turns: 
       out = await summarizeSegment(llm, summary, seg.text, { signal: opts.signal, talk, capChars: opts.capChars, part: { n: written + 1, of: written + segments.length - at }, roomy, spent })
     } catch (e) {
       const kind = e instanceof LlmError ? e.kind : undefined
-      if (kind === 'context_length' && segmentChars > SEGMENT_MIN_CHARS) {
+      const emptyRecord = e instanceof Error && e.message === 'the model returned an empty record'
+      if ((kind === 'context_length' || emptyRecord) && segmentChars > SEGMENT_MIN_CHARS) {
         segmentChars = Math.max(SEGMENT_MIN_CHARS, Math.floor(segmentChars / 2))
         summary = atTurnBoundary
         segments = transcriptSegments(turns.slice(folded), segmentChars, talk, opts.textSaidBefore).map((s) => ({ ...s, turnsDone: s.turnsDone + folded }))

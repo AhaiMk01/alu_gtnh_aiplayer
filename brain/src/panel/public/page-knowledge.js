@@ -1,5 +1,5 @@
 // “知识”页：它记着的、照着做的、想对你说的。
-//   记忆        它自己记的笔记（键 → 一段话），每一轮都给它看；你可以直接改
+//   记忆        它自己记的笔记（键 → 一段话），分常驻（全文一直在它眼前）和按需（只列键和开头）两档；你可以直接改
 //   基地的做法  这个基地怎么做东西：你教的、它自己定的（knowledge-methods.js）
 //   手册        它要干某一类活时才去翻的说明：默认的随程序发布，你可以改、可以新写，它自己也会写
 //   指南        整合包带的游戏内指南，只读（knowledge-guide.js）
@@ -43,8 +43,11 @@ function renderMemory(data) {
   const row = (note) => {
     const key = h('input', { type: 'text', value: note?.key ?? '', maxLength: 64, placeholder: '键，例如 home:base', 'aria-label': '键', spellcheck: false })
     const text = h('textarea', { rows: 2, value: note?.text ?? '', maxLength: 1000, placeholder: '内容', 'aria-label': '内容' })
+    // 哪一档：常驻的全文一直在它眼前，按需的它眼前只有键和开头
+    const pinned = h('input', { type: 'checkbox', checked: note ? note.pinned !== false : true })
+    const tier = h('label', { class: 'hint', title: '勾上：全文一直在它眼前（算进常驻的上限）。不勾：它眼前只有键和开头，全文要用时它自己用 recall 读。' }, pinned, ' 常驻')
     const saveBtn = button(note ? '保存' : '添加', { class: note ? 'small' : 'small primary' }, async () => {
-      const next = await act(saveBtn, () => api('PUT', '/memory', { key: key.value, text: text.value, ...(note ? { previousKey: note.key } : {}) }), '已保存')
+      const next = await act(saveBtn, () => api('PUT', '/memory', { key: key.value, text: text.value, pinned: pinned.checked, ...(note ? { previousKey: note.key } : {}) }), '已保存')
       if (next) renderMemory(next)
     })
     const delBtn = note
@@ -54,9 +57,11 @@ function renderMemory(data) {
           if (next) renderMemory(next)
         })
       : null
-    return h('div', { class: 'memo' }, h('div', { class: 'memo-key' }, key, note ? h('p', { class: 'hint', text: `更新于 ${dateTime(note.updatedAt)}` }) : null), h('div', { class: 'memo-text' }, text), h('div', { class: 'memo-actions' }, saveBtn, delBtn))
+    return h('div', { class: 'memo' }, h('div', { class: 'memo-key' }, key, tier, note ? h('p', { class: 'hint', text: `更新于 ${dateTime(note.updatedAt)}` }) : null), h('div', { class: 'memo-text' }, text), h('div', { class: 'memo-actions' }, saveBtn, delBtn))
   }
   const ratio = data.maxChars > 0 ? data.totalChars / data.maxChars : 0
+  const always = data.notes.filter((n) => n.pinned !== false).length
+  const recall = data.recallMaxChars !== undefined ? `；按需的 ${data.notes.length - always} 条，${num(data.recallChars)} / ${num(data.recallMaxChars)} 字符` : ''
   put(el, 
     h(
       'div',
@@ -64,9 +69,9 @@ function renderMemory(data) {
       h(
         'div',
         { class: 'card' },
-        h('div', { class: 'card-head' }, h('h2', { text: `它记着的 ${data.notes.length} 条` }), h('span', { class: ratio > 0.9 ? 'warn' : 'muted', text: `已用 ${num(data.totalChars)} / ${num(data.maxChars)} 字符` })),
+        h('div', { class: 'card-head' }, h('h2', { text: `它记着的 ${data.notes.length} 条` }), h('span', { class: ratio > 0.9 ? 'warn' : 'muted', text: `常驻的 ${always} 条，已用 ${num(data.totalChars)} / ${num(data.maxChars)} 字符${recall}` })),
         progressBar(ratio, ratio > 0.9 ? 'warn' : ''),
-        h('p', { class: 'muted', text: '这是它自己记的笔记，每一轮都会给它看（所以有总长度上限，在“设置 → 上限”里改）。你也可以直接改；改键名就是改名。' }),
+        h('p', { class: 'muted', text: '这是它自己记的笔记，分两档。常驻的：全文一直在它眼前，所以合计上限小（进度条是这一档的）。按需的：它眼前只有键和开头几十个字，全文要用时它自己读，所以记得下很多。记的时候它自己定哪一档，你可以在这里改；两个上限在“设置 → 上限”里。改键名就是改名。' }),
         data.notes.length === 0 ? empty('它还没记下任何东西', '它会自己记（比如 home 的名字和用途），你也可以在下面替它记一条。') : h('div', { class: 'memos' }, data.notes.map(row)),
       ),
       h('div', { class: 'card' }, h('h2', { text: '新增一条' }), h('div', { class: 'memos' }, row(null))),

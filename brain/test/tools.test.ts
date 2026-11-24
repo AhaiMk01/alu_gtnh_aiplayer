@@ -2007,6 +2007,11 @@ describe('home、记忆、提醒', () => {
     assert.deepEqual(s.game.callsOf('bot.command'), [{ bot: 'Alu', command: 'sethome base' }])
     assert.match(res.content, /Server replied: Home 'base' set!/)
     assert.equal(s.memory.get('home:base')?.text, '(10,64,-4) dim 0 — 主仓库')
+    // 地点记成按需的（眼前留着键和坐标那一行）；主人把它改成常驻以后再设一次，还是常驻
+    assert.equal(s.memory.get('home:base')?.pinned, false)
+    s.memory.set('home:base', '旧的', { pinned: true })
+    await s.run('set_home', { name: 'base', note: '主仓库' })
+    assert.deepEqual([s.memory.get('home:base')?.text, s.memory.get('home:base')?.pinned], ['(10,64,-4) dim 0 — 主仓库', true])
   })
 
   it('指令当下没有回显、回显晚一步才到时，list_homes 也能把它拿到', async (t) => {
@@ -2059,14 +2064,49 @@ describe('home、记忆、提醒', () => {
 
   it('remember / forget 读写记忆；记忆满了时把原因告诉模型', async (t) => {
     const s = setup(t)
-    await s.run('remember', { key: 'job', text: '在给 Steve 平 0,0 到 31,31' })
-    assert.equal(s.memory.get('job')?.text, '在给 Steve 平 0,0 到 31,31')
-    const full = await s.run('remember', { key: 'big', text: 'x'.repeat(400) })
+    const saved = await s.run('remember', { key: 'job', text: '在给 Steve 平 0,0 到 31,31', always: true })
+    assert.equal(saved.content, 'Saved note "job", always in view.')
+    assert.deepEqual([s.memory.get('job')?.text, s.memory.get('job')?.pinned], ['在给 Steve 平 0,0 到 31,31', true])
+    // 哪一档每次都要说：不说就不记
+    const unsaid = await s.run('remember', { key: 'x', text: 'y' })
+    assert.deepEqual([unsaid.isError, unsaid.content], [true, 'Invalid arguments for remember: always is required'])
+    assert.equal(s.memory.get('x'), undefined)
+    // 常驻的那一档满了（这里的上限是 300）：照实说，并说可以记成按需的
+    const full = await s.run('remember', { key: 'big', text: 'x'.repeat(400), always: true })
     assert.equal(full.isError, true)
-    assert.match(full.content, /memory is full/)
+    assert.match(full.content, /memory is full: the notes kept always in view would be \d+ characters, over their limit of 300; .* keep this one on demand \(always: false\) instead/)
+    const onDemand = await s.run('remember', { key: 'big', text: 'x'.repeat(400), always: false })
+    assert.equal(onDemand.content, 'Saved note "big", on demand: its key and opening words stay in view, recall {key: "big"} reads it whole.')
+    // 同一条改到另一档：结果里写着它原来在哪一档
+    assert.equal((await s.run('remember', { key: 'job', text: '平完了', always: false })).content, 'Saved note "job", on demand (it was always in view before): its key and opening words stay in view, recall {key: "job"} reads it whole.')
     assert.equal((await s.run('forget', { key: 'job' })).isError, undefined)
     assert.equal(s.memory.get('job'), undefined)
     assert.equal((await s.run('forget', { key: 'job' })).isError, true)
+  })
+
+  it('recall 读记忆：按键读一条的全文，按词找（词都在键里的在前、放得下就给全文），都不给就列全部的键和开头；键记岔了时列出沾边的', async (t) => {
+    const s = setup(t)
+    const long = `主仓库在 (100,64,200)，${'南边那排压缩箱子放矿，'.repeat(6)}抽屉矩阵在二楼`
+    s.memory.set('home:base', long, { pinned: false, now: Date.UTC(2026, 10, 20) })
+    s.memory.set('home:mine', '(10,12,-4) 矿洞口', { pinned: false, now: Date.UTC(2026, 10, 21) })
+    s.memory.set('主人的习惯', '动接着管道的容器之前先问', { pinned: true, now: Date.UTC(2026, 10, 22) })
+
+    const one = await s.run('recall', { key: 'home:base' })
+    assert.equal(one.content, `Note "home:base" (on demand, saved 2026-11-20):\n${long}`)
+    assert.deepEqual(one.data, { note: { key: 'home:base', text: long, always: false, updatedAt: Date.UTC(2026, 10, 20) } })
+
+    const found = await s.run('recall', { query: '矿' })
+    assert.equal(found.content, ['2 note(s) have all the words of "矿", key matches first.', '- home:mine (on demand, saved 2026-11-21):\n  (10,12,-4) 矿洞口', `- home:base (on demand, saved 2026-11-20):\n  ${long}`].join('\n'))
+    assert.match((await s.run('recall', { query: 'home 抽屉' })).content, /^1 note\(s\) have all the words of "home 抽屉"/)
+    assert.equal((await s.run('recall', { query: '铱' })).content, 'No note has all the words of "铱" in its key or text. recall without arguments lists every key.')
+
+    const all = await s.run('recall', {})
+    assert.equal(all.content, ['Your notes: 3. key reads one whole; query searches.', `- home:base (on demand): ${long.slice(0, 40)}…`, '- home:mine (on demand): (10,12,-4) 矿洞口', '- 主人的习惯 (always in view): 动接着管道的容器之前先问'].join('\n'))
+
+    const missing = await s.run('recall', { key: 'mine' })
+    assert.deepEqual([missing.isError, missing.content], [true, 'There is no note with key "mine". Notes that have it in their key or text: "home:mine". recall without arguments lists every key; query searches.'])
+    // 只读：什么都没变
+    assert.equal(s.memory.list().length, 3)
   })
 
   it('set_reminder 登记一个若干分钟后的提醒', async (t) => {

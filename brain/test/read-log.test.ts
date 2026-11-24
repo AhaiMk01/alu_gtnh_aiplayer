@@ -187,7 +187,8 @@ describe('read_log：翻自己的活动日志', () => {
 
 describe('read_log：两条线都能调，历史换成交接记录以后翻得回原文', () => {
   it('较早的轮换成交接记录以后，干活线用 read_log 按轮号翻回当时那次工具调用的结果', async (t) => {
-    const h = makeAgent({ settings: { historyTokenThreshold: 6000 } })
+    // 6450：八轮的经过六千四百多 token，再加头一轮开头那段手册目录、基地的做法和记忆的全貌（一千三百多字，四百多 token）
+    const h = makeAgent({ settings: { historyTokenThreshold: 6450 } })
     t.after(h.cleanup)
     h.game.handlers['world.scan'] = (p) => ({ x1: p.x1, z1: p.z1, x2: p.x2, z2: p.z2, heights: Array.from({ length: 20 }, () => Array.from({ length: 20 }, () => 64)) })
     const respond = (req: GenerateRequest) => {

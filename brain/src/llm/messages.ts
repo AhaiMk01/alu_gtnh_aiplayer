@@ -61,6 +61,26 @@ export function withoutImages(messages: readonly Message[]): Message[] {
   return keepLatestImages(messages, 0)
 }
 
+/**
+ * 去掉所有 OpaquePart（如 Anthropic 的 thinking / redacted_thinking、DeepSeek 的 reasoning_content）。
+ * 一轮之内多步工具调用时必须原样回放；一轮结束后存进历史时剥离，避免之后几十轮反复发送旧思考块浪费 token。
+ * 不修改传入的数组和对象；没有要去掉的块时原样返回。
+ */
+export function withoutOpaque(messages: readonly Message[]): Message[] {
+  let anyChanged = false
+  const out: Message[] = []
+  for (const m of messages) {
+    if (m.role !== 'assistant' || !m.content.some((p) => p.type === 'opaque')) {
+      out.push(m)
+      continue
+    }
+    anyChanged = true
+    const content = m.content.filter((p) => p.type !== 'opaque')
+    if (content.length > 0) out.push({ role: 'assistant', content })
+  }
+  return anyChanged ? out : (messages as Message[])
+}
+
 function hasText(text: string): boolean {
   return text.trim().length > 0
 }

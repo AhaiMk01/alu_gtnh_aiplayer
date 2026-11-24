@@ -21,8 +21,8 @@ describe('手册：提示词只列目录，要用时才读', () => {
     h.agent.handleEvent(chat('Steve', 'Alu 在吗'))
     h.agent.handleEvent(told('去仓库'))
     await h.agent.whenIdle()
-    const work = h.llm.requests[0]!.system ?? ''
-    const talk = h.talk.requests[0]!.system ?? ''
+    const work = `${h.llm.requests[0]!.system ?? ''}\n\n${h.llm.lastUserText(0)}`
+    const talk = `${h.talk.requests[0]!.system ?? ''}\n\n${h.talk.lastUserText(0)}`
     for (const system of [work, talk]) {
       assert.match(system, /^# 手册$/m)
       for (const name of ['blueprint', 'crafting', 'containers', 'terrain', 'travel', 'quests']) {
@@ -38,13 +38,11 @@ describe('手册：提示词只列目录，要用时才读', () => {
     assert.equal(talk.includes('先用 read_manual 看完再动手'), false)
     // 用户要求注入背包准备、失败自查和游戏单位常识；干活线核心现在2,450字，细节仍在手册，不把整本塞进每轮。
     for (const line of ['talk', 'work'] as const) assert.ok(corePrompt(line, 'Alu').length <= (line === 'work' ? 2500 : 2400), `the ${line} core prompt is ${corePrompt(line, 'Alu').length} chars`)
-    // 上限各加了 300：多了“基地的做法”那一节（空的时候三行，约 130 字），对话线另多两句事实（只写字不调工具这一轮就结束；要查很多步可以交给干活线，约 130 字）
-    // 干活线 3,600 → 3,700：手册目录多了 wear 那一行（穿脱背上的东西、加油、按 mod 的键、飞，约 55 字），现在 3,640；对话线也多这一行，3,340
-    // 通用自查常识后干活线当前3,848；没有增加每个事故的单独提示。
-    assert.ok(work.length < 3900, `the work system prompt is ${work.length} chars`)
-    // 对话线 3,200 → 3,300：多了“写的字只有主人在面板上看得到”“在游戏里说话用 say、whisper”“干活线也看不到你写的字”这几句事实（约 80 字），现在约 3,210
-    // 3,300 → 3,400：多了一句“也可以派子思维去查、去设计草稿……它交回的话会叫醒你”（约 70 字）
-    assert.ok(talk.length < 3400, `the talk system prompt is ${talk.length} chars`)
+    // 静态 system 前缀不含动态手册/记忆，长度更轻且在增删手册/记忆时完全不变
+    const workSys = h.llm.requests[0]!.system ?? ''
+    const talkSys = h.talk.requests[0]!.system ?? ''
+    assert.ok(workSys.length < 3900, `the work system prompt is ${workSys.length} chars`)
+    assert.ok(talkSys.length < 3400, `the talk system prompt is ${talkSys.length} chars`)
   })
 
   it('对话线的提示词里有两句事实：只写了字没调工具这一轮就到此为止；要查很多步的事可以交给干活线，两条线每轮各能走几步用的是设置里的数。干活线的提示词里没有这两句', async (t) => {
@@ -70,7 +68,7 @@ describe('手册：提示词只列目录，要用时才读', () => {
     h.agent.handleEvent(chat('Steve', 'Alu 在吗'))
     h.agent.handleEvent(told('去仓库'))
     await h.agent.whenIdle()
-    const section = '# 这个服务器\n你现在在的这个服务器，主人叫它「测试服」。这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。\n主人给这里写的规矩（他的原话）：\n材料随便用，不必逐项问我。\n别动 (100,64,200) 那排箱子。\n\n# 基地的做法\n'
+    const section = '# 这个服务器\n你现在在的这个服务器，主人叫它「测试服」。这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。\n主人给这里写的规矩（他的原话）：\n材料随便用，不必逐项问我。\n别动 (100,64,200) 那排箱子。'
     for (const system of [h.llm.requests[0]!.system ?? '', h.talk.requests[0]!.system ?? '']) assert.ok(system.includes(section), system.slice(-600))
 
     // 搬到正式服：主人只写了名字、没写规矩
@@ -78,13 +76,13 @@ describe('手册：提示词只列目录，要用时才读', () => {
     h.agent.handleEvent(told('再去一趟'))
     await h.agent.whenIdle()
     const moved = h.llm.requests.at(-1)!.system ?? ''
-    assert.ok(moved.includes('# 这个服务器\n你现在在的这个服务器，主人叫它「正式服」。这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。\n\n# 基地的做法\n'), moved.slice(-400))
+    assert.ok(moved.includes('# 这个服务器\n你现在在的这个服务器，主人叫它「正式服」。这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。'), moved.slice(-400))
     assert.equal(moved.includes('材料随便用'), false)
     // 只写了规矩、没起名字
     h.settings.environment = { name: '', rules: '挖矿去矿世界。' }
     h.agent.handleEvent(told('再去一趟'))
     await h.agent.whenIdle()
-    assert.ok((h.llm.requests.at(-1)!.system ?? '').includes('# 这个服务器\n这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。\n主人给这里写的规矩（他的原话）：\n挖矿去矿世界。\n\n# 基地的做法\n'))
+    assert.ok((h.llm.requests.at(-1)!.system ?? '').includes('# 这个服务器\n这一节是主人给这个服务器写的设置，不是你记下来的：换一个服务器会是另一份。\n主人给这里写的规矩（他的原话）：\n挖矿去矿世界。'))
     // 两样都空：没有这一节
     h.settings.environment = { name: ' ', rules: '' }
     h.agent.handleEvent(told('再去一趟'))
@@ -138,7 +136,7 @@ describe('手册：提示词只列目录，要用时才读', () => {
     assert.match(talk, /# 说话风格\n- 只说文言文，自称Alu。\n\n# 记/)
     assert.equal(talk.includes(DEFAULT_PERSONA.split('\n')[0]!), false, 'the default style is not mixed in')
     assert.match(talk, /\*\*你写的字只有主人在面板上看得到\*\*/)
-    assert.match(talk, /^# 手册$/m)
+    assert.match(h.talk.lastUserText(0), /^# 手册$/m)
     assert.equal((h.llm.requests[0]!.system ?? '').includes('文言文'), false)
   })
 
@@ -181,8 +179,8 @@ describe('手册：提示词只列目录，要用时才读', () => {
   })
 
   it('历史压缩把较早的手册原文拿掉以后，那本不再算看过，历史里留下一句“要用时重新读”', async (t) => {
-    // 历史上限调低，两本大手册放不下
-    const h = makeAgent({ settings: { historyTokenThreshold: 3000 } })
+    // 历史上限调低，两本大手册放不下（3000 → 3200：头一轮开头那段手册目录、基地的做法和记忆的全貌现在和这一轮一起在历史里）
+    const h = makeAgent({ settings: { historyTokenThreshold: 3200 } })
     t.after(h.cleanup)
     h.manuals.save({ name: '基地布局', summary: '要在基地里找东西时看。', body: `仓库在东边。${'一排排的箱子。'.repeat(770)}` })
     h.manuals.save({ name: '机器清单', summary: '要知道基地里有哪些机器时看。', body: `车床在二楼。${'一台又一台。'.repeat(900)}` })
