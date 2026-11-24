@@ -27,6 +27,8 @@ import type { TodoAccess } from '../tools/todo.ts'
 import type { HistoryStore } from '../store/history.ts'
 import type { HelperRecord, HelperStore } from '../store/helpers.ts'
 import { DEFAULT_LIMITS } from '../store/config.ts'
+import type { DecisionConfig } from '../store/config.ts'
+import { gateWakeEvent } from './decision.ts'
 import { clip, formatTask } from '../tools/format.ts'
 import { LINE_TOOLS, QuestProgressCache, SurroundingsCache } from '../tools/index.ts'
 import type { LineName, ManualAccess, MemoryAccess, ReminderAccess } from '../tools/index.ts'
@@ -71,6 +73,8 @@ export interface LinesDeps {
   helperStore?: HelperStore
   /** 身体现在是不是自动下线的（presence.ts 的 bot.awayIdle）：是的话，有真人进服时等它上线了再叫醒对话线。不给当作不是。 */
   awayIdle?(): boolean
+  /** 本地 System-1 决策门控配置（可选；未开启时零额外请求）。 */
+  decision?(): DecisionConfig | undefined
   /** 等身体上线最多等多久（不给是 JOIN_SPAWN_WAIT_MS；测试里调小）。 */
   joinSpawnWaitMs?: number
   /** 工具结果带的图存一份给面板的对话日志显示；没提供就不存。 */
@@ -370,6 +374,30 @@ export class Lines {
     if (ev.type === 'chat') this.deps.chatLog?.add({ time: ev.time, kind: 'chat', who: ev.player, text: ev.message, ...(ev.speaker ? { speaker: ev.speaker } : {}) })
     else if (ev.type === 'whisper') this.deps.chatLog?.add({ time: ev.time, kind: 'whisper', who: ev.from, text: ev.message, ...(ev.speaker ? { speaker: ev.speaker } : {}) })
     else if (ev.type === 'panel_command') this.deps.chatLog?.add({ time: ev.time, kind: 'panel', who: 'owner (panel)', text: ev.text })
+
+    const decisionCfg = this.deps.decision?.()
+    if (decisionCfg?.enabled && (ev.type === 'chat' || ev.type === 'reminder')) {
+      const settings = this.deps.settings('talk')
+      void gateWakeEvent(decisionCfg, ev, { botName: settings.botName, owners: settings.owners }).then((outcome) => {
+        if (this.closed) return
+        if (outcome?.drop) {
+          this.deps.log.add({
+            kind: 'info',
+            text: `[decision] 已拦截 ${ev.type} 唤醒（${outcome.picked} conf=${outcome.confidence.toFixed(2)}, ${outcome.ms}ms，降级为背景）`,
+          })
+          if (ev.type === 'chat') {
+            this.talk.handleEvent({ type: 'notice', time: ev.time, wake: false, text: `[背景聊天] ${ev.player}: ${ev.message}` })
+          }
+          return
+        }
+        this.dispatchEvent(ev)
+      })
+      return
+    }
+    this.dispatchEvent(ev)
+  }
+
+  private dispatchEvent(ev: AgentEvent): void {
     // 外面的事：有人说话、提醒到点、任务结束、死了。两条线之间“连着往来了几次”从头数
     // 别的 bot 说的话不算：两个 bot 你一句我一句，不该一次次把防空转的数清零
     const fromBot = (ev.type === 'chat' || ev.type === 'whisper') && ev.isBot === true
