@@ -397,7 +397,18 @@ export class MockLlm {
 
 // ── 独立运行：一套固定规则，假装是个模型 ──
 
-/** 取出请求里最后一条 user 消息的文字和“是不是刚拿到工具结果”，两种线格式都认。 */
+/**
+ * 去掉一条消息里那一段手册目录、基地的做法和记忆（全貌或变动，agent/standing.ts）：它在一轮开头那条消息的最前面，
+ * 一轮中途重给时接在最后。假模型只按这一轮的事回话，不该把目录里的字（“平地”“跟着人”）当成指令。
+ */
+export function withoutStanding(text: string): string {
+  const at = text.indexOf('[手册目录、基地的做法、你的记忆')
+  if (at < 0) return text
+  const next = text.indexOf('[需要你处理的事', at)
+  return next >= 0 ? `${text.slice(0, at)}${text.slice(next)}` : text.slice(0, at)
+}
+
+/** 取出请求里最后一条 user 消息的文字（不含手册目录和记忆那一段）和“是不是刚拿到工具结果”，两种线格式都认。 */
 function lastUserTurn(req: RecordedLlmRequest): { text: string; afterTool: boolean } {
   const messages: any[] = Array.isArray(req.body?.messages) ? req.body.messages : []
   const last = messages[messages.length - 1]
@@ -406,13 +417,13 @@ function lastUserTurn(req: RecordedLlmRequest): { text: string; afterTool: boole
     // 工具结果带图时，图在紧跟着的一条 user 消息里（内容是分段的）
     if (Array.isArray(last.content)) {
       const text = last.content.filter((part: any) => part?.type === 'text').map((part: any) => part.text).join('\n')
-      return { text, afterTool: messages[messages.length - 2]?.role === 'tool' }
+      return { text: withoutStanding(text), afterTool: messages[messages.length - 2]?.role === 'tool' }
     }
-    return { text: typeof last.content === 'string' ? last.content : '', afterTool: last.role === 'tool' }
+    return { text: withoutStanding(typeof last.content === 'string' ? last.content : ''), afterTool: last.role === 'tool' }
   }
   const blocks: any[] = Array.isArray(last.content) ? last.content : []
   return {
-    text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'),
+    text: withoutStanding(blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n')),
     afterTool: blocks.some((b) => b.type === 'tool_result'),
   }
 }

@@ -27,6 +27,8 @@ import type { TodoAccess } from '../tools/todo.ts'
 import type { HistoryStore } from '../store/history.ts'
 import type { HelperRecord, HelperStore } from '../store/helpers.ts'
 import { DEFAULT_LIMITS } from '../store/config.ts'
+import type { DecisionConfig } from '../store/config.ts'
+import { gateWakeEvent } from './decision.ts'
 import { clip, formatTask } from '../tools/format.ts'
 import { LINE_TOOLS, QuestProgressCache, SurroundingsCache } from '../tools/index.ts'
 import type { LineName, ManualAccess, MemoryAccess, ReminderAccess } from '../tools/index.ts'
@@ -63,20 +65,22 @@ export interface LinkState {
 export interface LinesDeps {
   /** 每条线的设置：名字、主人这些是一样的，步数上限和历史压缩阈值各是各的。 */
   settings(line: LineName): AgentSettings
-  /** 两条线各用的模型；helper 是主人给子思维单独选的，没给、或者它的 llm() 是 undefined（没选）时子思维用对话线的。 */
-  models: Record<LineName, LineModel> & { helper?: LineModel }
+  /** 两条线各用的模型；helper 是主人给子思维单独选的，compact 是写交接记录用的（不给时各线用自己的）。 */
+  models: Record<LineName, LineModel> & { helper?: LineModel; compact?: LineModel }
   /** 每个子思维最多走几步（设置里的 helperMaxSteps）。不给用默认的。 */
   helperSteps?(): number
   /** 子思维的落盘（在想的和想完了的）；不给就只在内存里。 */
   helperStore?: HelperStore
   /** 身体现在是不是自动下线的（presence.ts 的 bot.awayIdle）：是的话，有真人进服时等它上线了再叫醒对话线。不给当作不是。 */
   awayIdle?(): boolean
+  /** 本地 System-1 决策门控配置（可选；未开启时零额外请求）。 */
+  decision?(): DecisionConfig | undefined
   /** 等身体上线最多等多久（不给是 JOIN_SPAWN_WAIT_MS；测试里调小）。 */
   joinSpawnWaitMs?: number
   /** 工具结果带的图存一份给面板的对话日志显示；没提供就不存。 */
   pictures?: { save(bytes: Buffer, blocks?: unknown, mediaType?: 'image/png' | 'image/jpeg'): string }
   bridge: BridgeApi
-  memory: MemoryAccess & { render(): string }
+  memory: MemoryAccess
   manuals: ManualAccess
   packdata?: PackData
   design?: DesignWorkspace
@@ -255,7 +259,12 @@ export class Lines {
     }
     const model = (line: LineName) => {
       const m = deps.models[line]
-      return { llm: () => m.llm(), modelName: () => m.name?.(), canSeeImages: () => m.canSee?.() === true }
+      return {
+        llm: () => m.llm(),
+        ...(deps.models.compact ? { compactLlm: () => deps.models.compact!.llm() } : {}),
+        modelName: () => m.name?.(),
+        canSeeImages: () => m.canSee?.() === true,
+      }
     }
     const persist = (line: LineName) => (deps.persist?.[line] ? { persist: deps.persist[line]! } : {})
     // 子思维的模型：主人给它选了就用那个，没选就用对话线的（每次现问：面板上换了，下一个派出去的就用新的）
@@ -370,6 +379,30 @@ export class Lines {
     if (ev.type === 'chat') this.deps.chatLog?.add({ time: ev.time, kind: 'chat', who: ev.player, text: ev.message, ...(ev.speaker ? { speaker: ev.speaker } : {}) })
     else if (ev.type === 'whisper') this.deps.chatLog?.add({ time: ev.time, kind: 'whisper', who: ev.from, text: ev.message, ...(ev.speaker ? { speaker: ev.speaker } : {}) })
     else if (ev.type === 'panel_command') this.deps.chatLog?.add({ time: ev.time, kind: 'panel', who: 'owner (panel)', text: ev.text })
+
+    const decisionCfg = this.deps.decision?.()
+    if (decisionCfg?.enabled && (ev.type === 'chat' || ev.type === 'reminder')) {
+      const settings = this.deps.settings('talk')
+      void gateWakeEvent(decisionCfg, ev, { botName: settings.botName, owners: settings.owners }).then((outcome) => {
+        if (this.closed) return
+        if (outcome?.drop) {
+          this.deps.log.add({
+            kind: 'info',
+            text: `[decision] 已拦截 ${ev.type} 唤醒（${outcome.picked} conf=${outcome.confidence.toFixed(2)}, ${outcome.ms}ms，降级为背景）`,
+          })
+          if (ev.type === 'chat') {
+            this.talk.handleEvent({ type: 'notice', time: ev.time, wake: false, text: `[背景聊天] ${ev.player}: ${ev.message}` })
+          }
+          return
+        }
+        this.dispatchEvent(ev)
+      })
+      return
+    }
+    this.dispatchEvent(ev)
+  }
+
+  private dispatchEvent(ev: AgentEvent): void {
     // 外面的事：有人说话、提醒到点、任务结束、死了。两条线之间“连着往来了几次”从头数
     // 别的 bot 说的话不算：两个 bot 你一句我一句，不该一次次把防空转的数清零
     const fromBot = (ev.type === 'chat' || ev.type === 'whisper') && ev.isBot === true

@@ -360,7 +360,7 @@ describe('agent 的一轮决策', () => {
         usage: { inputTokens: 1, outputTokens: 1 },
         model: 'scripted',
       },
-      reply('', [{ id: 'good', name: 'remember', input: { key: '仓库', text: '这次对了' } }]),
+      reply('', [{ id: 'good', name: 'remember', input: { key: '仓库', text: '这次对了', always: true } }]),
       reply(''),
     )
     h.agent.handleEvent(told('记一下仓库在哪'))

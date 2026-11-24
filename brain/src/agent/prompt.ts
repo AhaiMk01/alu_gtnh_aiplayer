@@ -1,12 +1,16 @@
-// 系统提示词 = 公共部分（你是谁、这个世界的事实、一个玩家两条线）+ 这条线自己的部分 + 程序每轮生成的几节（手册目录、名字、主人、记忆）。
+// 系统提示词 = 公共部分（你是谁、这个世界的事实、一个玩家两条线）+ 这条线自己的部分 + 程序生成的几节（名字、主人、这个服务器、游戏内指南）。
+// 会变的三节（手册目录、基地的做法、记忆）不在系统提示词里：standingSections，只追加地放在各轮开头（agent/standing.ts）。
 // 两条线（docs/TALK_WORK.md）：对话线只跟人说话和查资料，干活线操作身体。各自的部分只写事实和后果：两条线各能做什么、
 // 事情怎么来怎么去；什么时候该交出去、该问谁由模型自己判断。
 // 主人在面板上能改的那一段是对话线的“说话风格”（DEFAULT_PERSONA）；干活线不跟玩家说话，没有这一段。
 // 各类活具体怎么做写在手册里（brain/manuals/ 和数据目录的 manuals/），模型要干那类事时用 read_manual 去读。
 
 import { DEFAULT_LIMITS } from '../store/config.ts'
+import { renderMemory } from '../store/memory.ts'
+import type { MemoryNote } from '../store/memory.ts'
 import type { Method } from '../store/methods.ts'
 import type { LineName, ToolLine } from '../tools/types.ts'
+import type { StandingSection } from './standing.ts'
 
 /** 公共部分：两条线都有。 */
 export const COMMON_PROMPT = `你是 {{name}}，GTNH（Minecraft 1.7.10 的 GregTech: New Horizons 整合包）服务器里的一个玩家，是和大家一起玩的伙伴。
@@ -42,7 +46,7 @@ export const TALK_PROMPT = `# 你是对话线
 {{style}}
 
 # 记
-- 以后还用得上的事用 remember（地点和用途、主人的长期要求和偏好），过时的 forget；记忆每一轮都给你看，写短。主人教的成套做法用 write_manual 写成手册。
+- 以后还用得上的事用 remember（地点和用途、主人的长期要求和偏好），过时的 forget。记忆分两档：常驻的全文一直在你眼前，合计有上限，写短；按需的眼前只有键和开头，recall 读全文。主人教的成套做法用 write_manual 写成手册。
 - 工作清单（todo）：两条线和主人共用一张，跨轮的事记在这里，不随历史压缩丢，每轮可见。有待办（open）就不会自动下线；干活线空闲时会继续收到待办。等条件的事用 waitingFor 写明原因。
 - 工具不够用、结果不对、手册和实际对不上：report_problem 记一条，留给维护的人看，没人回复。
 
@@ -79,7 +83,7 @@ export const WORK_PROMPT = `# 你是干活线
 - 本包机制与单位不清楚先查说明，不直接套现实常识。
 - 查到某一层不知道怎么继续：不要硬编，也不要只说“做不了”。把查到的链、卡在哪、试过什么写清楚，用 report 提问。
 - 一个具体方块（机器、仓、罐、管道）现在什么状态、怎么设的：inspect_block 带 detail 给的是它自己存的全部数据。别的结果里没写到的，那里有。
-- 主人教的做法和偏好记下来：短的 remember，成套的 write_manual；记忆每一轮都给你看，写短，过时的 forget。
+- 主人教的做法和偏好记下来：短的 remember，成套的 write_manual，过时的 forget。记忆分两档：常驻的全文一直在眼前，要写短；按需的眼前只有键和开头，recall 读全文。
 - 确认的工具缺口、异常或手册与实际冲突写进意见簿后，可以换可行路线继续干；意见簿留给维护的人看，不会有人在那里即时答复。
 
 # 每一轮你会看到
@@ -104,16 +108,10 @@ export interface PromptInput {
   botName: string
   aliases: readonly string[]
   owners: readonly string[]
-  /** MemoryStore.render() 的结果。 */
-  memory: string
-  /** 现在有哪些手册（默认的和主人写的）。不给或为空时提示词里没有手册一节。 */
-  manuals?: readonly ManualListing[]
   /** 读到了游戏内指南（packdata 的 guide.jsonl）时：一共几页。没读到就没有“游戏内指南”那一节。 */
   guide?: { pages: number }
   /** 这个实例接的是哪个服务器：主人起的名字和他给这里写的规矩。两样都空时没有“这个服务器”那一节。 */
   environment?: { name: string; rules: string }
-  /** “基地的做法”现在记着什么（store/methods.ts）。不给就没有那一节。 */
-  methods?: readonly Method[]
   /** 两条线每轮最多各走几步（设置里的数）。不给用默认值。 */
   steps?: { talk: number; work: number }
 }
@@ -183,12 +181,17 @@ export function manualSection(manuals: readonly ManualListing[], line: ToolLine 
       : line === 'helper'
         ? '各类活具体怎么做、工具和程序怎么用写在手册里，这里没有；用 read_manual 读。画草稿看 design，程序里调工具看 routines。'
         : '各类活具体怎么做都写在手册里，这里没有。要做下面某一类事之前，如果这段对话里还没看过对应的手册，先用 read_manual 看完再动手；“当前状态”里写着哪几本的内容还在这段对话里，在的不用重看。'
-  const lines = ['# 手册', head, ...manuals.map((m) => `- ${m.name}${m.self ? '（你自己写的）' : m.source === 'user' ? '（主人写的）' : ''}：${m.summary}`)]
-  if (manuals.some((m) => m.source === 'user' && !m.self)) {
-    lines.push('主人写的手册讲的是这个服务器、这个基地特有的情况，和别的手册有出入时以主人写的为准。')
-  }
+  const lines = ['# 手册', head, ...manuals.map(manualLine)]
+  if (manuals.some((m) => m.source === 'user' && !m.self)) lines.push(OWNER_MANUALS_NOTE)
   return lines.join('\n')
 }
+
+/** 手册目录里的一行。 */
+function manualLine(m: ManualListing): string {
+  return `- ${m.name}${m.self ? '（你自己写的）' : m.source === 'user' ? '（主人写的）' : ''}：${m.summary}`
+}
+
+const OWNER_MANUALS_NOTE = '主人写的手册讲的是这个服务器、这个基地特有的情况，和别的手册有出入时以主人写的为准。'
 
 /** 这条线的核心提示词：公共部分加它自己的部分（不含程序每轮生成的那几节）。style 是对话线的说话风格，空就是默认。 */
 /** 没人说每轮最多几步时用的数（和设置的默认值一样）。 */
@@ -205,9 +208,12 @@ export function corePrompt(line: LineName, botName: string, style = '', steps: {
   return `${COMMON_PROMPT}\n\n${own}`.replaceAll('{{name}}', botName)
 }
 
+/**
+ * 两条线的系统提示词：只有不随它干活而变的那几节，所以每一次请求都一样。
+ * 手册目录、基地的做法、记忆不在这里（standingSections）。
+ */
 export function buildSystemPrompt(input: PromptInput): string {
   const parts: string[] = [corePrompt(input.line, input.botName, input.persona, input.steps)]
-  if (input.manuals && input.manuals.length > 0) parts.push(manualSection(input.manuals, input.line))
   if (input.guide) parts.push(guideSection(input.guide.pages))
 
   const names = [`你的游戏名是 ${input.botName}。`]
@@ -225,10 +231,72 @@ export function buildSystemPrompt(input: PromptInput): string {
 
   const environment = input.environment ? environmentSection(input.environment) : undefined
   if (environment !== undefined) parts.push(environment)
-  if (input.methods) parts.push(methodsSection(input.methods))
-
-  parts.push(`# 你的记忆\n${input.memory.trim().length > 0 ? input.memory : '（还没有记下任何东西）'}`)
   return parts.join('\n\n')
+}
+
+/** “你的记忆”一节，带标题。notes 是 MemoryStore.list() 的结果。 */
+export function memorySection(notes: readonly MemoryNote[], title = '# 你的记忆'): string {
+  const body = renderMemory(notes)
+  return `${title}\n${body.length > 0 ? body : '（还没有记下任何东西）'}`
+}
+
+export interface StandingInput {
+  line: LineName
+  /** MemoryStore.list() 的结果。 */
+  notes: readonly MemoryNote[]
+  manuals?: readonly ManualListing[] | undefined
+  methods?: readonly Method[] | undefined
+}
+
+/**
+ * 运行期随时会变的三节：手册目录、基地的做法、记忆。不在 system 前缀里，也不是每一轮重贴一份：
+ * 全貌只在历史里没有的时候给一次，之后只在变了的那一轮开头说变了什么，给过的字原样落进历史（agent/standing.ts）。
+ * 这里给出每一节的全文、里面的每一样（认它变没变用）和“只说变了的”怎么写。
+ */
+export function standingSections(input: StandingInput): StandingSection[] {
+  const sections: StandingSection[] = []
+  const manuals = input.manuals ?? []
+  if (manuals.length > 0) {
+    const byName = new Map(manuals.map((m) => [m.name, m]))
+    sections.push({
+      id: 'manuals',
+      full: manualSection(manuals, input.line),
+      items: new Map(manuals.map((m) => [m.name, manualLine(m)])),
+      delta(changed, removed) {
+        const now = changed.map((name) => byName.get(name)).filter((m): m is ManualListing => m !== undefined)
+        const lines = ['# 手册（目录里变了的：下面列的是新增的或那一句改了的）', ...now.map(manualLine)]
+        if (removed.length > 0) lines.push(`没有了的：${removed.join('、')}`)
+        if (now.some((m) => m.source === 'user' && !m.self)) lines.push(OWNER_MANUALS_NOTE)
+        return lines.join('\n')
+      },
+    })
+  }
+  if (input.methods) {
+    // 这一节是一整段话（几类记录合着写的），变了就整节重给
+    const full = methodsSection(input.methods)
+    sections.push({
+      id: 'methods',
+      full,
+      items: new Map([['all', full]]),
+      delta: () => full.replace('# 基地的做法', '# 基地的做法（变了，整节以这一份为准）'),
+    })
+  }
+  const byKey = new Map(input.notes.map((n) => [n.key, n]))
+  sections.push({
+    id: 'memory',
+    full: memorySection(input.notes),
+    // 按需的眼前只有开头，但全文变了也算变了：它该知道这一条被改过
+    items: new Map(input.notes.map((n) => [n.key, `${n.pinned ? 'always' : 'recall'}\n${n.text}`])),
+    delta(changed, removed) {
+      const now = changed.map((key) => byKey.get(key)).filter((n): n is MemoryNote => n !== undefined)
+      const lines = ['# 你的记忆（变了的：下面列的是新记的或改了的）']
+      const body = renderMemory(now)
+      if (body.length > 0) lines.push(body)
+      if (removed.length > 0) lines.push(`忘掉了的：${removed.join('、')}`)
+      return lines.join('\n')
+    },
+  })
+  return sections
 }
 
 /**
@@ -239,7 +307,7 @@ export const HELPER_PROMPT = `你是 {{name}} 派出去专门想一件事的那�
 - 你不在游戏里露面，不对人说话，也不操作身体。她的对话线在跟人说话，干活线在操作身体，和你各想各的。
 - 你能查：物品、流体、配方、任务书、游戏内指南、手册、多方块结构、看世界、看箱子和容器、基地的做法、身体的任务和干活线在干什么、聊天记录和活动日志。run_program 能写程序一次查很多样、算账，也能画图纸草稿：草稿存在大脑这边，主人在面板上看得到；发布到游戏里、照着盖是干活线的事。
 - 你不调工具、只写字的那一步就是最后一步：那段话会原样交回给她的对话线，由它决定说不说、记不记、交不交给干活线。它看不到你的工具调用和结果，它要用的名字、数量、位置、配方、草稿名都在那段话里才有。
-- 记忆、工作清单、手册、基地的做法你只能看，记不了；值得记的写进交回的话里。
+- 记忆（按需的那些用 recall 读全文）、工作清单、手册、基地的做法你只能看，记不了；值得记的写进交回的话里。
 - 你最多走 {{steps}} 步（调一次模型算一步）。到了上限，会再给你一次不能调工具的机会写交回的话。
 - 物品以 id 和 meta 为准；说到物品用工具结果里的中文名，原样用。
 - 主人教的做法（下面“基地的做法”和记忆里的）就是这个基地怎么做的依据。
@@ -249,8 +317,8 @@ export interface HelperPromptInput {
   botName: string
   /** 最多几步。 */
   steps: number
-  /** MemoryStore.render() 的结果（只读，和两条线看到的是同一份）。 */
-  memory: string
+  /** MemoryStore.list() 的结果（只读，和两条线看到的是同一份）。 */
+  notes: readonly MemoryNote[]
   manuals?: readonly ManualListing[]
   guide?: { pages: number }
   environment?: { name: string; rules: string }
@@ -265,6 +333,6 @@ export function buildHelperPrompt(input: HelperPromptInput): string {
   const environment = input.environment ? environmentSection(input.environment) : undefined
   if (environment !== undefined) parts.push(environment)
   if (input.methods) parts.push(methodsSection(input.methods, { readOnly: true }))
-  parts.push(`# 她的记忆（只读，两条线每一轮看到的就是这一份）\n${input.memory.trim().length > 0 ? input.memory : '（还没有记下任何东西）'}`)
+  parts.push(memorySection(input.notes, '# 她的记忆（只读，派你出来这一刻的样子；按需的用 recall 读全文）'))
   return parts.join('\n\n')
 }

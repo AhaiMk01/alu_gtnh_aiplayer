@@ -1588,10 +1588,14 @@ export class PanelServer {
   // ── 记忆 ──
 
   private memoryList(): unknown {
+    // totalChars / maxChars 是常驻那一档的（全文一直在模型眼前，上限小）；按需那一档另有一对
+    const limits = this.deps.config.get().bot.limits
     return {
       notes: this.deps.memory.list(),
-      totalChars: this.deps.memory.totalChars(),
-      maxChars: this.deps.config.get().bot.limits.memoryMaxChars,
+      totalChars: this.deps.memory.totalChars(true),
+      maxChars: limits.memoryMaxChars,
+      recallChars: this.deps.memory.totalChars(false),
+      recallMaxChars: limits.memoryRecallMaxChars,
     }
   }
 
@@ -1600,7 +1604,10 @@ export class PanelServer {
       throw new HttpError(400, 'bad_request', '需要 key 和 text')
     }
     try {
-      this.deps.memory.set(body.key, body.text, this.now())
+      // pinned 不给：这一条（或者改名前的那一条）原来在哪一档就还在哪一档，新的一条算常驻
+      const before = typeof body.previousKey === 'string' ? this.deps.memory.get(body.previousKey) : undefined
+      const pinned = typeof body.pinned === 'boolean' ? body.pinned : (this.deps.memory.get(body.key)?.pinned ?? before?.pinned)
+      this.deps.memory.set(body.key, body.text, { now: this.now(), ...(pinned !== undefined ? { pinned } : {}) })
     } catch (e) {
       throw new HttpError(400, 'bad_request', `没存上：${errorText(e)}`)
     }

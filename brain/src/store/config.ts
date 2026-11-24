@@ -52,8 +52,10 @@ export interface LimitsConfig {
    * 关掉就是一轮结束时就地写，写完才接下一轮。
    */
   backgroundCompaction: boolean
-  /** 记忆总长度上限（字符）。 */
+  /** 常驻的记忆（全文一直在模型眼前的那一档）合计长度上限（字符）。 */
   memoryMaxChars: number
+  /** 按需的记忆（眼前只有键和开头、全文用 recall 读的那一档）合计长度上限（字符）。 */
+  memoryRecallMaxChars: number
   /** 单个工具结果的长度上限（字符）。 */
   toolResultMaxChars: number
   /** 例程（它写的后台程序）没说跑多久时最多跑几分钟。 */
@@ -131,6 +133,34 @@ export interface StoredProvider {
   models: ModelConfig[]
 }
 
+/** 本地 System-1 决策门控的可选模型预设。 */
+export type DecisionPreset = 'intern-0.8b-cpu' | 'intern-0.8b-gpu' | '4b-gpu' | 'custom'
+
+/** 本地 System-1 决策门控配置（可选，默认关闭）。 */
+export interface DecisionConfig {
+  /** 是否开启本地决策门控。默认 false。 */
+  enabled: boolean
+  /** 对应的本地模型预设，便于与 start-decision.bat 对齐。 */
+  preset: DecisionPreset
+  /** 本地 llama-server 地址。 */
+  baseUrl: string
+  /** 校准温度（intern-0.8b 为 2.748，4b-gpu 为 1.22）。 */
+  temperature: number
+  /** 仅当“忽略/跳过”的校准置信度 >= 此值才拦截，否则放行给主模型。 */
+  minConfidence: number
+  /** 单次门控请求超时（毫秒）；超时自动放行。 */
+  timeoutMs: number
+}
+
+export const DEFAULT_DECISION: DecisionConfig = {
+  enabled: false,
+  preset: 'intern-0.8b-cpu',
+  baseUrl: 'http://127.0.0.1:18080',
+  temperature: 2.748,
+  minConfidence: 0.72,
+  timeoutMs: 1500,
+}
+
 export interface BrainConfig {
   /**
    * 3：对话线和干活线各选一个模型（docs/TALK_WORK.md）。2 是只有一条线、只选一个模型的格式；1 是一个服务商只有一个模型的旧格式。
@@ -156,6 +186,8 @@ export interface BrainConfig {
   helperModelId: string
   /** 本地资料（任务书、物品表）的目录；相对路径相对 brain/ 目录，空字符串表示用默认的 packdata。 */
   packdataDir: string
+  /** 本地 System-1 决策门控（可选，默认关闭）。 */
+  decision?: DecisionConfig
 }
 
 /** 本地资料目录的默认位置（相对 brain/）。 */
@@ -182,6 +214,7 @@ export const DEFAULT_LIMITS: LimitsConfig = {
   // 就地写时正式服上对话线每次卡 90–194 秒（玩家说话要等一两分钟），干活线 107–660 秒
   backgroundCompaction: true,
   memoryMaxChars: 4000,
+  memoryRecallMaxChars: 200_000,
   toolResultMaxChars: 20_000,
   // 例程不限调用次数（一口气搬一万多个东西的活要几千次调用），靠时长、连续失败和随时可停来管：默认两小时，最长十二小时
   routineMinutes: 120,
@@ -470,6 +503,7 @@ export function normalizeConfig(raw: unknown): BrainConfig {
         talkHistoryTokenThreshold: int(limits.talkHistoryTokenThreshold, DEFAULT_LIMITS.talkHistoryTokenThreshold, 2000, 2_000_000),
         backgroundCompaction: typeof limits.backgroundCompaction === 'boolean' ? limits.backgroundCompaction : DEFAULT_LIMITS.backgroundCompaction,
         memoryMaxChars: int(limits.memoryMaxChars, DEFAULT_LIMITS.memoryMaxChars, 200, 100_000),
+        memoryRecallMaxChars: int(limits.memoryRecallMaxChars, DEFAULT_LIMITS.memoryRecallMaxChars, 1000, 5_000_000),
         toolResultMaxChars: int(limits.toolResultMaxChars, DEFAULT_LIMITS.toolResultMaxChars, 500, 100_000),
         routineMinutes: int(limits.routineMinutes, DEFAULT_LIMITS.routineMinutes, 1, ROUTINE_MINUTES_LIMIT),
         // 最长不能比默认的还短
@@ -495,6 +529,24 @@ export function normalizeConfig(raw: unknown): BrainConfig {
     helperProviderId: helperProvider && helperModel ? helperProvider.id : '',
     helperModelId: helperProvider && helperModel ? helperModel.id : '',
     packdataDir: str(raw.packdataDir, '').trim().slice(0, 1000),
+    ...(isRecord(raw.decision)
+      ? {
+          decision: {
+            enabled: raw.decision.enabled === true,
+            preset:
+              raw.decision.preset === 'intern-0.8b-cpu' ||
+              raw.decision.preset === 'intern-0.8b-gpu' ||
+              raw.decision.preset === '4b-gpu' ||
+              raw.decision.preset === 'custom'
+                ? raw.decision.preset
+                : DEFAULT_DECISION.preset,
+            baseUrl: str(raw.decision.baseUrl, DEFAULT_DECISION.baseUrl).trim() || DEFAULT_DECISION.baseUrl,
+            temperature: num(raw.decision.temperature, DEFAULT_DECISION.temperature, 0.05, 10),
+            minConfidence: num(raw.decision.minConfidence, DEFAULT_DECISION.minConfidence, 0.5, 0.999),
+            timeoutMs: int(raw.decision.timeoutMs, DEFAULT_DECISION.timeoutMs, 100, 30_000),
+          },
+        }
+      : {}),
   }
 }
 

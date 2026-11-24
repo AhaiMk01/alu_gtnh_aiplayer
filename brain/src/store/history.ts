@@ -2,15 +2,38 @@
 // 压缩只整轮整轮地切，所以工具调用和结果永远成对。
 
 import path from 'node:path'
-import { withoutImages } from '../llm/index.ts'
+import { withoutImages, withoutOpaque } from '../llm/index.ts'
 import type { Message } from '../llm/index.ts'
 import { readJson, writeJsonAtomic } from './files.ts'
 import { isRecord } from '../util.ts'
+
+/**
+ * 这一轮开头给模型看过“一直在眼前的那三节”（手册目录、基地的做法、记忆，见 agent/standing.ts）时记下的：
+ * 给的是全貌（base）还是只说了变动，以及给完以后它眼前的是哪一版（每一节里每一样的指纹）。
+ * 和这一轮的消息一起落盘：下一轮据此只说变了什么，历史里没有带全貌的一轮了就重给全貌。
+ */
+export interface TurnStanding {
+  base: boolean
+  /** 节 → 这一节里的每一样 → 它那段字的指纹。 */
+  seen: Record<string, Record<string, string>>
+}
 
 export interface Turn {
   id: number
   startedAt: number
   messages: Message[]
+  /** 这一轮开头没给那三节（它们没变）时没有这一项。 */
+  standing?: TurnStanding
+}
+
+function parseStanding(v: unknown): TurnStanding | undefined {
+  if (!isRecord(v) || !isRecord(v.seen)) return undefined
+  const seen: Record<string, Record<string, string>> = {}
+  for (const [section, items] of Object.entries(v.seen)) {
+    if (!isRecord(items)) continue
+    seen[section] = Object.fromEntries(Object.entries(items).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  }
+  return { base: v.base === true, seen }
 }
 
 /** 摘要是哪几轮压成的。 */
@@ -79,10 +102,12 @@ export class HistoryStore {
       if (Array.isArray(raw.turns)) {
         for (const t of raw.turns) {
           if (!isRecord(t) || !Array.isArray(t.messages)) continue
+          const standing = parseStanding(t.standing)
           turns.push({
             id: typeof t.id === 'number' ? t.id : turns.length + 1,
             startedAt: typeof t.startedAt === 'number' ? t.startedAt : 0,
             messages: t.messages.filter(isMessage),
+            ...(standing ? { standing } : {}),
           })
         }
       }
@@ -119,11 +144,11 @@ export class HistoryStore {
   }
 
   /**
-   * 一轮结束，记进历史。这一轮里给模型看过的图不存：换成一句占位文字。
-   * 图很贵，留在历史里的话之后每一轮都要为同一张图再付一次钱；要再看，它会重新要。
+   * 一轮结束，记进历史。这一轮里给模型看过的图不存（换成占位文字），也不存 opaque 思考块（thinking / reasoning_content）：
+   * 它们只在当前轮的多步调用里需要回放，留在历史里会导致之后每一轮反复付钱。
    */
   appendTurn(turn: Turn): void {
-    this.state.turns.push({ ...turn, messages: withoutImages(turn.messages) })
+    this.state.turns.push({ ...turn, messages: withoutOpaque(withoutImages(turn.messages)) })
     this.save()
   }
 

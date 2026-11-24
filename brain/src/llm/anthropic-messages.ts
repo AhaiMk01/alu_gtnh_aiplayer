@@ -34,6 +34,7 @@ interface AnthropicOptions {
   authStyle: 'x-api-key' | 'bearer'
   promptCaching: boolean
   cacheConversation: boolean
+  cacheTtl: '5m' | '1h'
 }
 
 function readOptions(config: ProviderConfig): AnthropicOptions {
@@ -43,6 +44,7 @@ function readOptions(config: ProviderConfig): AnthropicOptions {
     authStyle: o.authStyle === 'bearer' ? 'bearer' : 'x-api-key',
     promptCaching,
     cacheConversation: promptCaching && o.cacheConversation === true,
+    cacheTtl: o.cacheTtl === '1h' ? '1h' : '5m',
   }
 }
 
@@ -53,7 +55,9 @@ export function anthropicEndpoint(baseUrl: string): string {
   return joinUrl(trimmed, '/v1/messages')
 }
 
-const CACHE_CONTROL = { type: 'ephemeral' } as const
+function cacheControl(ttl: '5m' | '1h'): Block {
+  return ttl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' }
+}
 type Block = Record<string, unknown>
 
 function imageBlock(image: ImageAttachment): Block {
@@ -105,10 +109,11 @@ export function buildAnthropicBody(config: ProviderConfig, req: GenerateRequest)
   if (wire.length === 0 || wire[0]!.role !== 'user') {
     wire.unshift({ role: 'user', content: [{ type: 'text', text: '(continue)' }] })
   }
+  const cc = cacheControl(options.cacheTtl)
   if (options.cacheConversation) {
     const last = wire[wire.length - 1]!
     const block = last.content[last.content.length - 1]
-    if (last.role === 'user' && block) last.content[last.content.length - 1] = { ...block, cache_control: CACHE_CONTROL }
+    if (last.role === 'user' && block) last.content[last.content.length - 1] = { ...block, cache_control: cc }
   }
 
   const body: Record<string, unknown> = {
@@ -118,7 +123,7 @@ export function buildAnthropicBody(config: ProviderConfig, req: GenerateRequest)
   }
   if (req.system.trim().length > 0) {
     body.system = options.promptCaching
-      ? [{ type: 'text', text: req.system, cache_control: CACHE_CONTROL }]
+      ? [{ type: 'text', text: req.system, cache_control: cc }]
       : req.system
   }
   if (req.tools.length > 0) {
@@ -127,7 +132,7 @@ export function buildAnthropicBody(config: ProviderConfig, req: GenerateRequest)
       description: t.description,
       input_schema: t.inputSchema,
     }))
-    if (options.promptCaching) tools[tools.length - 1]!.cache_control = CACHE_CONTROL
+    if (options.promptCaching) tools[tools.length - 1]!.cache_control = cc
     body.tools = tools
     if (req.toolChoice === 'auto') body.tool_choice = { type: 'auto' }
     else if (req.toolChoice === 'required') body.tool_choice = { type: 'any' }

@@ -260,7 +260,9 @@ describe('基地的做法', () => {
     h.agent.handleEvent(told('去仓库'))
     await h.agent.whenIdle()
     const empty = '# 基地的做法\n这个基地怎么做东西的记录：主人教的，和你自己定过的。total_materials 展开一样东西要的材料时按它走；base_methods 看全部，set_base_method 记一条、改一条、删一条。\n（现在一条都还没记。）\n\n# 你的记忆\n'
-    for (const system of [h.llm.requests[0]!.system ?? '', h.talk.requests[0]!.system ?? '']) assert.ok(system.includes(empty), system.slice(-500))
+    for (const prompt of [h.llm.lastUserText(0), h.talk.lastUserText(0)]) assert.ok(prompt.includes(empty), prompt.slice(-500))
+    const workSysBefore = h.llm.requests[0]!.system ?? ''
+    const talkSysBefore = h.talk.requests[0]!.system ?? ''
     // 记了几条（存储是两条线共用的那一份）
     h.methods.set({ kind: 'part', key: 'part:plate', prefix: 'plate', way: '卷板机', from: 'ingot', by: 'owner', at: NOW, why: '一锭一板' })
     h.methods.set({ kind: 'part', key: 'part:stick:Steel', prefix: 'stick', material: 'Steel', way: '压模机', by: 'self', at: NOW, why: '' })
@@ -283,10 +285,17 @@ describe('基地的做法', () => {
       '两种做法用的料一样时（工具不算料）：用 有序合成，不用 组装机；只在 有序合成 那条不用工具时（主人定的：组装机还要耗电）',
       '没有更具体的记录时，做法的先后：有序合成 > 组装机（主人定的：手工不耗电）',
       '另外记着 1 样具体的东西各用哪条配方、 1 台机器各是干什么的：base_methods 看。',
-      '',
-      '# 你的记忆',
+      '[需要你处理的事]',
     ].join('\n')
-    for (const system of [h.llm.requests.at(-1)!.system ?? '', h.talk.requests.at(-1)!.system ?? '']) assert.ok(system.includes(section), system.slice(-700))
+    // 上一轮开头给过全貌了：这一轮开头只说变了的那一节（整节重给），手册目录和记忆没变，不再给
+    const changed = `[手册目录、基地的做法、你的记忆：上次给你看过以后变了的。没提到的照旧。]\n\n${section.replace('# 基地的做法', '# 基地的做法（变了，整节以这一份为准）')}`
+    for (const prompt of [h.llm.lastUserText(h.llm.requests.length - 1), h.talk.lastUserText(h.talk.requests.length - 1)]) {
+      assert.ok(prompt.startsWith(changed), prompt.slice(0, 900))
+      assert.equal(/^# 手册|^# 你的记忆/m.test(prompt), false)
+    }
+    // 记了新做法后，静态 system 前缀必须保持完全不变（不击穿历史 KV 缓存）
+    assert.equal(h.llm.requests.at(-1)!.system ?? '', workSysBefore)
+    assert.equal(h.talk.requests.at(-1)!.system ?? '', talkSysBefore)
     // 钢销用哪条配方、卷板机是干什么的，不在提示词里
     assert.equal((h.llm.requests.at(-1)!.system ?? '').includes('专门压板'), false)
   })

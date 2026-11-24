@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { MockBridge, readSchematic } from './mock-bridge.ts'
-import { MockLlm } from './mock-llm.ts'
+import { MockLlm, withoutStanding } from './mock-llm.ts'
 import type { MockReply, RecordedLlmRequest } from './mock-llm.ts'
 
 type Json = Record<string, any>
@@ -710,7 +710,8 @@ function helperResponder(messages: any[]): MockReply {
 function twoLineResponder(req: RecordedLlmRequest): MockReply {
   const messages: any[] = Array.isArray(req.body?.messages) ? req.body.messages : []
   const last = messages[messages.length - 1]
-  const text = typeof last?.content === 'string' ? last.content : Array.isArray(last?.content) ? last.content.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n') : ''
+  // 手册目录、基地的做法和记忆那一段不算这一轮的事（不然目录里的字会被当成指令）
+  const text = withoutStanding(typeof last?.content === 'string' ? last.content : Array.isArray(last?.content) ? last.content.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n') : '')
   const afterTool = last?.role === 'tool'
   const tools: string[] = Array.isArray(req.body?.tools) ? req.body.tools.map((t: any) => t?.function?.name ?? t?.name) : []
   // 写交接记录（压缩历史、面板上的试写）：照它要的小节写一份；别的不带工具的调用（测试连接）回一句
