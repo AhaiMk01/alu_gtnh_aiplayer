@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,6 +14,24 @@ import type { MockBlueprint } from './mock-bridge.ts'
 export function tmpDir(prefix = 'aiplayer-test-'): { dir: string; cleanup: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+/**
+ * 让大脑子进程照常收尾退出（退出码 0）。POSIX 上发 SIGTERM。Windows 上没有信号，kill 是直接杀掉、收尾不会跑，
+ * 所以经 IPC 发一句 shutdown（main.ts 认这一句）：起子进程时 stdio 里要带 'ipc'。
+ */
+export function stopBrain(child: ChildProcess): void {
+  if (process.platform === 'win32' && child.connected) child.send('shutdown')
+  else child.kill('SIGTERM')
+}
+
+/**
+ * 断言一个文件或目录的权限位（0o600、0o700）。Windows 上没有 POSIX 权限：chmod 只管只读位，stat 给的也不是设进去的数，
+ * 那里不断言（数据目录在 Windows 上靠用户目录自己的访问控制）。
+ */
+export function assertMode(file: string, expected: number, message?: string): void {
+  if (process.platform === 'win32') return
+  assert.equal(fs.statSync(file).mode & 0o777, expected, message)
 }
 
 /** 轮询等一个条件成立；超时则抛错并带上说明。 */
