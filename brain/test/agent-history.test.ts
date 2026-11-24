@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { STATE_DROPPED, chooseCut, compactHistory, historyTokens, summaryCap, truncateOldToolResults } from '../src/agent/compaction.ts'
+import { SEGMENT_MAX_CHARS, STATE_DROPPED, chooseCut, compactHistory, historyTokens, summaryCap, truncateOldToolResults } from '../src/agent/compaction.ts'
 import { LlmError } from '../src/llm/index.ts'
 import type { GenerateRequest, GenerateResult, LlmClient, Message } from '../src/llm/index.ts'
 import { DEFAULT_LIMITS } from '../src/store/config.ts'
@@ -588,7 +588,7 @@ describe('agent 跑久了以后的历史', () => {
     assert.equal(seen.length, 0)
     const ids = h.history.get().turns.map((turn) => turn.id)
     assert.equal(ids.length, 18)
-    // 主人把阈值调小：下一轮结束时要换掉十七轮（留最近两轮），记录有二十六万多字符，一次只看二十四万
+    // 主人把阈值调小：下一轮结束时要换掉十七轮（留最近两轮），记录有二十六万多字符，一次只看 SEGMENT_MAX_CHARS 那么多（一轮一万五千多字，所以头一段比上限短不到两万）
     h.settings.historyTokenThreshold = 20_000
     h.llm.enqueue(respond(19), respond(19), respond(19))
     h.agent.handleEvent(taskEnded('t19', 'done'))
@@ -596,7 +596,7 @@ describe('agent 跑久了以后的历史', () => {
     assert.equal(seen.length, 2)
     assert.ok(seen[0]!.startsWith(`【之后的经历（一共 2 段，这是第 1 段）】\n=== 第 ${ids[0]} 轮 ===\n`))
     assert.ok(seen[1]!.startsWith('【已有的交接记录】\n第 1 版\n\n【之后的经历（一共 2 段，这是第 2 段）】\n=== 第 '))
-    assert.ok(seen[0]!.length <= 240_100 && seen[0]!.length > 200_000, `first segment ${seen[0]!.length} chars`)
+    assert.ok(seen[0]!.length <= SEGMENT_MAX_CHARS + 100 && seen[0]!.length > SEGMENT_MAX_CHARS - 20_000, `first segment ${seen[0]!.length} chars`)
     const state = h.history.get()
     assert.equal(state.summary, '第 2 版')
     // 换掉的每一轮正好在一段里，留下的两轮不在

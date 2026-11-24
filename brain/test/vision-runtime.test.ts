@@ -7,7 +7,9 @@ import { snapshotScene } from '../src/vision/scene.ts'
 import { assertReleased, fixture, observation, until } from './fixture-vision.ts'
 
 // Tests here require no Chrome installation, model credentials, game connection or packdata.
-test('a cancelled request never starts Chrome, and concurrent pictures get an immediate busy result', async t => {
+// The stand-in Chrome is a `#!` script. Windows cannot spawn one, so the tests that launch it run on POSIX only.
+const launchesFakeChrome = process.platform === 'win32' ? { skip: 'the stand-in Chrome is a #! script, which Windows cannot spawn' } : {}
+test('a cancelled request never starts Chrome, and concurrent pictures get an immediate busy result', launchesFakeChrome, async t => {
   const f = await fixture(t)
   await assert.rejects(f.renderer.render(observation, { signal: AbortSignal.abort() }), { name: 'AbortError' })
   assert.deepEqual(await f.launches(), [])
@@ -20,7 +22,7 @@ test('a cancelled request never starts Chrome, and concurrent pictures get an im
   await assertReleased(launch)
 })
 
-test('cancelling page startup closes its HTTP assets, Chrome and private profile', async t => {
+test('cancelling page startup closes its HTTP assets, Chrome and private profile', launchesFakeChrome, async t => {
   const f = await fixture(t, 'protocol')
   const controller = new AbortController()
   const rendering = assert.rejects(f.renderer.render(observation, { signal: controller.signal }), { name: 'AbortError' })
@@ -38,7 +40,7 @@ test('cancelling page startup closes its HTTP assets, Chrome and private profile
   await assertReleased(launch)
 })
 
-test('a startup timeout reaps even a subprocess that ignores graceful termination and allows a fresh attempt', async t => {
+test('a startup timeout reaps even a subprocess that ignores graceful termination and allows a fresh attempt', launchesFakeChrome, async t => {
   const f = await fixture(t, 'stubborn')
   const rendering = assert.rejects(f.renderer.render(observation, { timeoutMs: 300 }), /timed out/)
   const [launch] = await until(f.launches, rows => rows.length > 0)
@@ -52,7 +54,7 @@ test('a startup timeout reaps even a subprocess that ignores graceful terminatio
   await assertReleased(rows[1])
 })
 
-test('a failed spawn and malformed CDP data reject promptly, then a later request can launch again', async t => {
+test('a failed spawn and malformed CDP data reject promptly, then a later request can launch again', launchesFakeChrome, async t => {
   const f = await fixture(t, 'malformed')
   const wrapper = await readFile(f.executable)
   await writeFile(f.executable, '#!/missing/interpreter\n')
@@ -67,7 +69,7 @@ test('a failed spawn and malformed CDP data reject promptly, then a later reques
   assert.equal((await f.launches()).length, 2)
 })
 
-test('Chrome exiting during startup rejects its outstanding request and releases the HTTP endpoint', async t => {
+test('Chrome exiting during startup rejects its outstanding request and releases the HTTP endpoint', launchesFakeChrome, async t => {
   const f = await fixture(t, 'protocol')
   const rendering = assert.rejects(f.renderer.render(observation), /Chrome (exited|CDP pipe closed)/)
   const rows = await until(f.launches, rows => rows.some(r => !!r.url))
@@ -77,7 +79,7 @@ test('Chrome exiting during startup rejects its outstanding request and releases
   await assertReleased(launch)
 })
 
-test('closing while starting is terminal, idempotent, releases resources and fits the brain shutdown budget', async t => {
+test('closing while starting is terminal, idempotent, releases resources and fits the brain shutdown budget', launchesFakeChrome, async t => {
   const f = await fixture(t, 'stubborn')
   const rendering = assert.rejects(f.renderer.render(observation), /closed/)
   const [launch] = await until(f.launches, rows => rows.length > 0)
@@ -99,7 +101,7 @@ test('closing immediately after a first request cannot leave a late-started Chro
   assert.deepEqual(await f.launches(), [])
 })
 
-test('a missing browser or atlas is unavailable on use, not on construction', async t => {
+test('a missing browser or atlas is unavailable on use, not on construction', launchesFakeChrome, async t => {
   const f = await fixture(t)
   const noChrome = new FirstPersonRenderer(f.packdata, { executable: '/missing/browser' })
   const noAtlas = new FirstPersonRenderer({ dir: '/unused' })
@@ -142,7 +144,7 @@ test('scene diagnostics name missing materials and coarse GT, garage-door and gu
   assert.ok(diagnostics.approximations.some(d => d.kind === 'TConstruct:GlassBlock' && d.reason.includes('guessed')))
 })
 
-test('a closed CDP command pipe rejects its caller instead of leaving it hanging', async t => {
+test('a closed CDP command pipe rejects its caller instead of leaving it hanging', launchesFakeChrome, async t => {
   const f = await fixture(t, 'closed-input')
   const chrome = new ChromePipe(f.executable, f.dir, () => {})
   try {
@@ -151,7 +153,7 @@ test('a closed CDP command pipe rejects its caller instead of leaving it hanging
   } finally { await chrome.close() }
 })
 
-test('a broken subprocess cannot accumulate unbounded CDP calls, and closing rejects every waiting caller', async t => {
+test('a broken subprocess cannot accumulate unbounded CDP calls, and closing rejects every waiting caller', launchesFakeChrome, async t => {
   const f = await fixture(t)
   const chrome = new ChromePipe(f.executable, f.dir, () => {})
   const replies = Array.from({ length: 16 }, () => assert.rejects(chrome.call('Browser.getVersion'), /closed/))

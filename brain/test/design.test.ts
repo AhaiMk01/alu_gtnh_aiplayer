@@ -561,11 +561,15 @@ describe('沙箱', () => {
       attempt('start a process', () => execFileSync('id'))
       attempt('start a worker', () => new Worker('1', { eval: true }))
       attempt('make code from a string', () => new Function('return 1')())
-      attempt('environment', () => { if (Object.keys(process.env).length > 0) return; throw Object.assign(new Error('empty'), { code: 'EMPTY' }) })
+      // 大脑的环境变量一个都没带过来。Windows 上系统自己会给每个进程补一组（SYSTEMROOT、PATH、USERPROFILE……），那些不算
+      const system = process.platform === 'win32' ? ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'PATH', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR'] : []
+      attempt('environment', () => { if (Object.keys(process.env).some((key) => !system.includes(key.toUpperCase()))) return; throw Object.assign(new Error('empty'), { code: 'EMPTY' }) })
       console.log(JSON.stringify(out))
       `,
     )
-    // 和 sandbox.ts 起子进程用的是同一组参数、同一个（空的）环境
+    // 和 sandbox.ts 起子进程用的是同一组参数、同一个（空的）环境。大脑这边放一个带密钥的变量：它不该出现在沙箱里
+    process.env.AIPLAYER_TEST_SECRET = 'sk-very-secret'
+    t.after(() => delete process.env.AIPLAYER_TEST_SECRET)
     const how = sandboxSpawn([allowed], 64)
     const run = spawnSync(process.execPath, [...how.args, probe], { ...how.options, encoding: 'utf8' })
     assert.equal(run.status, 0, run.stderr)

@@ -102,7 +102,9 @@ test('same local recipe moved to another ref keeps identity, while stale binding
   } finally { f.close() }
 })
 
-test('replacing export files cannot sign an old loaded recipe with a new dataset fingerprint', () => {
+// The brain keeps recipes.jsonl open. Windows refuses to rename another file over an open one, so an export cannot replace
+// it under a running brain there and this situation does not arise.
+test('replacing export files cannot sign an old loaded recipe with a new dataset fingerprint', { skip: process.platform === 'win32' ? 'Windows does not let an open file be replaced' : false }, () => {
   const f = fixture([row])
   try {
     const original = describeRecipes(f.packdata, [0]).recipes[0]
