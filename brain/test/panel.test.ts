@@ -34,7 +34,7 @@ import type { AgentHarness } from './agent-harness.ts'
 import { buildGuidePackdata, pythonMissing } from './fixture-guide.ts'
 import { P, R, writePlanFixture } from './fixture-plan.ts'
 import { S, writeStructureFixture } from './fixture-structures.ts'
-import { blueprintReadAnswer, encodePng, mockBlueprint, tmpDir, waitFor } from './helpers.ts'
+import { assertMode, blueprintReadAnswer, encodePng, mockBlueprint, tmpDir, waitFor } from './helpers.ts'
 import { readBlueprintAnswer, readSchematic } from './mock-bridge.ts'
 
 const FULL_KEY = 'sk-live-ABCDEFGHIJKLMNOP-9876'
@@ -335,7 +335,7 @@ describe('面板：API key 只写不读', () => {
     // 大脑自己用的那份是完整的
     assert.equal(s.config.activeProvider()?.apiKey, FULL_KEY)
     // 文件权限 600
-    assert.equal(fs.statSync(path.join(s.tmp.dir, 'config.json')).mode & 0o777, 0o600)
+    assertMode(path.join(s.tmp.dir, 'config.json'), 0o600)
   })
 
   it('编辑时 key 留空表示不修改；填了新值才替换', async (t) => {

@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { it } from 'node:test'
 import { ConfigStore } from '../src/store/config.ts'
-import { tmpDir } from './helpers.ts'
+import { stopBrain, tmpDir } from './helpers.ts'
 
 async function until<T>(probe: () => Promise<T | false>, label: string, timeout = 30_000): Promise<T> {
   const end = Date.now() + timeout
@@ -93,11 +93,11 @@ return {id:first.data.id,nativeContractFound:true,staticAnalysis:saved.data.summ
     cwd: tmp.dir,
     env: { PATH: path.dirname(process.execPath), AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_PACKDATA: pack,
       AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: String(panelPort), AIPLAYER_BRIDGE_PORT: '25682' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   let output = ''
-  child.stdout.on('data', chunk => { output += String(chunk) })
-  child.stderr.on('data', chunk => { output += String(chunk) })
+  child.stdout!.on('data', chunk => { output += String(chunk) })
+  child.stderr!.on('data', chunk => { output += String(chunk) })
   const exited = once(child, 'exit')
   const origin = `http://127.0.0.1:${panelPort}`
   let cookie = ''
@@ -136,7 +136,7 @@ return {id:first.data.id,nativeContractFound:true,staticAnalysis:saved.data.summ
     if (ref !== undefined) assert.ok(record.provenance.some((source: { status: string }) => source.status === 'local-current'))
     if (process.env.AIPLAYER_QA_RECEIPT) fs.writeFileSync(process.env.AIPLAYER_QA_RECEIPT, JSON.stringify({ root, calls, indexVisible, toolText, record }, null, 2))
   } finally {
-    child.kill('SIGTERM')
+    stopBrain(child)
     const timeout = setTimeout(() => child.kill('SIGKILL'), 12_000)
     try { await exited } finally { clearTimeout(timeout) }
     model.closeAllConnections()

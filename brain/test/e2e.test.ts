@@ -12,9 +12,10 @@ import path from 'node:path'
 import { it } from 'node:test'
 import { buildFixturePackdata, pythonMissing } from './fixture-pack.ts'
 import { P, R, installMockBase, stack, writePlanFixture } from './fixture-plan.ts'
-import { encodePng, makeSchematic, sleep, tmpDir, waitFor } from './helpers.ts'
+import { assertMode, encodePng, makeSchematic, sleep, stopBrain, tmpDir, waitFor } from './helpers.ts'
 import { MockBridge } from './mock-bridge.ts'
 import { MockLlm, imagesInRequest, isTalkLine, talkRelay } from './mock-llm.ts'
+import type { MockReply, RecordedLlmRequest } from './mock-llm.ts'
 
 const BRAIN_ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -63,7 +64,7 @@ function startBrain(dataDir: string, bridge: MockBridge, opts: { packdata?: stri
       // 开发机上的 brain/packdata 是真实整合包生成的，不能混进测试：没指定就指向一个不存在的目录
       AIPLAYER_PACKDATA: opts.packdata ?? path.join(dataDir, 'no-packdata'),
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   let out = ''
   child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
@@ -159,7 +160,9 @@ it('端到端：聊天 → 对话线应一声并交给干活线 → 干活线启
   assert.match(firstUser.content, /Steve 说：Alu 把 0,0 到 15,15 这块平到 64/)
   assert.match(firstUser.content, /Alu: online in overworld/)
   const workTools = (firstTurn.body.tools as { function: { name: string } }[]).map((x) => x.function.name)
-  assert.ok(workTools.includes('flatten_area') && workTools.includes('report') && !workTools.includes('say') && !workTools.includes('whisper') && !workTools.includes('tell_worker'), workTools.join(' '))
+  // 平地是库函数：不在每轮发的清单里（run_program 的说明里列着），它按名字直接调照常执行
+  assert.ok(workTools.includes('dig_blocks') && !workTools.includes('flatten_area') && workTools.includes('report') && !workTools.includes('say') && !workTools.includes('whisper') && !workTools.includes('tell_worker'), workTools.join(' '))
+  assert.match((firstTurn.body.tools as { function: { name: string; description: string } }[]).find((x) => x.function.name === 'run_program')!.function.description, /\n- flatten_area /)
   // 任务在跑，模型没有被再次调用
   assert.equal(bridge.bots.get('Alu')?.task?.type, 'flatten')
 
@@ -262,11 +265,11 @@ it('端到端：聊天 → 对话线应一声并交给干活线 → 干活线启
   await untilLogged('the spawn event after the owner brought it back', /在面板上让 Alu 上线了/)
 
   // 10. 正常退出，数据落盘且权限收紧
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
-  assert.equal(fs.statSync(tmp.dir).mode & 0o777, 0o700)
+  assertMode(tmp.dir, 0o700)
   for (const name of ['config.json', 'history.json', 'talk-history.json', 'usage.json', 'bridge-state.json', 'agent-state.json', 'talk-state.json', 'lines-state.json', 'chat-log.json']) {
-    assert.equal(fs.statSync(path.join(tmp.dir, name)).mode & 0o777, 0o600, name)
+    assertMode(path.join(tmp.dir, name), 0o600, name)
   }
   // 两条线的历史各落各的：干活线两轮（领事、任务结束），对话线两轮（主人说话、干活线汇报）；轮的编号不重
   const history = JSON.parse(fs.readFileSync(path.join(tmp.dir, 'history.json'), 'utf8'))
@@ -317,7 +320,7 @@ it('端到端：大脑进程重启后，重启期间结束的任务照样把它�
   await waitFor('first turn finished', () => llm.requests.length === 2, 10_000)
 
   // 停掉大脑；它不在的时候任务失败了
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
   bridge.finishTask('Alu', { error: { code: 'unreachable', message: 'no path to 30,64,30' } })
 
@@ -331,7 +334,7 @@ it('端到端：大脑进程重启后，重启期间结束的任务照样把它�
   assert.equal(bridge.hellos[1]!.serverEpoch, bridge.epoch)
   assert.equal(typeof bridge.hellos[1]!.lastSeq, 'number')
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -419,7 +422,7 @@ it('端到端：主人在面板上传图纸 → 叫它照着盖 → 先对比（
   assert.match(woken, /now \(the world compared with the blueprint\): cells 41, done 25, toPlace 15, byHand 1, blocked 0, extra 0/)
   assert.match(woken, /byHandBlocks \(a player has to place them\): 1× minecraft:chest\/3/)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -516,7 +519,7 @@ it('端到端：主人只给目标（做一个 Copter Blades）→ 它查物品�
     [1, 0, 0, 1],
   )
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -619,7 +622,7 @@ it('端到端：大脑带着本地配方册启动，主人指着箱子说“做�
   const count = (id: string, meta: number) => inventory.filter((i) => i.id === id && i.meta === meta).reduce((n, i) => n + i.count, 0)
   assert.deepEqual([count('adventurebackpack:backpackComponent', 6), count('IC2:itemRecipePart', 12), count(GT, 27305), count('gregtech:gt.metatool.01', 22)], [1, 0, 0, 1])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -707,7 +710,7 @@ it('端到端：主人在面板写了一本手册，然后问“任务书下一�
   assert.match(seen(3), /- reward 1: item: 10× gregtech:gt\.metaitem\.01\/32000 \\"Copper Coin\\"/)
   assert.deepEqual(bridge.commandLog[0], { bot: 'Alu', command: 'tell Steve 能做的有 3 个，最近的是做个直升机背包交任务。' })
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -766,7 +769,7 @@ it('端到端：大脑带着本地任务书资料启动，主人问“任务书�
   assert.deepEqual(bridge.requestsOf('quest.get'), [{ id: '4a', player: 'Steve' }])
   assert.deepEqual(bridge.commandLog[0], { bot: 'Alu', command: 'tell Steve 能做的有 6 个，比如“飞向天空”：做个直升机背包。' })
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -840,10 +843,10 @@ it('端到端：主人在面板传一张图，叫它做成像素画 → 它写�
   await waitFor('first turn finished', () => llm.requests.length === 3, 10_000).catch((e) => assert.fail(`${e.message}${diag()}`))
   const seen = (n: number) => JSON.stringify(llm.requests[n]!.body.messages.at(-1))
   // 提示词里指了路：手册目录里有 design
-  assert.match(JSON.stringify(llm.requests[0]!.body.messages[0]), /- design：[^\\]+/)
-  // 这两个名字都不在发给它的工具清单里
+  assert.match(JSON.stringify(llm.requests[0]!.body.messages), /- design：[^\\]+/)
+  // 这两个名字都不在发给它的工具清单里；照图纸盖的 build_blueprint 也是库函数，同样不在清单里、按名字调照常执行
   const offered = (llm.requests[0]!.body.tools as { function: { name: string } }[]).map((tool) => tool.function.name)
-  assert.deepEqual([offered.includes('list_images'), offered.includes('check_blueprint'), offered.includes('list_designs'), offered.includes('build_blueprint')], [false, false, true, true])
+  assert.deepEqual([offered.includes('list_images'), offered.includes('check_blueprint'), offered.includes('list_designs'), offered.includes('build_blueprint')], [false, false, true, false])
   assert.match(seen(1), /1 image\(s\) \(name: width×height in pixels\):\\n- heart: 3×3/)
   assert.match(seen(2), /Saved draft \\"heart-art\\": 3×3×1 \(x east-west × y up × z north-south\), 6 block\(s\) of 1 kind\(s\)\./)
   assert.match(seen(2), /- 6× minecraft:wool\/14 \\"红色羊毛\\"/)
@@ -875,7 +878,7 @@ it('端到端：主人在面板传一张图，叫它做成像素画 → 它写�
   // 对比的结果：6 块红色羊毛都还要放
   assert.match(seen(5), /- 6× minecraft:wool\/14/)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -941,7 +944,7 @@ it('端到端：它干活时往意见簿里记了一条 → 主人在面板上�
   assert.match(saved, /看不出附魔书是什么附魔/)
   assert.equal(saved.includes('sk-e2e-anthropic-key-0002'), false)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1048,7 +1051,7 @@ it('端到端：两条线各用各的模型，主人在面板上只换了干活�
   const none = await call('POST', '/providers/remote-models', { id: 'mock' })
   assert.deepEqual([none.status, none.json.ok, none.json.error.status], [200, false, 404])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1163,7 +1166,7 @@ it('端到端：主人让它看看周围 → 它要一张简图 → 能看图的
   assert.deepEqual([tail[0].role, tail[1].role, tail[1].content.map((part: { type: string }) => part.type)], ['tool', 'user', ['text', 'image_url']])
   assert.match(tail[0].content, /\[The picture is in the next message\.\]$/)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
   // 落盘的历史里没有任何一张图的内容
   const history = fs.readFileSync(path.join(tmp.dir, 'history.json'), 'utf8')
@@ -1258,7 +1261,7 @@ it('端到端：只有机器配方的东西（钢杆）→ 它查配方、找机
   const carried = (meta: number) => bridge.bots.get('Alu')!.inventory.filter((i) => i.id === GT && i.meta === meta).reduce((n, i) => n + i.count, 0)
   assert.deepEqual([carried(23305), carried(1305), carried(11305)], [2, 4, 0])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1362,7 +1365,7 @@ it('端到端：主人指着一个箱子说“把抽屉管理器管着的、不�
   assert.equal(bridge.bots.get('Alu')!.inventory.some((i) => i.id === 'minecraft:coal' || i.meta === 11305), false)
   assert.deepEqual(bridge.containers[1]!.items, [], 'the chest with a pipe attached was left alone')
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1418,7 +1421,7 @@ it('端到端：主人指着一个装了 102 种东西的压缩箱问“里面�
   // 向身体要的：两次都要每个容器的全部（kinds），第二次以那个箱子为中心、radius 0
   assert.deepEqual(bridge.requestsOf('world.containers').map((p) => [p.radius, p.kinds, p.x ?? p.bot]), [[16, 2000, 'Alu'], [0, 2000, 14]])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1502,11 +1505,15 @@ it('端到端：主人说“做一个小背包，做好后把圆石放进去” 
   assert.equal(bridge.bots.get('Alu')?.task?.type, 'craft', `the craft task is running${diag()}`)
 
   // 2. 合成做完 → 右键用一下这个包（看它是什么）→ 知道它能打开 → 把圆石放进包里 → 告诉主人。
-  //    模拟的身体里这两个任务都是立刻做完的：结果接在那一步的工具结果后面，它一轮里接着往下做
+  //    模拟的身体里这两个任务都是立刻做完的。“做完了”这件事和工具结果谁先到不一定：到得早就接在那一步的工具结果后面，
+  //    到得晚就另开一轮。两种先后都对，所以它看到存放做完了才告诉主人（这一步没看到就先不出声，下一轮看到了再说）
+  const tellWhenStored = (req: RecordedLlmRequest): MockReply =>
+    JSON.stringify(req.body.messages.at(-1)).includes('任务 t4（deposit）完成了') ? { text: '小背包做好了，圆石放进去了。' } : { text: '' }
   llm.enqueue(
     { toolCalls: [{ name: 'use_item', input: BAG }] },
     { toolCalls: [{ name: 'deposit_items', input: { bag: BAG, items: [{ id: 'minecraft:cobblestone', count: 64 }] } }] },
-    { text: '小背包做好了，圆石放进去了。' },
+    tellWhenStored,
+    tellWhenStored,
   )
   bridge.completeTask('Alu')
   await waitFor('told the owner', () => bridge.commandLog.some((c) => c.command.includes('小背包做好了')), 15_000).catch((e) => assert.fail(`${e.message}\n${all()}${diag()}`))
@@ -1528,7 +1535,7 @@ it('端到端：主人说“做一个小背包，做好后把圆石放进去” 
   assert.equal(inventory.some((i) => i.id === 'minecraft:cobblestone'), false)
   assert.deepEqual(bridge.bags.get('Backpack:backpack'), [{ id: 'minecraft:cobblestone', meta: 0, name: 'Cobblestone', count: 64 }])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1605,7 +1612,7 @@ it('端到端：例程在后台跑的时候，主人在面板概览页看得到�
   // 没有在跑的了
   assert.deepEqual((await call('POST', '/routine/stop', {})).json, { stopped: false })
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1705,7 +1712,7 @@ it('端到端：主人说“做一个直升机桨叶” → 它自己一层层�
   assert.match(fs.readFileSync(path.join(tmp.dir, 'manuals', '模具从哪来.md'), 'utf8'), /^缺模具、模头的时候\n\n主人说：缺模头时先看压模机的原料格里有没有/)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp.dir, 'manuals', '.self.json'), 'utf8')), ['模具从哪来'])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1788,7 +1795,7 @@ it('端到端：主人让它压 4 根精炼铁柄、别站在机器前干等 →
   const has = (p: { id: string; meta: number }) => inventory.filter((i) => i.id === p.id && i.meta === p.meta).reduce((n, i) => n + i.count, 0)
   assert.deepEqual([has(P.shaft), has(P.shaftShape), has(P.steelPlate), has(P.steelIngot)], [4, 1, 2, 0])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -1873,7 +1880,7 @@ it('端到端：自动上下线开着 → 服务器上没有真人、它也没�
 
   // 3. 大脑重启：它正自动下线，连上游戏以后不把它叫出来
   const spawns = bridge.requestsOf('bot.spawn').length
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
   brain = startBrain(tmp.dir, bridge, { talk })
   origin = (await panelUp())!
@@ -1899,7 +1906,7 @@ it('端到端：自动上下线开着 → 服务器上没有真人、它也没�
   await new Promise((r) => setTimeout(r, 1200))
   assert.equal(alu().online, false)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -2001,7 +2008,7 @@ it('端到端：主人让它用旁边的熔炉（身体不认识的机器）烧�
   const has = (p: { id: string; meta: number }) => alu.inventory.filter((i) => i.id === p.id && i.meta === p.meta).reduce((n, i) => n + i.count, 0)
   assert.deepEqual([has(P.steelIngot), has(P.steelDust), has(CHARCOAL)], [2, 0, 0])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -2177,7 +2184,7 @@ it('端到端：面板拿到的数据——模型还在想时状态里看得出�
   assert.deepEqual([tail.entries.map((e: any) => e.id), tail.more], [ids.slice(-2), false])
   assert.deepEqual([(await call('GET', '/log?after=0&limit=2')).json.entries.map((e: any) => e.id), (await call('GET', '/log?after=0&limit=2')).json.more], [ids.slice(-2), true])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -2274,7 +2281,7 @@ it('端到端：带着只有一条线时留下的数据目录启动 → 配置�
   assert.deepEqual([saved.version, saved.activeProviderId, saved.activeModelId, saved.talkProviderId, saved.talkModelId], [3, 'mock', 'm1', 'mock', 'm1'])
   assert.deepEqual([saved.bot.limits.maxSteps, saved.bot.limits.historyTokenThreshold, saved.bot.limits.talkMaxSteps, saved.bot.limits.talkHistoryTokenThreshold, saved.bot.systemPrompt], [40, 180_000, 20, 120_000, ''])
   assert.equal(fs.readFileSync(path.join(tmp.dir, 'config.json.v2.bak'), 'utf8'), oldConfig)
-  assert.equal(fs.statSync(path.join(tmp.dir, 'config.json.v2.bak')).mode & 0o777, 0o600)
+  assertMode(path.join(tmp.dir, 'config.json.v2.bak'), 0o600)
   // 对话线用的是新的默认说话风格，不是那段旧人设
   const talkSystem = JSON.stringify(llm.requests.filter(isTalkLine)[0]!.body.system)
   assert.ok(talkSystem.includes('你写的字只有主人在面板上看得到') && !talkSystem.includes('玩家只能看到你用 say 说的话'))
@@ -2288,7 +2295,7 @@ it('端到端：带着只有一条线时留下的数据目录启动 → 配置�
   assert.equal(workState.history.threshold, 180_000)
 
   // 4. 再启动一次：不再当成升级，不再动那份底，也不再说一遍
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
   for (const name of ['talk-state.json', 'talk-history.json', 'history.json', 'agent-state.json']) assert.ok(fs.existsSync(path.join(tmp.dir, name)), name)
   const again = startBrain(tmp.dir, bridge)
@@ -2302,7 +2309,7 @@ it('端到端：带着只有一条线时留下的数据目录启动 → 配置�
   const log2 = page2.entries.map((e) => e.text)
   assert.equal(log2.filter((text) => text.startsWith('大脑升级：')).length, 1)
   assert.equal(log2.filter((text) => text.startsWith('配置升级：')).length, 1)
-  again.child.kill('SIGTERM')
+  stopBrain(again.child)
   assert.equal(await again.exited, 0)
 })
 
@@ -2364,7 +2371,7 @@ it('端到端：主人说模具在流体固化器的覆盖板里 → 它搜库�
   assert.match(looked, /\(20,65,-8\): gregtech:gt\.blockmachines "Basic Fluid Solidifier" \[solid, tileEntity, inventory\] hardness 2\ntank: 144 of 16000 mB Molten Steel \[fluid molten\.steel\]\ncover on its west face: Basic Item Holder \[gregtech:gt\.metaitem\.01\/32380\], 0\/9 slots used: empty\n/)
   assert.match(looked, /What it says of itself \(as to a scanner\):\n {2}Fluid Solidifier\n {2}Progress: 0 s \/ 0 s\nIts own saved data, whole \(class gregtech\.api\.metatileentity\.BaseMetaTileEntity\); the keys are its internal names, the values raw:\n {2}mActive: 0\n {2}mFluid: \{"FluidName":"molten\.steel","Amount":144\}\n {2}gt\.covers: \[\{"side":4,"items":\[\{"item":"gregtech:gt\.metaitem\.01","meta":32322,"count":1,"name":"Mold \(Ring\)"\}\]\}\]/)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -2420,7 +2427,7 @@ it('端到端：压缩机的物品自动输出开着，做出的钢块全进了�
   assert.equal(alu.inventory.filter((i) => i.id === BLOCK.id && i.meta === BLOCK.meta).reduce((n, i) => n + i.count, 0), 6)
   assert.deepEqual(bridge.containers.find((c) => c.x === BUS.x && c.y === BUS.y && c.z === BUS.z)!.items, [])
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })
 
@@ -2498,6 +2505,6 @@ it('端到端：钢板在流体提取机里化成了熔融钢，隔壁的固化�
   assert.deepEqual(bridge.machines.map((m) => m.tanks!.map((tank) => tank.amount ?? 0)), [[0], [288]])
   assert.equal(alu.inventory.some((i) => i.id === GT && i.meta === 17305), false)
 
-  brain.child.kill('SIGTERM')
+  stopBrain(brain.child)
   assert.equal(await brain.exited, 0, diag())
 })

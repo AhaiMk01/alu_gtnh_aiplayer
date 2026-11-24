@@ -14,9 +14,8 @@ import type { Reminder } from '../src/store/reminders.ts'
 import { ReminderStore } from '../src/store/reminders.ts'
 import { UsageStore } from '../src/store/usage.ts'
 import { DEFAULT_MANUALS_DIR } from './agent-harness.ts'
-import { sleep, tmpDir, waitFor } from './helpers.ts'
+import { assertMode, sleep, tmpDir, waitFor } from './helpers.ts'
 
-const mode = (file: string) => fs.statSync(file).mode & 0o777
 
 describe('数据目录', () => {
   it('目录权限 700，里面每个文件权限 600', (t) => {
@@ -32,14 +31,14 @@ describe('数据目录', () => {
     new ReminderStore(dir).add(Date.now() + 1000, 'n')
     new ActivityLog(dir).add({ kind: 'info', text: 'hello' })
 
-    assert.equal(mode(dir), 0o700)
-    assert.equal(mode(path.join(dir, 'logs')), 0o700)
+    assertMode(dir, 0o700)
+    assertMode(path.join(dir, 'logs'), 0o700)
     const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
     assert.deepEqual(
       files.map((f) => f.name).sort().map((n) => n.replace(/\d{4}-\d{2}-\d{2}/, 'DATE')),
       ['activity-DATE.jsonl', 'config.json', 'history.json', 'memory.json', 'reminders.json', 'usage.json'],
     )
-    for (const f of files) assert.equal(mode(path.join(f.parentPath, f.name)), 0o600, f.name)
+    for (const f of files) assertMode(path.join(f.parentPath, f.name), 0o600, f.name)
   })
 
   it('配置文件被手改坏时，进程照样能起来，坏文件留底', (t) => {
@@ -137,7 +136,7 @@ describe('数据目录', () => {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
     assert.deepEqual([saved.version, saved.providers[0].model, saved.providers[0].models[0].name, saved.panel.password], [3, undefined, 'gpt-old', 'keep-me'])
     assert.equal(fs.readFileSync(`${file}.v1.bak`, 'utf8'), old)
-    assert.equal(fs.statSync(`${file}.v1.bak`).mode & 0o777, 0o600)
+    assertMode(`${file}.v1.bak`, 0o600)
     // 再启动一次：已经是新格式，不会再动那份底
     fs.writeFileSync(`${file}.v1.bak`, 'untouched')
     assert.deepEqual(new ConfigStore(tmp.dir).get(), c)
@@ -176,7 +175,7 @@ describe('数据目录', () => {
     assert.match(store.upgradeNotes[0]!, /已经清空、改用默认风格。原文（\d+ 字）留在 .*config\.json\.v2\.bak 的 bot\.systemPrompt 里/)
     // 原文件留了底，权限收着；现在的文件是新格式
     assert.equal(fs.readFileSync(`${file}.v2.bak`, 'utf8'), old)
-    assert.equal(fs.statSync(`${file}.v2.bak`).mode & 0o777, 0o600)
+    assertMode(`${file}.v2.bak`, 0o600)
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 3)
     // 再启动一次：已经是新格式，不再动那份底，也没有要说的
     fs.writeFileSync(`${file}.v2.bak`, 'untouched')
@@ -420,8 +419,8 @@ describe('手册', () => {
     assert.deepEqual(s.store.list().map((m) => [m.name, m.source]), [['blueprint', 'default'], ['travel', 'default'], ['基地布局', 'user']])
     assert.equal(s.store.get('基地布局')?.body, '仓库在 (100,64,200) 一带。')
     // 落在数据目录里，和别的数据文件一样只有属主能读
-    assert.equal(mode(path.join(s.mine, '基地布局.md')), 0o600)
-    assert.equal(mode(s.mine), 0o700)
+    assertMode(path.join(s.mine, '基地布局.md'), 0o600)
+    assertMode(s.mine, 0o700)
   })
 
   it('主人写了一本和默认手册同名的：读到的是主人的；删掉主人的那本，默认的就回来了', (t) => {

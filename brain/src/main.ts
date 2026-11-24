@@ -458,6 +458,11 @@ async function main(): Promise<void> {
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))
+  // 父进程经 IPC 发来的一句 shutdown：Windows 上没有信号（kill 是直接杀掉，上面的收尾不会跑），
+  // 管着它的进程要它照常收尾，只有这一条路。没有 IPC 通道（systemd、终端里直接跑）时这个事件不会来。
+  process.on('message', (message) => {
+    if (message === 'shutdown') shutdown('shutdown（IPC）')
+  })
   process.on('unhandledRejection', (reason) => {
     console.error('[main] unhandled rejection:', reason)
   })
