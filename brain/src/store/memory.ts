@@ -12,6 +12,10 @@ export interface MemoryNote {
   updatedAt: number
   /** 常驻：全文一直在模型眼前。false 是按需的：只列键和开头。 */
   pinned: boolean
+  /** 它用 recall 把这一条的全文读出来过几次（列键、只看开头不算）。 */
+  recalls: number
+  /** 最近一次读全文是什么时候；没读过就没有。 */
+  recalledAt?: number
 }
 
 export const MEMORY_KEY_MAX = 64
@@ -60,10 +64,11 @@ export function renderMemory(notes: readonly MemoryNote[]): string {
   const parts: string[] = []
   if (pinned.length > 0) parts.push(['常驻的（全文都在这里）：', ...pinned.map(pinnedLine)].join('\n'))
   if (recall.length > 0) {
-    // 最近改过的先占位子；列出来的那些再按键排，好找
+    // 最近用过的（改过，或者它读过全文）先占位子；列出来的那些再按键排，好找
+    const lastUsed = (n: MemoryNote): number => Math.max(n.updatedAt, n.recalledAt ?? 0)
     const shown: MemoryNote[] = []
     let used = 0
-    for (const note of [...recall].sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key))) {
+    for (const note of [...recall].sort((a, b) => lastUsed(b) - lastUsed(a) || a.key.localeCompare(b.key))) {
       const size = previewLine(note).length + 1
       if (used + size > MEMORY_INDEX_MAX_CHARS) break
       used += size
@@ -80,7 +85,7 @@ export function renderMemory(notes: readonly MemoryNote[]): string {
       const named = [...groups].filter(([prefix]) => prefix.length > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       const plain = groups.get('') ?? 0
       const what = [...named.map(([prefix, n]) => `${prefix} 开头的 ${n} 条`), ...(plain > 0 ? [`键里没有冒号的 ${plain} 条`] : [])]
-      lines.push(`另有 ${rest.length} 条按需的这里放不下，没有列（列出来的是最近改过的）：${what.join('、')}。recall 不带参数列全部的键，带 query 按词找。`)
+      lines.push(`另有 ${rest.length} 条按需的这里放不下，没有列（列出来的是最近改过或读过的）：${what.join('、')}。recall 不带参数列全部的键，带 query 按词找。`)
     }
     parts.push(lines.join('\n'))
   }
@@ -91,7 +96,7 @@ export class MemoryStore {
   private readonly file: string
   private readonly getMaxChars: () => number
   private readonly getRecallMaxChars: () => number
-  private notes = new Map<string, { text: string; updatedAt: number; pinned: boolean }>()
+  private notes = new Map<string, Omit<MemoryNote, 'key'>>()
 
   /** getMaxChars：常驻的合计上限；getRecallMaxChars：按需的合计上限（不给用 MEMORY_RECALL_MAX_CHARS）。 */
   constructor(dataDir: string, getMaxChars: () => number, getRecallMaxChars: () => number = () => MEMORY_RECALL_MAX_CHARS) {
@@ -103,21 +108,25 @@ export class MemoryStore {
       for (const [key, value] of Object.entries(raw.notes)) {
         if (isRecord(value) && typeof value.text === 'string') {
           // 分两档之前记下的没有 pinned：那时每一条都是全文给它看的，照旧算常驻
-          this.notes.set(key, { text: value.text, updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0, pinned: value.pinned !== false })
+          this.notes.set(key, {
+            text: value.text,
+            updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
+            pinned: value.pinned !== false,
+            recalls: typeof value.recalls === 'number' && value.recalls > 0 ? Math.floor(value.recalls) : 0,
+            ...(typeof value.recalledAt === 'number' ? { recalledAt: value.recalledAt } : {}),
+          })
         }
       }
     }
   }
 
   list(): MemoryNote[] {
-    return [...this.notes.entries()]
-      .map(([key, v]) => ({ key, text: v.text, updatedAt: v.updatedAt, pinned: v.pinned }))
-      .sort((a, b) => a.key.localeCompare(b.key))
+    return [...this.notes.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => a.key.localeCompare(b.key))
   }
 
   get(key: string): MemoryNote | undefined {
     const v = this.notes.get(key.trim())
-    return v ? { key: key.trim(), text: v.text, updatedAt: v.updatedAt, pinned: v.pinned } : undefined
+    return v ? { key: key.trim(), ...v } : undefined
   }
 
   /** 这一档合计多少字符（键加正文）。不给：两档一起。 */
@@ -149,8 +158,22 @@ export class MemoryStore {
           : `memory is full: the on-demand notes would be ${total} characters, over their limit of ${max}; forget some first`,
       )
     }
-    this.notes.set(k, { text: t, updatedAt: opts.now ?? Date.now(), pinned })
+    // 改内容、换档都不清掉它被读过几次：还是同一条笔记
+    this.notes.set(k, { text: t, updatedAt: opts.now ?? Date.now(), pinned, recalls: old?.recalls ?? 0, ...(old?.recalledAt !== undefined ? { recalledAt: old.recalledAt } : {}) })
     this.save()
+  }
+
+  /** 这几条的全文刚被 recall 读出来给模型看了：各记一次。不存在的键不管。 */
+  touch(keys: readonly string[], now: number = Date.now()): void {
+    let changed = false
+    for (const key of new Set(keys)) {
+      const note = this.notes.get(key)
+      if (!note) continue
+      note.recalls += 1
+      note.recalledAt = now
+      changed = true
+    }
+    if (changed) this.save()
   }
 
   delete(key: string): boolean {
@@ -182,8 +205,8 @@ export class MemoryStore {
   }
 
   private save(): void {
-    const notes: Record<string, { text: string; updatedAt: number; pinned: boolean }> = {}
-    for (const n of this.list()) notes[n.key] = { text: n.text, updatedAt: n.updatedAt, pinned: n.pinned }
+    const notes: Record<string, Omit<MemoryNote, 'key'>> = {}
+    for (const { key, ...note } of this.list()) notes[key] = note
     writeJsonAtomic(this.file, { notes })
   }
 }
