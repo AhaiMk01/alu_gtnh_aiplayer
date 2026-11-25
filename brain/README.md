@@ -589,7 +589,7 @@ systemctl --user enable --now aiplayer-brain
 journalctl --user -u aiplayer-brain -f      # 首次启动的面板口令在这里
 ```
 
-停止时（SIGTERM）它会打断正在进行的一轮决策并把状态落盘；没处理完的事件下次启动接着处理。
+停止时（SIGTERM、Ctrl+C，或者标准输入里的一行 `stop`）它会打断正在进行的一轮决策并把状态落盘；没处理完的事件下次启动接着处理。Windows 上别的进程发来的信号是直接杀掉，不走这一段，所以那里由面板或脚本管着它时用 `stop` 这一行（见 `docs/DEPLOY.md` 的“更新”）。
 
 ## 已知的限制
 
