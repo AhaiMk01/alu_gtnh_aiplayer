@@ -1222,7 +1222,7 @@ export class Agent {
     let lastText = ''
     let steps = 0
     let hitLimit = false
-    /** 到了步数上限：下一步是多给的收尾（只有 speaking 里的工具会执行，没有就是 toolChoice none），那一步之后这一轮结束。 */
+    /** 到了步数上限：下一步是多给的收尾（只有 speaking 里的工具会执行，别的调了不执行），那一步之后这一轮结束。 */
     let closing = false
     let compactedForContext = false
 
@@ -1304,8 +1304,9 @@ export class Agent {
       let result: GenerateResult
       try {
         // 收尾那一步照旧发整份工具清单（历史里调过的工具都有定义，提示词缓存也还在），哪些会执行写在消息末尾；
-        // 一个说话的工具都没有的线（干活线）干脆不让它调工具
-        const request: GenerateRequest = { system, messages: [...prior, ...keepLatestImages(turnMessages, LIVE_IMAGES_MAX)], tools: toolSpecs, ...(closing && speaking.length === 0 ? { toolChoice: 'none' as const } : {}), signal }
+        // 不在这一步里的工具（干活线是全部）调了不执行、照实回结果。不用 tool_choice 去拦：有的上游只认 auto，
+        // 别的值整个请求 400，这条线就停在半路
+        const request: GenerateRequest = { system, messages: [...prior, ...keepLatestImages(turnMessages, LIVE_IMAGES_MAX)], tools: toolSpecs, signal }
         result = await this.callModel(llm, request, { purpose: 'turn', turn: turnId, step: steps + 1, ...(closing ? { final: true } : {}) })
       } catch (e) {
         returnUnanswered()
