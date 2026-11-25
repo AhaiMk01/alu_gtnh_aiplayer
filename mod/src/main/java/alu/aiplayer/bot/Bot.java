@@ -47,6 +47,8 @@ public final class Bot implements BotConnection.Listener {
     public boolean invulnerable;
     public boolean hunger;
     public JsonObject skin;
+    /** Its Yes Steve Model, as {id, texture}; null leaves it with whatever that mod gives a player. */
+    public JsonObject model;
 
     public final Motion motion = new Motion();
     public final TaskQueue tasks;
@@ -492,6 +494,7 @@ public final class Bot implements BotConnection.Listener {
         settings.addProperty("invulnerable", invulnerable);
         settings.addProperty("hunger", hunger);
         o.add("settings", settings);
+        if (model != null) o.add("model", model);
         o.add("task", tasks.activeInfo());
         o.add("queue", tasks.queueInfo());
         if (!online()) return o;

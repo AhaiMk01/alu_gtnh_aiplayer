@@ -279,7 +279,7 @@ public final class BridgeApi {
                 pos = new double[] { J.reqCoord(p, "x") + 0.5, y, J.reqCoord(p, "z") + 0.5 };
             }
             Integer dim = J.has(p, "dim") ? J.i(p, "dim", 0) : null;
-            return bots.spawn(J.reqStr(p, "name"), dim, pos, J.object(p, "skin"))
+            return bots.spawn(J.reqStr(p, "name"), dim, pos, J.object(p, "skin"), J.object(p, "model"))
                 .status();
         });
         bridge.register("bot.despawn", p -> {
@@ -302,11 +302,14 @@ public final class BridgeApi {
                 b.hunger = J.bool(s, "hunger", b.hunger);
                 bots.markDirty();
             }
+            JsonObject model = J.object(p, "model");
+            if (model != null) bots.setModel(b, model);
             JsonObject o = new JsonObject();
             o.add(
                 "settings",
                 b.status()
                     .get("settings"));
+            if (b.model != null) o.add("model", b.model);
             return o;
         });
         bridge.register("bot.chat", p -> {

@@ -211,7 +211,7 @@ public final class BotManager implements TaskQueue.Listener {
         }
     }
 
-    public Bot spawn(String name, Integer dim, double[] pos, JsonObject skin) {
+    public Bot spawn(String name, Integer dim, double[] pos, JsonObject skin, JsonObject model) {
         if (name == null || !name.matches("[^\\s/\\\\§]{1,16}")) {
             throw RpcException.badRequest("bot name must be 1-16 characters without spaces");
         }
@@ -229,6 +229,7 @@ public final class BotManager implements TaskQueue.Listener {
         for (Bot other : bots.values()) if (other.online()) online++;
         if (online >= config.maxBots) throw RpcException.denied("at most " + config.maxBots + " bots may be online");
         JsonObject checkedSkin = skin == null ? null : validSkin(skin);
+        JsonObject checkedModel = model == null ? null : YsmModels.checked(model);
         boolean created = b == null;
         if (created) {
             // On a server without account checks a name is all that identifies a player. A new bot must not take
@@ -242,6 +243,7 @@ public final class BotManager implements TaskQueue.Listener {
             bots.put(name.toLowerCase(), b);
         }
         if (checkedSkin != null) b.skin = checkedSkin;
+        if (checkedModel != null) b.model = checkedModel;
         b.wantOnline = true;
         try {
             login(b, pos == null ? null : new Placement(dim, pos));
@@ -304,6 +306,27 @@ public final class BotManager implements TaskQueue.Listener {
         return clean;
     }
 
+    /**
+     * Gives a bot a Yes Steve Model. It is kept with the bot and put on it again at every login, so it holds for a
+     * bot that is offline now and does not depend on what the other mod saved.
+     */
+    public JsonObject setModel(Bot b, JsonObject model) {
+        b.model = YsmModels.checked(model);
+        dirty = true;
+        if (b.online()) wearModel(b, b.player());
+        return b.model;
+    }
+
+    private static void wearModel(Bot b, EntityPlayerMP player) {
+        if (b.model == null || !YsmModels.present()) return;
+        try {
+            YsmModels.apply(player, b.model);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // A look, not a function: the bot goes on with the model the other mod gave it.
+            AiPlayerMod.LOG.warn("Cannot put model {} on bot {}", b.model, b.name, e);
+        }
+    }
+
     public void despawn(Bot b) {
         b.wantOnline = false;
         if (b.online()) logout(b, "despawned", false);
@@ -344,6 +367,8 @@ public final class BotManager implements TaskQueue.Listener {
             if (scm.playerEntityList.contains(player)) scm.playerLoggedOut(player);
             throw e;
         }
+        // After the join: that is when the other mod has read what it saved for this player.
+        wearModel(b, player);
         if (where != null) {
             if (where.dim != null && where.dim != player.dimension) {
                 // The stock teleporter would search for a portal across hundreds of chunks and build one.
@@ -513,6 +538,7 @@ public final class BotManager implements TaskQueue.Listener {
                 b.invulnerable = J.bool(o, "invulnerable", config.defaultInvulnerable);
                 b.hunger = J.bool(o, "hunger", config.defaultHunger);
                 b.skin = J.object(o, "skin");
+                b.model = J.object(o, "model");
                 b.tasks.load(J.array(o, "tasks"));
                 bots.put(name.toLowerCase(), b);
             } catch (RuntimeException bad) {
@@ -557,6 +583,7 @@ public final class BotManager implements TaskQueue.Listener {
             o.addProperty("invulnerable", b.invulnerable);
             o.addProperty("hunger", b.hunger);
             if (b.skin != null) o.add("skin", b.skin);
+            if (b.model != null) o.add("model", b.model);
             o.add("tasks", b.tasks.save());
             list.add(o);
         }
