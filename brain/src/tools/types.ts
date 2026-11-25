@@ -54,8 +54,8 @@ export interface ManualAccess {
 
 /** 工具需要的记忆接口（store/memory.ts 的 MemoryStore 满足）。 */
 export interface MemoryAccess {
-  /** pinned：常驻（全文一直在眼前）还是按需（只列键和开头）。不给：已有的留在原来那一档，新的算常驻。 */
-  set(key: string, text: string, opts?: { pinned?: boolean }): void
+  /** always：常驻（全文一直在眼前）还是按需（只列键和开头）。不给：已有的留在原来那一档，新的算常驻。 */
+  set(key: string, text: string, opts?: { always?: boolean }): void
   delete(key: string): boolean
   get(key: string): MemoryNote | undefined
   list(): MemoryNote[]
@@ -63,7 +63,7 @@ export interface MemoryAccess {
   search(query: string): MemoryHit[]
   /** 这几条的全文刚读出来给模型看了：各记一次。 */
   touch(keys: readonly string[]): void
-  totalChars(pinned?: boolean): number
+  totalChars(always?: boolean): number
 }
 
 /** 工具需要的意见簿接口。提交时的现场（这一轮的指令、最近的工具调用……）由上层附上。 */

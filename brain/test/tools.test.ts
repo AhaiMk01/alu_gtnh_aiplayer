@@ -2008,10 +2008,10 @@ describe('home、记忆、提醒', () => {
     assert.match(res.content, /Server replied: Home 'base' set!/)
     assert.equal(s.memory.get('home:base')?.text, '(10,64,-4) dim 0 — 主仓库')
     // 地点记成按需的（眼前留着键和坐标那一行）；主人把它改成常驻以后再设一次，还是常驻
-    assert.equal(s.memory.get('home:base')?.pinned, false)
-    s.memory.set('home:base', '旧的', { pinned: true })
+    assert.equal(s.memory.get('home:base')?.always, false)
+    s.memory.set('home:base', '旧的', { always: true })
     await s.run('set_home', { name: 'base', note: '主仓库' })
-    assert.deepEqual([s.memory.get('home:base')?.text, s.memory.get('home:base')?.pinned], ['(10,64,-4) dim 0 — 主仓库', true])
+    assert.deepEqual([s.memory.get('home:base')?.text, s.memory.get('home:base')?.always], ['(10,64,-4) dim 0 — 主仓库', true])
   })
 
   it('指令当下没有回显、回显晚一步才到时，list_homes 也能把它拿到', async (t) => {
@@ -2066,7 +2066,7 @@ describe('home、记忆、提醒', () => {
     const s = setup(t)
     const saved = await s.run('remember', { key: 'job', text: '在给 Steve 平 0,0 到 31,31', always: true })
     assert.equal(saved.content, 'Saved note "job", always in view.')
-    assert.deepEqual([s.memory.get('job')?.text, s.memory.get('job')?.pinned], ['在给 Steve 平 0,0 到 31,31', true])
+    assert.deepEqual([s.memory.get('job')?.text, s.memory.get('job')?.always], ['在给 Steve 平 0,0 到 31,31', true])
     // 哪一档每次都要说：不说就不记
     const unsaid = await s.run('remember', { key: 'x', text: 'y' })
     assert.deepEqual([unsaid.isError, unsaid.content], [true, 'Invalid arguments for remember: always is required'])
@@ -2087,9 +2087,9 @@ describe('home、记忆、提醒', () => {
   it('recall 读记忆：按键读一条的全文，按词找（词都在键里的在前、放得下就给全文），都不给就列全部的键和开头；键记岔了时列出沾边的', async (t) => {
     const s = setup(t)
     const long = `主仓库在 (100,64,200)，${'南边那排压缩箱子放矿，'.repeat(6)}抽屉矩阵在二楼`
-    s.memory.set('home:base', long, { pinned: false, now: Date.UTC(2026, 10, 20) })
-    s.memory.set('home:mine', '(10,12,-4) 矿洞口', { pinned: false, now: Date.UTC(2026, 10, 21) })
-    s.memory.set('主人的习惯', '动接着管道的容器之前先问', { pinned: true, now: Date.UTC(2026, 10, 22) })
+    s.memory.set('home:base', long, { always: false, now: Date.UTC(2026, 10, 20) })
+    s.memory.set('home:mine', '(10,12,-4) 矿洞口', { always: false, now: Date.UTC(2026, 10, 21) })
+    s.memory.set('主人的习惯', '动接着管道的容器之前先问', { always: true, now: Date.UTC(2026, 10, 22) })
 
     const one = await s.run('recall', { key: 'home:base' })
     assert.equal(one.content, `Note "home:base" (on demand, saved 2026-11-20):\n${long}`)
@@ -2115,7 +2115,7 @@ describe('home、记忆、提醒', () => {
 
   it('recall 按词找到的太多、放不下全文的只给键：只给了键的不算读过', async (t) => {
     const s = setup(t)
-    for (let i = 0; i < 20; i++) s.memory.set(`矿点:${i}`, `第 ${i} 个矿点。${'这里的矿很多。'.repeat(138)}`, { pinned: false, now: 1000 - i })
+    for (let i = 0; i < 20; i++) s.memory.set(`矿点:${i}`, `第 ${i} 个矿点。${'这里的矿很多。'.repeat(138)}`, { always: false, now: 1000 - i })
     const found = await s.run('recall', { query: '矿点' })
     const whole = [...found.content.matchAll(/^- (矿点:\d+) \(on demand/gm)].map((m) => m[1]!)
     const keysOnly = /These matched too but did not fit; read them by key: (.*)\.$/m.exec(found.content)![1]!.split(', ').map((k) => k.slice(1, -1))

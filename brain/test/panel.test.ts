@@ -939,6 +939,29 @@ describe('面板：对话、AI 玩家、记忆', () => {
     assert.equal(tooLong.status, 400)
   })
 
+  it('记忆的两档：每条带着是常驻还是按需、全文被读过几次；在面板上换档，不说哪一档的留在原来那一档（改名也一样）；两档各报各的用量和上限', async (t) => {
+    const s = await setup(t)
+    await s.login()
+    s.memory.set('规矩', '别动那排箱子', { always: true })
+    s.memory.set('home:base', '(0,64,0) 主仓库', { always: false })
+    s.memory.touch(['home:base'], 5000)
+    const tiers = (json: { notes: { key: string; always: boolean; recalls: number; recalledAt?: number }[] }): unknown[] => json.notes.map((n) => [n.key, n.always, n.recalls, n.recalledAt ?? null])
+    const listed = await s.call('GET', '/api/memory')
+    assert.deepEqual(tiers(listed.json), [['home:base', false, 1, 5000], ['规矩', true, 0, null]]) // prettier-ignore
+    assert.deepEqual(
+      [listed.json.totalChars, listed.json.maxChars, listed.json.recallChars, listed.json.recallMaxChars],
+      ['规矩'.length + '别动那排箱子'.length, 4000, 'home:base'.length + '(0,64,0) 主仓库'.length, 200_000],
+    )
+    // 换档
+    const moved = await s.call('PUT', '/api/memory', { key: '规矩', text: '别动那排箱子', always: false })
+    assert.deepEqual(tiers(moved.json), [['home:base', false, 1, 5000], ['规矩', false, 0, null]]) // prettier-ignore
+    assert.equal(moved.json.totalChars, 0)
+    // 只改内容、改名：不说哪一档，就留在原来那一档；新的一条算常驻
+    await s.call('PUT', '/api/memory', { key: 'home:main', text: '(0,64,0) 主仓库，一楼', previousKey: 'home:base' })
+    const added = await s.call('PUT', '/api/memory', { key: 'job', text: '平地中' })
+    assert.deepEqual(added.json.notes.map((n: { key: string; always: boolean }) => [n.key, n.always]), [['home:main', false], ['job', true], ['规矩', false]]) // prettier-ignore
+  })
+
   it('手册页：能看默认手册的内容；可以新写、改名、删除自己的手册', async (t) => {
     const s = await setup(t)
     await s.login()

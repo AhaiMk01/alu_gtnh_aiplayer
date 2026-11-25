@@ -1,5 +1,5 @@
 // 记忆：模型通过工具读写的持久笔记（键 → 文本）。地点（home 名字和用途）也记在这里。
-// 分两档。常驻的（pinned）：全文一直在模型眼前，合计有一个小上限。按需的：模型眼前只有键和开头几十个字，
+// 分两档。常驻的（always）：全文一直在模型眼前，合计有一个小上限。按需的：模型眼前只有键和开头几十个字，
 // 全文用 recall 读、按词找；它们另有一个大得多的总上限，所以记得下很多。哪一档由记的时候定（remember 的 always）。
 
 import path from 'node:path'
@@ -11,7 +11,7 @@ export interface MemoryNote {
   text: string
   updatedAt: number
   /** 常驻：全文一直在模型眼前。false 是按需的：只列键和开头。 */
-  pinned: boolean
+  always: boolean
   /** 它用 recall 把这一条的全文读出来过几次（列键、只看开头不算）。 */
   recalls: number
   /** 最近一次读全文是什么时候；没读过就没有。 */
@@ -37,7 +37,7 @@ export interface MemoryHit {
 const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, ' / ')
 
 /** 常驻的一条：全文。 */
-export function pinnedLine(note: MemoryNote): string {
+export function alwaysLine(note: MemoryNote): string {
   return `- ${note.key}: ${oneLine(note.text)}`
 }
 
@@ -59,10 +59,10 @@ function prefixOf(key: string): string | undefined {
  * 一条都没有时返回空字符串。
  */
 export function renderMemory(notes: readonly MemoryNote[]): string {
-  const pinned = notes.filter((n) => n.pinned)
-  const recall = notes.filter((n) => !n.pinned)
+  const always = notes.filter((n) => n.always)
+  const recall = notes.filter((n) => !n.always)
   const parts: string[] = []
-  if (pinned.length > 0) parts.push(['常驻的（全文都在这里）：', ...pinned.map(pinnedLine)].join('\n'))
+  if (always.length > 0) parts.push(['常驻的（全文都在这里）：', ...always.map(alwaysLine)].join('\n'))
   if (recall.length > 0) {
     // 最近用过的（改过，或者它读过全文）先占位子；列出来的那些再按键排，好找
     const lastUsed = (n: MemoryNote): number => Math.max(n.updatedAt, n.recalledAt ?? 0)
@@ -107,11 +107,11 @@ export class MemoryStore {
     if (isRecord(raw) && isRecord(raw.notes)) {
       for (const [key, value] of Object.entries(raw.notes)) {
         if (isRecord(value) && typeof value.text === 'string') {
-          // 分两档之前记下的没有 pinned：那时每一条都是全文给它看的，照旧算常驻
+          // 分两档之前记下的没有 always：那时每一条都是全文给它看的，照旧算常驻
           this.notes.set(key, {
             text: value.text,
             updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
-            pinned: value.pinned !== false,
+            always: value.always !== false,
             recalls: typeof value.recalls === 'number' && value.recalls > 0 ? Math.floor(value.recalls) : 0,
             ...(typeof value.recalledAt === 'number' ? { recalledAt: value.recalledAt } : {}),
           })
@@ -130,17 +130,17 @@ export class MemoryStore {
   }
 
   /** 这一档合计多少字符（键加正文）。不给：两档一起。 */
-  totalChars(pinned?: boolean): number {
+  totalChars(always?: boolean): number {
     let n = 0
-    for (const [key, v] of this.notes) if (pinned === undefined || v.pinned === pinned) n += key.length + v.text.length
+    for (const [key, v] of this.notes) if (always === undefined || v.always === always) n += key.length + v.text.length
     return n
   }
 
   /**
-   * 写一条笔记。pinned 不给：已经有这一条就留在它原来那一档，新的一条算常驻（程序和面板替它记的走这里；
+   * 写一条笔记。always 不给：已经有这一条就留在它原来那一档，新的一条算常驻（程序和面板替它记的走这里；
    * 模型自己记的时候每次都说是哪一档）。键或文本不合法、或这一档的总长度会超上限时抛 Error，消息可以直接给模型或人看。
    */
-  set(key: string, text: string, opts: { pinned?: boolean; now?: number } = {}): void {
+  set(key: string, text: string, opts: { always?: boolean; now?: number } = {}): void {
     const k = key.trim()
     const t = text.trim()
     if (k.length === 0 || k.length > MEMORY_KEY_MAX) throw new Error(`key must be 1-${MEMORY_KEY_MAX} characters`)
@@ -148,18 +148,18 @@ export class MemoryStore {
     if (t.length === 0) throw new Error('text is empty; use forget to delete a note')
     if (t.length > MEMORY_TEXT_MAX) throw new Error(`text is too long (${t.length} > ${MEMORY_TEXT_MAX} characters)`)
     const old = this.notes.get(k)
-    const pinned = opts.pinned ?? old?.pinned ?? true
-    const total = this.totalChars(pinned) - (old && old.pinned === pinned ? k.length + old.text.length : 0) + k.length + t.length
-    const max = pinned ? this.getMaxChars() : this.getRecallMaxChars()
+    const always = opts.always ?? old?.always ?? true
+    const total = this.totalChars(always) - (old && old.always === always ? k.length + old.text.length : 0) + k.length + t.length
+    const max = always ? this.getMaxChars() : this.getRecallMaxChars()
     if (total > max) {
       throw new Error(
-        pinned
+        always
           ? `memory is full: the notes kept always in view would be ${total} characters, over their limit of ${max}; forget or shorten some of them, or keep this one on demand (always: false) instead`
           : `memory is full: the on-demand notes would be ${total} characters, over their limit of ${max}; forget some first`,
       )
     }
     // 改内容、换档都不清掉它被读过几次：还是同一条笔记
-    this.notes.set(k, { text: t, updatedAt: opts.now ?? Date.now(), pinned, recalls: old?.recalls ?? 0, ...(old?.recalledAt !== undefined ? { recalledAt: old.recalledAt } : {}) })
+    this.notes.set(k, { text: t, updatedAt: opts.now ?? Date.now(), always, recalls: old?.recalls ?? 0, ...(old?.recalledAt !== undefined ? { recalledAt: old.recalledAt } : {}) })
     this.save()
   }
 

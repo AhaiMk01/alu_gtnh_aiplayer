@@ -290,25 +290,25 @@ describe('记忆、历史、用量', () => {
   it('记忆分两档：常驻的全文给模型看、合计上限小；按需的只给键和开头、另有一个大上限；哪一档记在文件里，分档之前记下的都算常驻', (t) => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)
-    // 分两档之前留下的文件：没有 pinned
+    // 分两档之前留下的文件：没有 always
     fs.writeFileSync(path.join(tmp.dir, 'memory.json'), JSON.stringify({ notes: { 主人的习惯: { text: '动接着管道的容器之前先问', updatedAt: 1 } } }))
     const a = new MemoryStore(tmp.dir, () => 60, () => 400)
-    assert.equal(a.get('主人的习惯')?.pinned, true)
+    assert.equal(a.get('主人的习惯')?.always, true)
     // 常驻的那一档满了，按需的照样记得下
-    assert.throws(() => a.set('规矩', 'x'.repeat(60), { pinned: true }), /memory is full: the notes kept always in view would be \d+ characters, over their limit of 60; .*always: false/)
+    assert.throws(() => a.set('规矩', 'x'.repeat(60), { always: true }), /memory is full: the notes kept always in view would be \d+ characters, over their limit of 60; .*always: false/)
     const long = `主仓库在 (100,64,200)，${'南边那排压缩箱子放矿，'.repeat(8)}抽屉矩阵在二楼`
-    a.set('home:base', long, { pinned: false, now: 2 })
-    a.set('home:mine', '(10,12,-4) 矿洞口', { pinned: false, now: 3 })
-    assert.throws(() => a.set('太长', 'y'.repeat(400), { pinned: false }), /memory is full: the on-demand notes would be \d+ characters, over their limit of 400/)
+    a.set('home:base', long, { always: false, now: 2 })
+    a.set('home:mine', '(10,12,-4) 矿洞口', { always: false, now: 3 })
+    assert.throws(() => a.set('太长', 'y'.repeat(400), { always: false }), /memory is full: the on-demand notes would be \d+ characters, over their limit of 400/)
     // 不说哪一档：已有的留在原来那一档，新的算常驻
     a.set('home:mine', '(10,12,-4) 矿洞口，有梯子', { now: 4 })
-    assert.equal(a.get('home:mine')?.pinned, false)
+    assert.equal(a.get('home:mine')?.always, false)
     a.set('job', '平地', { now: 5 })
-    assert.equal(a.get('job')?.pinned, true)
+    assert.equal(a.get('job')?.always, true)
     assert.equal(a.totalChars(true), '主人的习惯'.length + '动接着管道的容器之前先问'.length + 'job'.length + '平地'.length)
 
     const b = new MemoryStore(tmp.dir, () => 60, () => 400)
-    assert.deepEqual(b.list().map((n) => [n.key, n.pinned]), [['home:base', false], ['home:mine', false], ['job', true], ['主人的习惯', true]]) // prettier-ignore
+    assert.deepEqual(b.list().map((n) => [n.key, n.always]), [['home:base', false], ['home:mine', false], ['job', true], ['主人的习惯', true]]) // prettier-ignore
     assert.equal(
       b.render(),
       [
@@ -331,7 +331,7 @@ describe('记忆、历史、用量', () => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)
     const a = new MemoryStore(tmp.dir, () => 4000)
-    for (let i = 0; i < 60; i++) a.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { pinned: false, now: 100 + i })
+    for (let i = 0; i < 60; i++) a.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { always: false, now: 100 + i })
     // 最早记的那一条本来排不进索引
     assert.equal(a.render().includes('- home:00: '), false)
     assert.deepEqual([a.get('home:00')!.recalls, a.get('home:00')!.recalledAt], [0, undefined])
@@ -342,17 +342,17 @@ describe('记忆、历史、用量', () => {
     assert.equal(a.render().includes('- home:00: '), true)
     assert.match(a.render(), /（列出来的是最近改过或读过的）/)
     // 改内容、换到常驻那一档：读过几次还记着
-    a.set('home:00', '(0,64,0) 换了个说法', { pinned: true, now: 7000 })
+    a.set('home:00', '(0,64,0) 换了个说法', { always: true, now: 7000 })
     const b = new MemoryStore(tmp.dir, () => 4000)
-    assert.deepEqual([b.get('home:00')!.pinned, b.get('home:00')!.recalls, b.get('home:00')!.recalledAt, b.get('home:01')!.recalls], [true, 2, 6000, 0])
+    assert.deepEqual([b.get('home:00')!.always, b.get('home:00')!.recalls, b.get('home:00')!.recalledAt, b.get('home:01')!.recalls], [true, 2, 6000, 0])
   })
 
   it('按需的记忆太多、键和开头那几行放不下时：最近改过的照常列，其余的只说各个前缀下有几条、怎么看', (t) => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)
     const m = new MemoryStore(tmp.dir, () => 4000)
-    for (let i = 0; i < 60; i++) m.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { pinned: false, now: 100 + i })
-    for (let i = 0; i < 5; i++) m.set(`杂项${i}`, '零碎的一条', { pinned: false, now: i })
+    for (let i = 0; i < 60; i++) m.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { always: false, now: 100 + i })
+    for (let i = 0; i < 5; i++) m.set(`杂项${i}`, '零碎的一条', { always: false, now: i })
     const text = m.render()
     const listed = text.split('\n').filter((l) => l.startsWith('- '))
     assert.ok(listed.length < 65 && listed.length > 20, `${listed.length} listed`)

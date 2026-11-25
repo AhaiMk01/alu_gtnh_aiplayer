@@ -289,7 +289,7 @@ export function standingSections(input: StandingInput): StandingSection[] {
     id: 'memory',
     full: memorySection(input.notes),
     // 按需的眼前只有开头，但全文变了也算变了：它该知道这一条被改过
-    items: new Map(input.notes.map((n) => [n.key, `${n.pinned ? 'always' : 'recall'}\n${n.text}`])),
+    items: new Map(input.notes.map((n) => [n.key, `${n.always ? 'always' : 'recall'}\n${n.text}`])),
     delta(changed, removed) {
       const now = changed.map((key) => byKey.get(key)).filter((n): n is MemoryNote => n !== undefined)
       const lines = ['# 你的记忆（变了的：下面列的是新记的或改了的）']

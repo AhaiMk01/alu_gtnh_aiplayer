@@ -5,7 +5,7 @@ import { DEFAULT_RESULT_MAX_CHARS, fail } from './types.ts'
 import type { Tool, ToolResult } from './types.ts'
 import { errorText } from '../util.ts'
 
-const tierOf = (note: MemoryNote): string => (note.pinned ? 'always in view' : 'on demand')
+const tierOf = (note: MemoryNote): string => (note.always ? 'always in view' : 'on demand')
 
 export const remember: Tool = {
   name: 'remember',
@@ -24,11 +24,11 @@ export const remember: Tool = {
     const key = input.key.trim()
     const before = ctx.memory.get(key)
     try {
-      ctx.memory.set(key, input.text, { pinned: input.always })
+      ctx.memory.set(key, input.text, { always: input.always })
     } catch (e) {
       return fail(errorText(e))
     }
-    const moved = before && before.pinned !== input.always ? ` (it was ${tierOf(before)} before)` : ''
+    const moved = before && before.always !== input.always ? ` (it was ${tierOf(before)} before)` : ''
     return input.always
       ? `Saved note "${key}", always in view${moved}.`
       : `Saved note "${key}", on demand${moved}: its key and opening words stay in view, recall {key: "${key}"} reads it whole.`
@@ -49,7 +49,7 @@ export const recall: Tool = {
   }),
   async run(ctx, i: { key?: string; query?: string; page?: number }): Promise<ToolResult> {
     const cap = ctx.maxResultChars?.() ?? DEFAULT_RESULT_MAX_CHARS
-    const noteData = (n: MemoryNote): Record<string, unknown> => ({ key: n.key, text: n.text, always: n.pinned, updatedAt: n.updatedAt })
+    const noteData = (n: MemoryNote): Record<string, unknown> => ({ key: n.key, text: n.text, always: n.always, updatedAt: n.updatedAt })
     const stamp = (n: MemoryNote): string => (n.updatedAt > 0 ? `, saved ${new Date(n.updatedAt).toISOString().slice(0, 10)}` : '')
 
     if (i.key !== undefined && i.key.trim().length > 0) {
