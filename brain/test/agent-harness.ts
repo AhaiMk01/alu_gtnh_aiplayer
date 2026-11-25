@@ -29,6 +29,7 @@ import type { FeedbackStore } from '../src/store/feedback.ts'
 import { HelperStore } from '../src/store/helpers.ts'
 import { HistoryStore, TurnIds } from '../src/store/history.ts'
 import { ManualStore } from '../src/store/manuals.ts'
+import type { DecisionConfig } from '../src/store/config.ts'
 import { MemoryStore } from '../src/store/memory.ts'
 import { MethodStore } from '../src/store/methods.ts'
 import { TodoStore } from '../src/store/todo.ts'
@@ -265,6 +266,8 @@ export interface MakeAgentOptions {
   migrated?: boolean
   /** 大脑的钟（不给是真的钟）。 */
   now?: () => number
+  /** 本地决策门控的设置（不给就是没有这一项，和关着一样）。 */
+  decision?: () => DecisionConfig | undefined
 }
 
 export function makeAgent(opts: MakeAgentOptions = {}): AgentHarness {
@@ -348,6 +351,7 @@ export function makeAgent(opts: MakeAgentOptions = {}): AgentHarness {
     ...(opts.packdata ? { packdata: opts.packdata } : {}),
     ...(opts.migrated ? { migrated: true } : {}),
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.decision ? { decision: opts.decision } : {}),
   })
   agent.start()
   const harness: AgentHarness = {

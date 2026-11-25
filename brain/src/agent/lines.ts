@@ -28,7 +28,9 @@ import type { HistoryStore } from '../store/history.ts'
 import type { HelperRecord, HelperStore } from '../store/helpers.ts'
 import { DEFAULT_LIMITS } from '../store/config.ts'
 import type { DecisionConfig } from '../store/config.ts'
-import { gateWakeEvent } from './decision.ts'
+import { gateInferredChat } from './decision.ts'
+import { isInferredWake } from './wake.ts'
+import type { InferredReason } from './decision.ts'
 import { clip, formatTask } from '../tools/format.ts'
 import { LINE_TOOLS, QuestProgressCache, SurroundingsCache } from '../tools/index.ts'
 import type { LineName, ManualAccess, MemoryAccess, ReminderAccess } from '../tools/index.ts'
@@ -380,29 +382,28 @@ export class Lines {
     else if (ev.type === 'whisper') this.deps.chatLog?.add({ time: ev.time, kind: 'whisper', who: ev.from, text: ev.message, ...(ev.speaker ? { speaker: ev.speaker } : {}) })
     else if (ev.type === 'panel_command') this.deps.chatLog?.add({ time: ev.time, kind: 'panel', who: 'owner (panel)', text: ev.text })
 
-    const decisionCfg = this.deps.decision?.()
-    if (decisionCfg?.enabled && (ev.type === 'chat' || ev.type === 'reminder')) {
-      const settings = this.deps.settings('talk')
-      void gateWakeEvent(decisionCfg, ev, { botName: settings.botName, owners: settings.owners }).then((outcome) => {
-        if (this.closed) return
-        if (outcome?.drop) {
-          this.deps.log.add({
-            kind: 'info',
-            text: `[decision] 已拦截 ${ev.type} 唤醒（${outcome.picked} conf=${outcome.confidence.toFixed(2)}, ${outcome.ms}ms，降级为背景）`,
-          })
-          if (ev.type === 'chat') {
-            this.talk.handleEvent({ type: 'notice', time: ev.time, wake: false, text: `[背景聊天] ${ev.player}: ${ev.message}` })
-          }
-          return
-        }
-        this.dispatchEvent(ev)
-      })
-      return
+    // 推断出来的叫醒（话里没叫它的名字）先问本地的小决策模型这句是不是对它说的（decision.ts；默认关着，问不到就照常叫醒）。
+    // 问的这一会儿（最多 timeoutMs）这句话晚一点才到对话线，别的事不等它
+    const gate = this.deps.decision?.()
+    if (gate?.enabled && ev.type === 'chat') {
+      const judged = this.talk.previewWake(ev)
+      if (isInferredWake(judged)) {
+        const settings = this.deps.settings('talk')
+        void gateInferredChat(gate, ev, { botName: settings.botName, aliases: settings.aliases, reason: judged.reason as InferredReason }).then((outcome) => {
+          if (this.closed) return
+          this.dispatchEvent(
+            ev,
+            outcome?.drop ? `本地的决策模型判断这句不是对它说的（置信度 ${outcome.confidence.toFixed(2)}，用了 ${outcome.ms} 毫秒）` : undefined,
+          )
+        })
+        return
+      }
     }
     this.dispatchEvent(ev)
   }
 
-  private dispatchEvent(ev: AgentEvent): void {
+  /** gated：本地的决策模型判断这句聊天不是对它说的（只有推断出来的叫醒会带着它），交给对话线时只作背景。 */
+  private dispatchEvent(ev: AgentEvent, gated?: string): void {
     // 外面的事：有人说话、提醒到点、任务结束、死了。两条线之间“连着往来了几次”从头数
     // 别的 bot 说的话不算：两个 bot 你一句我一句，不该一次次把防空转的数清零
     const fromBot = (ev.type === 'chat' || ev.type === 'whisper') && ev.isBot === true
@@ -413,7 +414,7 @@ export class Lines {
     if (ev.type === 'despawned') this.todoWake = undefined
     if (ev.type === 'player_leave') this.lastLeft.set(ev.player.toLowerCase(), ev.time)
     if (ev.type === 'player_join') this.playerJoined(ev)
-    else if (to === 'talk') this.talk.handleEvent(ev)
+    else if (to === 'talk') this.talk.handleEvent(ev, gated !== undefined ? { gated } : {})
     else if (to === 'work') this.work.handleEvent(ev)
     else {
       // 干活线记日志、去处理；对话线只是知道（死亡会叫醒它，上线下线只作背景）

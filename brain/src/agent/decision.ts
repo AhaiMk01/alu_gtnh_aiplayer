@@ -1,9 +1,14 @@
-// 本地 System-1 决策门控（接 llama-server 跑 JevK5-4B / Imajev-2B）。
-// 默认关闭（config.decision.enabled === false）；开启后仅对低价值高频唤醒做单次前向校准打分，
-// 仅当“忽略/跳过”的校准置信度 >= minConfidence 时拦截，任何超时或服务离线均自动放行（fail-open）。
+// 本地的小决策模型（llama-server 上跑 JevK5-4B / Intern-Decision-0.8B 这类）给“推断出来的叫醒”把一道关。
+//
+// 对话线被聊天叫醒有两种。明说的：话里叫了它的名字、悄悄话、面板指令——这些不问，照常叫醒。
+// 推断的：话里没叫名字，只因为这个人刚和它说过话（对话窗口），或者设成了所有聊天都听——主人在窗口里跟别人闲聊的每一句
+// 也会叫醒它一次。门控问的就是这一种：这句是不是对它说的。小模型有把握“不是”（校准后的置信度 >= minConfidence）才拦下，
+// 拦下的这句照样留作背景，它下次醒来看得到。
+//
+// 默认关闭（config.decision.enabled === false）。超时、服务不在、回的东西读不懂，一律放行（fail-open）：
+// 门控只可能省掉一次叫醒，不可能让它该醒的时候因为小模型出故障而不醒。
 
 import type { DecisionConfig, DecisionPreset } from '../store/config.ts'
-import type { AgentEvent } from './events.ts'
 
 export const DECISION_PRESETS: Record<Exclude<DecisionPreset, 'custom'>, { label: string; temperature: number; style: 'intern' | 'jev' }> = {
   'intern-0.8b-cpu': { label: 'Intern-Decision-0.8B Q8_0 (CPU, 0 VRAM)', temperature: 2.748, style: 'intern' },
@@ -93,40 +98,30 @@ export async function queryDecision(
   }
 }
 
+/** 一句聊天凭什么推断成“要叫醒”：这个人刚和它说过话，还是设成了所有聊天都听。 */
+export type InferredReason = 'conversation' | 'all_chat'
+
 /**
- * 判断一条事件是否可以安全拦截（不唤醒主大模型）。
- * 只对非主人闲聊和定时提醒做门控；主人发言、面板指令、死亡、任务结束等直接放行。
+ * 一句推断出来要叫醒它的聊天，是不是真的对它说的。小模型有把握“不是”时 drop 为 true（这句只作背景）。
+ * 没开、问不到（超时、服务不在）返回 undefined：照常叫醒。
  */
-export async function gateWakeEvent(
+export async function gateInferredChat(
   cfg: DecisionConfig,
-  ev: AgentEvent,
-  ctx: { botName: string; owners: readonly string[] },
+  chat: { player: string; message: string },
+  ctx: { botName: string; aliases: readonly string[]; reason: InferredReason },
 ): Promise<GateOutcome | undefined> {
   if (!cfg.enabled) return undefined
-
-  if (ev.type === 'chat') {
-    const isOwner = ctx.owners.some((o) => o.toLowerCase() === ev.player.toLowerCase())
-    if (isOwner || ev.isBot === true) return undefined
-    const res = await queryDecision(
-      cfg,
-      `Game chat from ${ev.player} (non-owner): "${ev.message}"\nBot name: ${ctx.botName}. Owners: ${ctx.owners.join(', ') || 'none'}.`,
-      'Should the bot wake its main LLM to reply to this chat message?',
-      { A: 'ignore / background only', B: 'wake main LLM to reply' },
-    )
-    if (!res) return undefined
-    return { drop: res.picked === 'A' && res.confidence >= cfg.minConfidence, picked: res.picked, confidence: res.confidence, ms: res.ms }
-  }
-
-  if (ev.type === 'reminder') {
-    const res = await queryDecision(
-      cfg,
-      `Scheduled reminder (${ev.line ?? 'talk'} line): "${ev.note}"\nBot name: ${ctx.botName}.`,
-      'Does this reminder clearly require waking the main LLM right now, or is it low-value/redundant noise that can be skipped?',
-      { A: 'skip / low-value noise (save tokens)', B: 'wake main LLM now to handle reminder' },
-    )
-    if (!res) return undefined
-    return { drop: res.picked === 'A' && res.confidence >= cfg.minConfidence, picked: res.picked, confidence: res.confidence, ms: res.ms }
-  }
-
-  return undefined
+  const names = [ctx.botName, ...ctx.aliases].join(', ')
+  const why =
+    ctx.reason === 'conversation'
+      ? `${chat.player} spoke with the bot a short while ago, so the bot is still listening to this player without being named.`
+      : 'The bot is set to listen to every chat line.'
+  const res = await queryDecision(
+    cfg,
+    `Public game chat. ${chat.player} says: "${chat.message}"\nThe bot is called: ${names}. The message does not name the bot. ${why}`,
+    'Is this message meant for the bot, so that the bot should read it now and may reply or act?',
+    { A: 'no: said to someone else or to nobody in particular', B: 'yes: meant for the bot, or it continues the exchange with the bot' },
+  )
+  if (!res) return undefined
+  return { drop: res.picked === 'A' && res.confidence >= cfg.minConfidence, picked: res.picked, confidence: res.confidence, ms: res.ms }
 }
