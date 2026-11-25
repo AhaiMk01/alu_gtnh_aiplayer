@@ -14,7 +14,7 @@ import type { MethodAccess } from '../tools/methods.ts'
 import type { TodoAccess } from '../tools/todo.ts'
 import type { FeedbackContext, FeedbackStore, FeedbackTask, FeedbackToolCall } from '../store/feedback.ts'
 import type { ChatLog } from '../store/chat-log.ts'
-import type { HistoryStore, Turn } from '../store/history.ts'
+import type { HistoryStore, StandingState, Turn } from '../store/history.ts'
 import { speakInChat } from '../tools/chat.ts'
 import { clip, compactJson } from '../tools/format.ts'
 import type { DesignWorkspace } from '../design/index.ts'
@@ -30,7 +30,7 @@ import type { PendingReminder } from './context.ts'
 import { agoText, describeEvent, eventLine, isHumanInput } from './events.ts'
 import type { AgentEvent, SaidEvent, WorkerNote } from './events.ts'
 import { buildSystemPrompt, standingSections } from './prompt.ts'
-import { standingBase, standingPost, standingShown } from './standing.ts'
+import { freezeStanding, isStandingText, standingDelta, withoutStandingDeltas } from './standing.ts'
 import type { StandingSection } from './standing.ts'
 import { RoutineRunner, describeRoutine } from './routine.ts'
 import type { RoutineLimits, RoutineView } from './routine.ts'
@@ -1168,25 +1168,36 @@ export class Agent {
     const shownBackground: AgentEvent[] = talk && !this.textNotSaidTold ? [{ type: 'notice', time: startedAt, wake: false, text: TEXT_NOT_SAID_NOTE }, ...background] : background
     // 对话线：消息最后一句写明这一轮是谁、在哪跟它说的，它写的字谁看得到（离它下笔最近）
     const userText = composeTurnMessage(triggers, shownBackground, stateText, startedAt, talk ? talkClosing(triggers) : undefined)
-    // 手册目录、基地的做法、记忆：不在 system 前缀里，只追加（agent/standing.ts）。历史里没有它们的全貌就给全貌，
-    // 有而和现在不一样就只说变了什么，一样就什么都不给。给的这一段是这一轮开头消息的头一块，和这一轮一起落盘、以后不再改，
-    // 所以 remember / write_manual / set_base_method 不动已经发过的前缀，提示词缓存每一轮都接得上。
+    // 手册目录、基地的做法、记忆（agent/standing.ts）：全貌冻结在系统提示词里，平时不动；和它眼前的不一样时，
+    // 这一轮开头只说变了什么（开头消息的头一块，和这一轮一起落盘、以后不再改）。所以 remember / write_manual / set_base_method
+    // 不动已经发过的前缀，提示词缓存每一轮都接得上。
     const sectionsNow = (): StandingSection[] =>
       standingSections({ line: this.line, notes: this.deps.memory.list(), manuals: this.deps.manuals.list(), ...(this.deps.methods ? { methods: this.deps.methods.list() } : {}) })
-    let standing = standingPost(standingShown(this.deps.history.get().turns), sectionsNow())
-    const turnMessages: Message[] = [{ role: 'user', content: [...(standing ? [{ type: 'text' as const, text: standing.text }] : []), { type: 'text', text: userText }] }]
-    /** 这一轮记进历史的样子：消息，加上开头给过那三节时它眼前的是哪一版。 */
-    const turnRecord = (): Turn => ({ id: turnId, startedAt, messages: turnMessages, ...(standing ? { standing: standing.standing } : {}) })
-    // 这一轮进行到一半、前面的轮被换成了交接记录：带着全貌的那一轮可能就在被换掉的里面。这一轮自己又没给过全貌的话，
-    // 接在这一轮最后那条消息后面再给一次现在的全貌（和中途新到的事一样接法；这一轮已经发过的消息不动）。
-    // 不然这一轮剩下的几十步里，它眼前既没有手册目录也没有记忆
-    const keepStandingWhole = (): void => {
-      if (standing?.standing.base === true || standingShown(this.deps.history.get().turns) !== undefined) return
-      const last = turnMessages[turnMessages.length - 1]
-      if (!last || last.role !== 'user') return
-      standing = standingBase(sectionsNow())
-      last.content.push({ type: 'text', text: standing.text })
-      this.log.add({ kind: 'info', turn: turnId, text: `带着手册目录、基地的做法和记忆全貌的那一轮已经不在它眼前了（被换掉了）：这一轮里重给一次全貌（${standing.text.length} 字）。`, detail: standing.text })
+    const systemWith = (frozen: string): string =>
+      buildSystemPrompt({
+        line: this.line,
+        persona: settings.persona,
+        botName: settings.botName,
+        aliases: settings.aliases,
+        owners: settings.owners,
+        ...(this.deps.packdata?.guide ? { guide: { pages: this.deps.packdata.guide.size } } : {}),
+        ...(settings.environment ? { environment: settings.environment } : {}),
+        ...(settings.lineSteps ? { steps: settings.lineSteps } : {}),
+        standing: frozen,
+      })
+    let frozen = this.frozenStanding(sectionsNow, turnId)
+    let system = systemWith(frozen.text)
+    let delta = standingDelta(frozen.seen, sectionsNow())
+    const turnMessages: Message[] = [{ role: 'user', content: [...(delta ? [{ type: 'text' as const, text: delta.text }] : []), { type: 'text', text: userText }] }]
+    // 这一轮进行到一半历史的开头被重写了（交接记录换进来）：冻结的那一份作废了，重新冻结成现在的样子。
+    // 这一轮开头说过的变动已经在新冻结的那一份里：拿掉（前缀反正整段变了，这时改这一轮的开头不多废一点缓存）
+    const refreeze = (): void => {
+      if (this.deps.history.get().standing) return
+      frozen = this.frozenStanding(sectionsNow, turnId)
+      system = systemWith(frozen.text)
+      delta = undefined
+      const first = turnMessages[0]!
+      if (first.role === 'user') first.content = first.content.filter((p) => !(p.type === 'text' && isStandingText(p.text)))
     }
     this.log.add({
       kind: 'turn',
@@ -1194,21 +1205,11 @@ export class Agent {
       text: `第 ${turnId} 轮开始${modelName ? `（${modelName}）` : ''}：${triggers.map((e) => firstLine(describeEvent(e), 40)).join('；')}`,
       detail: userText,
     })
-    if (standing) this.log.add({ kind: 'info', turn: turnId, text: standing.standing.base ? `这一轮开头给了手册目录、基地的做法和记忆的全貌（${standing.text.length} 字；它眼前还没有）。` : `这一轮开头告诉了它手册目录、基地的做法、记忆里变了什么（${standing.text.length} 字）。`, detail: standing.text })
+    if (delta) this.log.add({ kind: 'info', turn: turnId, text: `这一轮开头告诉了它手册目录、基地的做法、记忆里变了什么（${delta.text.length} 字）。`, detail: delta.text })
     this.turnTrace = { turn: turnId, instruction: triggers.map((e) => eventLine(e, startedAt)).join('\n'), calls: [], tasks: new Map() }
     this.turnNow = { id: turnId, startedAt, steps: 0, maxSteps: settings.maxSteps, about: firstLine(triggers[0] ? describeEvent(triggers[0]) : '', ABOUT_CHARS) }
     for (const ev of triggers) if (ev.type === 'task_ended' || ev.type === 'task_started') this.traceTask(ev.task)
 
-    const system = buildSystemPrompt({
-      line: this.line,
-      persona: settings.persona,
-      botName: settings.botName,
-      aliases: settings.aliases,
-      owners: settings.owners,
-      ...(this.deps.packdata?.guide ? { guide: { pages: this.deps.packdata.guide.size } } : {}),
-      ...(settings.environment ? { environment: settings.environment } : {}),
-      ...(settings.lineSteps ? { steps: settings.lineSteps } : {}),
-    })
     // 清单按这条线、这一轮用的模型给：看图的工具只发给能看图的模型；库函数不在清单里，在 run_program 说明后面的索引里
     const toolSpecs = modelToolSpecs(this.deps.tools, { canSee, line: this.line })
     // 到了步数上限以后的收尾那一步里还会执行的：这条线在游戏里说话的工具（对话线的 say、whisper；干活线没有）
@@ -1226,7 +1227,7 @@ export class Agent {
     let compactedForContext = false
 
     const saveTurn = () => {
-      this.deps.history.appendTurn(turnRecord())
+      this.deps.history.appendTurn({ id: turnId, startedAt, messages: turnMessages }, delta?.seen)
       this.inFlight = []
     }
     const appendNote = (note: string) => {
@@ -1296,8 +1297,8 @@ export class Agent {
       if (steps > 0 && !closing) absorbArrivals()
       // 后台写的交接记录回来了：从这一步起用新的历史。这一轮自己的消息不在历史里，不受影响
       if (this.adoptBackground()) {
+        refreeze()
         prior = this.priorMessages()
-        keepStandingWhole()
       }
 
       let result: GenerateResult
@@ -1312,15 +1313,15 @@ export class Agent {
         if (e.kind === 'aborted') {
           if (this.halting) return haltedHere()
           // 进程要停。做过的事留在历史里；触发事件还在落盘的队列里，下次启动接着处理。
-          if (steps > 0) this.deps.history.appendTurn(turnRecord())
+          if (steps > 0) this.deps.history.appendTurn({ id: turnId, startedAt, messages: turnMessages }, delta?.seen)
           return
         }
         if (e.kind === 'context_length' && !compactedForContext) {
           compactedForContext = true
           this.log.add({ kind: 'info', turn: turnId, text: '模型说上下文太长，先压缩历史再试一次。' })
           await this.forceCompact(this.compactor(llm, turnId), signal)
+          refreeze()
           prior = this.priorMessages()
-          keepStandingWhole()
           continue
         }
         await this.onModelFailure(e, fromGame())
@@ -1434,7 +1435,7 @@ export class Agent {
 
       if (signal.aborted) {
         if (this.halting) return haltedHere()
-        this.deps.history.appendTurn(turnRecord())
+        this.deps.history.appendTurn({ id: turnId, startedAt, messages: turnMessages }, delta?.seen)
         return
       }
       // 收尾的那一步就是最后一步（它在那一步调的工具上面已经照实回了结果）
@@ -1534,6 +1535,25 @@ export class Agent {
   private compactor(llm: LlmClient, turn?: number, background = false): LlmClient {
     const target = this.deps.compactLlm?.() ?? llm
     return { generate: (req) => this.callModel(target, req, { purpose: 'compact', ...(turn !== undefined ? { turn } : {}), ...(background ? { background } : {}) }) }
+  }
+
+  /**
+   * 冻结在系统提示词里的那三节。历史里还没有（头一次、历史的开头刚被重写）就现在冻结：全貌是现在的样子，
+   * 留着的各轮开头说过的变动已经在里面了，一并拿掉。只在前缀反正作废的时候才会走到冻结这一步。
+   */
+  private frozenStanding(sections: () => StandingSection[], turn: number): StandingState {
+    const had = this.deps.history.get().standing
+    if (had) return had
+    const frozen = freezeStanding(sections())
+    this.deps.history.freeze(
+      frozen,
+      this.deps.history.get().turns.map((t) => {
+        const messages = withoutStandingDeltas(t.messages)
+        return messages === t.messages ? t : { ...t, messages }
+      }),
+    )
+    this.log.add({ kind: 'info', turn, text: `手册目录、基地的做法和记忆的全貌冻结进了系统提示词（${frozen.text.length} 字）。之后它们变了，只在变了的那一轮开头说变动。`, detail: frozen.text })
+    return frozen
   }
 
   private priorMessages(): Message[] {

@@ -100,7 +100,7 @@ export function dropOldStates(turns: readonly Turn[], keepRecent: number = KEEP_
     if (!first || first.role !== 'user') return turn
     let changed = false
     const content = first.content.map((p) => {
-      // 手册目录、基地的做法、记忆那一段（全貌或变动）不动：它不是当时的状态，后面的轮靠它
+      // 说手册目录、基地的做法、记忆变动的那一段不动：它不是当时的状态，后面的轮靠它
       if (p.type !== 'text' || isStandingText(p.text)) return p
       // 状态总是这条消息的最后一节
       const at = p.text.startsWith(STATE_HEAD) ? 0 : p.text.lastIndexOf(`\n\n${STATE_HEAD}`)
@@ -216,7 +216,7 @@ function transcriptLines(turn: Turn, label: string): string[] {
     } else {
       for (const p of m.content) {
         // 第一步留在旧轮开头的那句“状态快照已经拿掉了”是给它自己看的，写记录的模型用不着
-        // 手册目录、基地的做法、记忆那一段不进记录：它们一直都在，交接记录之后的头一轮会重给全貌
+        // 说手册目录、基地的做法、记忆变动的那一段不进记录：它们一直都在，换成交接记录以后全貌会重新冻结进系统提示词
         if (p.type === 'text' && isStandingText(p.text)) continue
         if (p.type === 'text') lines.push(`[它看到的] ${p.text.replace(STATE_DROPPED, '').trimEnd()}`)
         else if (p.type === 'image') lines.push(`[它看到的图] ${p.image.label}`)

@@ -41,7 +41,7 @@ function todo(text: string): string {
   return fromTodo(text).split('\n\n[')[0] ?? ''
 }
 
-/** 一轮开头那条消息从“需要你处理的事”起的部分（它前面可能有一块手册目录、基地的做法和记忆：全貌或变动）。 */
+/** 一轮开头那条消息从“需要你处理的事”起的部分（它前面可能有一块说手册目录、基地的做法、记忆变了什么的）。 */
 function fromTodo(text: string): string {
   return text.slice(Math.max(0, text.indexOf('[需要你处理的事]')))
 }

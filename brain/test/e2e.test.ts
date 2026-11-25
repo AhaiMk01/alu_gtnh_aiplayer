@@ -685,9 +685,8 @@ it('端到端：主人在面板写了一本手册，然后问“任务书下一�
   await waitFor('turn finished', () => llm.requests.length === 4, 10_000).catch((e) => assert.fail(`${e.message}${diag()}`))
   const seen = (n: number) => JSON.stringify(llm.requests[n]!.body.messages.at(-1))
 
-  // 给模型的只有手册目录：默认的和主人刚写的；正文没塞进去。目录不在 system 里，在头一轮开头那条消息里（和记忆、基地的做法一起，只追加）
-  const system = JSON.stringify(llm.requests[0]!.body.messages[0])
-  assert.equal(JSON.stringify(llm.requests[0]!.body.system).includes('# 手册'), false)
+  // 提示词里只有手册目录：默认的和主人刚写的；正文没塞进去
+  const system = JSON.stringify(llm.requests[0]!.body.system)
   assert.match(system, /# 手册/)
   assert.match(system, /- quests：[^\\]+/)
   assert.match(system, /- 基地布局（主人写的）：要在基地里找仓库、机器、工作台时看。/)

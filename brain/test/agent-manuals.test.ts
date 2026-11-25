@@ -38,11 +38,11 @@ describe('手册：提示词只列目录，要用时才读', () => {
     assert.equal(talk.includes('先用 read_manual 看完再动手'), false)
     // 用户要求注入背包准备、失败自查和游戏单位常识；干活线核心现在2,450字，细节仍在手册，不把整本塞进每轮。
     for (const line of ['talk', 'work'] as const) assert.ok(corePrompt(line, 'Alu').length <= (line === 'work' ? 2500 : 2400), `the ${line} core prompt is ${corePrompt(line, 'Alu').length} chars`)
-    // 静态 system 前缀不含动态手册/记忆，长度更轻且在增删手册/记忆时完全不变
+    // 系统提示词的上限（核心加冻结的手册目录、基地的做法、记忆）。对话线 3,400 → 3,500：核心里讲记忆的那一句写明了常驻、按需两档（约 40 字），现在 3,420
     const workSys = h.llm.requests[0]!.system ?? ''
     const talkSys = h.talk.requests[0]!.system ?? ''
     assert.ok(workSys.length < 3900, `the work system prompt is ${workSys.length} chars`)
-    assert.ok(talkSys.length < 3400, `the talk system prompt is ${talkSys.length} chars`)
+    assert.ok(talkSys.length < 3500, `the talk system prompt is ${talkSys.length} chars`)
   })
 
   it('对话线的提示词里有两句事实：只写了字没调工具这一轮就到此为止；要查很多步的事可以交给干活线，两条线每轮各能走几步用的是设置里的数。干活线的提示词里没有这两句', async (t) => {
@@ -136,7 +136,7 @@ describe('手册：提示词只列目录，要用时才读', () => {
     assert.match(talk, /# 说话风格\n- 只说文言文，自称Alu。\n\n# 记/)
     assert.equal(talk.includes(DEFAULT_PERSONA.split('\n')[0]!), false, 'the default style is not mixed in')
     assert.match(talk, /\*\*你写的字只有主人在面板上看得到\*\*/)
-    assert.match(h.talk.lastUserText(0), /^# 手册$/m)
+    assert.match(talk, /^# 手册$/m)
     assert.equal((h.llm.requests[0]!.system ?? '').includes('文言文'), false)
   })
 
@@ -179,8 +179,8 @@ describe('手册：提示词只列目录，要用时才读', () => {
   })
 
   it('历史压缩把较早的手册原文拿掉以后，那本不再算看过，历史里留下一句“要用时重新读”', async (t) => {
-    // 历史上限调低，两本大手册放不下（3000 → 3200：头一轮开头那段手册目录、基地的做法和记忆的全貌现在和这一轮一起在历史里）
-    const h = makeAgent({ settings: { historyTokenThreshold: 3200 } })
+    // 历史上限调低，两本大手册放不下
+    const h = makeAgent({ settings: { historyTokenThreshold: 3000 } })
     t.after(h.cleanup)
     h.manuals.save({ name: '基地布局', summary: '要在基地里找东西时看。', body: `仓库在东边。${'一排排的箱子。'.repeat(770)}` })
     h.manuals.save({ name: '机器清单', summary: '要知道基地里有哪些机器时看。', body: `车床在二楼。${'一台又一台。'.repeat(900)}` })
