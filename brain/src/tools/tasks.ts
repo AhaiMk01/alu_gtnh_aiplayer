@@ -274,7 +274,7 @@ export const setHome: Tool = {
     try {
       // 地点记成按需的：眼前留着名字和坐标那一行就够了。已经有这一条的留在它原来那一档
       const key = `home:${i.name}`
-      ctx.memory.set(key, `${formatPos(me)} dim ${me.dim ?? '?'}${i.note ? ` — ${i.note}` : ''}`, { pinned: ctx.memory.get(key)?.pinned ?? false })
+      ctx.memory.set(key, `${formatPos(me)} dim ${me.dim ?? '?'}${i.note ? ` — ${i.note}` : ''}`, { always: ctx.memory.get(key)?.always ?? false })
       remembered = ` Recorded in memory as "home:${i.name}".`
     } catch (e) {
       remembered = ` Could not record it in memory: ${errorText(e)}.`

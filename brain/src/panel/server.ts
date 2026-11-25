@@ -1604,10 +1604,10 @@ export class PanelServer {
       throw new HttpError(400, 'bad_request', '需要 key 和 text')
     }
     try {
-      // pinned 不给：这一条（或者改名前的那一条）原来在哪一档就还在哪一档，新的一条算常驻
+      // always 不给：这一条（或者改名前的那一条）原来在哪一档就还在哪一档，新的一条算常驻
       const before = typeof body.previousKey === 'string' ? this.deps.memory.get(body.previousKey) : undefined
-      const pinned = typeof body.pinned === 'boolean' ? body.pinned : (this.deps.memory.get(body.key)?.pinned ?? before?.pinned)
-      this.deps.memory.set(body.key, body.text, { now: this.now(), ...(pinned !== undefined ? { pinned } : {}) })
+      const always = typeof body.always === 'boolean' ? body.always : (this.deps.memory.get(body.key)?.always ?? before?.always)
+      this.deps.memory.set(body.key, body.text, { now: this.now(), ...(always !== undefined ? { always } : {}) })
     } catch (e) {
       throw new HttpError(400, 'bad_request', `没存上：${errorText(e)}`)
     }

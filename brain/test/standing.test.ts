@@ -39,8 +39,8 @@ describe('手册目录、基地的做法、记忆：全貌冻结在系统提示�
   it('头一轮：全貌在系统提示词里，开头消息只有这一轮的事；记了、忘了、主人改了手册，下一轮开头只说变了什么，system 和发过的消息一个字都不动；重启不变；历史清空了重新冻结', async (t) => {
     const h = makeAgent()
     t.after(h.cleanup)
-    h.memory.set('主人的习惯', '动接着管道的容器之前先问', { pinned: true })
-    h.memory.set('home:base', '(100,64,200) 主仓库，南边那排压缩箱子放矿，抽屉矩阵在二楼，熔炉在地下一层靠楼梯的那一间', { pinned: false })
+    h.memory.set('主人的习惯', '动接着管道的容器之前先问', { always: true })
+    h.memory.set('home:base', '(100,64,200) 主仓库，南边那排压缩箱子放矿，抽屉矩阵在二楼，熔炉在地下一层靠楼梯的那一间', { always: false })
     const say = async (text: string): Promise<void> => {
       h.agent.handleEvent(told(text))
       await h.agent.whenIdle()
@@ -129,7 +129,7 @@ describe('手册目录、基地的做法、记忆：全貌冻结在系统提示�
     assertExtendsPrevious(h.llm, 5)
     // 第六轮：手册删了；一条按需的笔记开头没变、后面改了，也算变了（它该知道这一条被改过）
     h.manuals.remove('基地布局')
-    h.memory.set('home:mine', '(10,12,-4) 矿洞口，梯子在北壁', { pinned: false })
+    h.memory.set('home:mine', '(10,12,-4) 矿洞口，梯子在北壁', { always: false })
     await say('再来')
     assert.equal(
       parts(h.llm, 6)[0],
@@ -196,7 +196,7 @@ describe('手册目录、基地的做法、记忆：全貌冻结在系统提示�
     h.agent.handleEvent(told('开始'))
     await h.agent.whenIdle()
     const seenBefore = h.history.get().standing!.seen
-    h.memory.set('规矩', '别动那排箱子', { pinned: true })
+    h.memory.set('规矩', '别动那排箱子', { always: true })
     h.llm.enqueue(llmDown('server'), reply('好'))
     h.agent.handleEvent(told('接着干'))
     await h.agent.whenIdle()
@@ -213,14 +213,14 @@ describe('手册目录、基地的做法、记忆：全貌冻结在系统提示�
     t.after(h.cleanup)
     for (let i = 1; i <= 8; i++) {
       // 每隔一轮主人改一次记忆：这几轮开头各有一段变动
-      if (i % 2 === 0) h.memory.set(`规矩${i}`, `第 ${i} 条规矩`, { pinned: true })
+      if (i % 2 === 0) h.memory.set(`规矩${i}`, `第 ${i} 条规矩`, { always: true })
       h.llm.enqueue(reply(`第 ${i} 轮做完了`))
       h.agent.handleEvent(told(`Alu 做第 ${i} 件`))
       await h.agent.whenIdle()
     }
     const before = h.llm.requests[0]!.system
     assert.equal(JSON.stringify(h.llm.requests.at(-1)!.messages).split(STANDING_DELTA_HEAD).length - 1, 4)
-    h.memory.set('最新', '压缩前一刻才记的', { pinned: true })
+    h.memory.set('最新', '压缩前一刻才记的', { always: true })
     let shownToWriter = ''
     h.llm.enqueue(
       new LlmError('context_length', 'prompt is too long', { status: 400 }),
