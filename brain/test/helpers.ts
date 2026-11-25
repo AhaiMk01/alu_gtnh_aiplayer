@@ -17,11 +17,11 @@ export function tmpDir(prefix = 'aiplayer-test-'): { dir: string; cleanup: () =>
 }
 
 /**
- * 让大脑子进程照常收尾退出（退出码 0）。POSIX 上发 SIGTERM。Windows 上没有信号，kill 是直接杀掉、收尾不会跑，
- * 所以经 IPC 发一句 shutdown（main.ts 认这一句）：起子进程时 stdio 里要带 'ipc'。
+ * 让大脑子进程照常收尾退出（退出码 0）。POSIX 上发 SIGTERM（systemd 停它就是这样）。Windows 上没有信号，kill 是直接杀掉、
+ * 收尾不会跑，所以往它的标准输入写一行 stop（main.ts 认这一行，MCSManager 停它也是这样）：起子进程时标准输入要是 'pipe'。
  */
 export function stopBrain(child: ChildProcess): void {
-  if (process.platform === 'win32' && child.connected) child.send('shutdown')
+  if (process.platform === 'win32' && child.stdin) child.stdin.write('stop\r\n')
   else child.kill('SIGTERM')
 }
 
