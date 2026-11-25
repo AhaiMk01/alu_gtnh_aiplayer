@@ -34,7 +34,7 @@ import { RoutineRunner, describeRoutine } from './routine.ts'
 import type { RoutineLimits, RoutineView } from './routine.ts'
 import { RunRecorder } from './run-log.ts'
 import type { RunLogStore } from './run-log.ts'
-import { DEFAULT_WAKE_TUNING, decideWake } from './wake.ts'
+import { DEFAULT_WAKE_TUNING, decideWake, isInferredWake } from './wake.ts'
 import type { WakeDecision, WakePolicy } from './wake.ts'
 import { errorText, firstLine } from '../util.ts'
 
@@ -659,7 +659,8 @@ export class Agent {
    * 这条线收到一个事件：记日志 → 唤醒策略 → 排队或进背景。哪些事件到哪条线由 agent/lines.ts 分。
    * logged：这件事已经记过日志了（两条线都收到的身体事件由干活线记一次；两条线之间的往来在发的那一刻记过）。
    */
-  handleEvent(ev: AgentEvent, opts: { logged?: boolean; background?: boolean } = {}): void {
+  /** gated：本地的小决策模型判断这句聊天不是对它说的（lines.ts 问的）；给了，推断出来的叫醒就不算数，这句只作背景，日志里照这句话写明。 */
+  handleEvent(ev: AgentEvent, opts: { logged?: boolean; background?: boolean; gated?: string } = {}): void {
     const now = this.now()
     // 只作背景：不叫醒模型，下次有事时它看得到（两条线空转时，往来的话这样送）
     if (opts.background) {
@@ -711,16 +712,9 @@ export class Agent {
       if (this.shared.commandsInFlight > 0) return
     }
 
-    const decision = decideWake(ev, this.wakePolicy(), {
-      now,
-      lastExchange: this.lastExchange,
-      lastHurtWake: this.lastHurtWake,
-      canceledBySelf:
-        ev.type === 'task_ended' && ev.task.state === 'canceled' && (this.cancelsInFlight > 0 || this.selfCanceled.includes(ev.task.id)),
-      failureStreak: this.failureStreak,
-      botOnline: this.shared.online,
-    })
-    if (!opts.logged) this.logEvent(ev, decision)
+    const judged = this.previewWake(ev, now)
+    const decision: WakeDecision = opts.gated !== undefined && isInferredWake(judged) ? { wake: false, reason: 'gated' } : judged
+    if (!opts.logged) this.logEvent(ev, decision, opts.gated)
 
     if (!decision.wake) {
       this.pushBackground(ev)
@@ -1964,6 +1958,18 @@ export class Agent {
 
   // ── 杂项 ──
 
+  /** 这个事件现在来的话叫不叫醒模型、为什么。只看不动：不记日志，不改任何状态。 */
+  previewWake(ev: AgentEvent, now: number = this.now()): WakeDecision {
+    return decideWake(ev, this.wakePolicy(), {
+      now,
+      lastExchange: this.lastExchange,
+      lastHurtWake: this.lastHurtWake,
+      canceledBySelf: ev.type === 'task_ended' && ev.task.state === 'canceled' && (this.cancelsInFlight > 0 || this.selfCanceled.includes(ev.task.id)),
+      failureStreak: this.failureStreak,
+      botOnline: this.shared.online,
+    })
+  }
+
   private wakePolicy(): WakePolicy {
     const s = this.deps.settings()
     return {
@@ -2165,9 +2171,15 @@ export class Agent {
     return `没有叫醒模型：没提到它的名字，说话的人也不在对话窗口内（窗口 ${span}${ago}）。`
   }
 
-  private logEvent(ev: AgentEvent, decision: WakeDecision): void {
+  private logEvent(ev: AgentEvent, decision: WakeDecision, gated?: string): void {
     // 只有“本来可能要回应、但这次没叫醒模型”的情况才值得在面板上说明原因
-    const note = decision.wake ? undefined : decision.reason === 'not_addressed' && ev.type === 'chat' ? this.notAddressedNote(ev.player) : NOT_WOKEN_NOTES[decision.reason]
+    const note = decision.wake
+      ? undefined
+      : decision.reason === 'gated'
+        ? `没有叫醒模型：${gated ?? '本地的决策模型判断这句不是对它说的'}。这句话留作背景，它下次醒来看得到。`
+        : decision.reason === 'not_addressed' && ev.type === 'chat'
+          ? this.notAddressedNote(ev.player)
+          : NOT_WOKEN_NOTES[decision.reason]
     const add = (entry: ActivityInput) => {
       if (note !== undefined) entry.detail = note
       this.log.add(entry)

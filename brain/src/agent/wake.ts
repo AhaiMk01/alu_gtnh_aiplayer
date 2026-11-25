@@ -64,6 +64,8 @@ export interface WakeDecision {
     | 'player_join'
     | 'not_owner'
     | 'not_addressed'
+    // 本来要叫醒，但只是推断出来的（刚和它说过话、或者设成了所有聊天都听），本地的小决策模型判断这句不是对它说的（decision.ts）
+    | 'gated'
     | 'other_bot'
     | 'stale'
     | 'bot_offline'
@@ -74,6 +76,14 @@ export interface WakeDecision {
 
 const yes = (reason: WakeDecision['reason']): WakeDecision => ({ wake: true, reason })
 const no = (reason: WakeDecision['reason']): WakeDecision => ({ wake: false, reason })
+
+/**
+ * 这次叫醒是不是推断出来的：话里没叫它的名字，只因为这个人刚和它说过话、或者设成了所有聊天都听。
+ * 叫了名字的、悄悄话、面板指令是明说的，不在此列。
+ */
+export function isInferredWake(decision: WakeDecision): boolean {
+  return decision.wake && (decision.reason === 'conversation' || decision.reason === 'all_chat')
+}
 
 /** 主人名单为空时人人都算；否则按名字（不分大小写）匹配。 */
 export function isOwner(player: string, owners: readonly string[]): boolean {
