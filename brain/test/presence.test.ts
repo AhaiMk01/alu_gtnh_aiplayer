@@ -1,7 +1,7 @@
 // 自动上下线（src/agent/presence.ts）：服务器上没有真人、它手上也没事，过几分钟自己下线；有真人进服、面板上发指令、提醒到点再上来。
 // 这里用一个假的身体（记着谁在线、它在不在线、有没有任务）和一只自己拨的钟，直接驱动这个模块对外的几个入口：
 // 身体推来的事件（onEvent）、隔一会儿的检查（tick）、连上游戏（onReady）、“有事要它回来”（comeBack）。
-// 它和大脑别处怎么接（面板指令、提醒、重启、被踢）在 e2e.test.ts 的“自动上下线”那条里走真的进程。
+// 它和大脑别处怎么接（面板指令、提醒、重启、被踢）在 e2e-scenarios.ts 的“自动上下线”那条里走真的进程。
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
