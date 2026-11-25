@@ -240,11 +240,11 @@ PlayerView（`world.player` 的结果，也是 `chat`、`whisper` 事件里的 `
 | 方法 | 参数 | 结果 |
 |---|---|---|
 | `bot.list` | – | `{bots:[{name,online,dim?,block?,task?}]}`，含已创建但离线的 |
-| `bot.spawn` | `{name, dim?,x?,y?,z?, skin?:{value,signature}}` | `BotStatus`。不给坐标时用上次下线的位置，从没上过线则在出生点。服务器开了白名单时自动把它加进白名单。`skin` 必须同时有 value 和 signature。名字和在这个服务器玩过的真人重名时返回 `denied`（离线模式下名字就是身份，重名会接管对方的存档） |
+| `bot.spawn` | `{name, dim?,x?,y?,z?, skin?:{value,signature}, model?:{id,texture?}}` | `BotStatus`。不给坐标时用上次下线的位置，从没上过线则在出生点。服务器开了白名单时自动把它加进白名单。`skin` 必须同时有 value 和 signature。`model` 见 `bot.configure`。名字和在这个服务器玩过的真人重名时返回 `denied`（离线模式下名字就是身份，重名会接管对方的存档） |
 | `bot.despawn` | `{bot}` | `{}`。背包和位置存入玩家存档，任务被中断 |
 | `bot.remove` | `{bot}` | `{}`。忘掉一个离线的 bot（玩家存档不删，以后同名的 bot 会接着用） |
 | `bot.status` | `{bot}` | `BotStatus` |
-| `bot.configure` | `{bot, settings:{invulnerable?,hunger?}}` | `{settings}` |
+| `bot.configure` | `{bot, settings?:{invulnerable?,hunger?}, model?:{id,texture?}}` | `{settings, model?}`。`model` 是它的 Yes Steve Model 模型（服务器装了 `ysmu` 才有）：`id` 是服务器 `config/ysmu/custom/` 里已经加载的模型名，`texture` 是贴图名（不带 `.png`），不给就用 `default`，没有 `default` 就用第一张。真人在自己客户端的界面里选模型，那个 mod 没有命令；bot 没有客户端，所以由身体替它设。记在 bot 上，离线时也能设，每次上线套一次。没装 `ysmu` 返回 `bad_request`，没有这个模型或贴图返回 `not_found`（消息里列着有哪些） |
 | `bot.chat` | `{bot, message}` | `{lines, droppedLines?, cutChars?}`：排进去了几行；队列满了没排进去的行数；超过 1000 字被截掉的字数。以该玩家身份在公共聊天说话，超过 100 字自动分行（尽量在标点或空格后面断开，不把一句话从中间切开），约每秒一行；一次最多 1000 字，排队最多 20 行，超出的丢弃。每一行开头的 `/` 和空白都会被去掉，聊天内容不会被当成指令 |
 | `bot.command` | `{bot, command}` | `{output:[string]}`。以该玩家身份执行指令（不带 `/`，连斜杠最多 100 字符，超出返回 `bad_request`）。`output` 是执行当下服务器回给它的消息；之后才到的走 `bot.message` 事件。指令必须以 mod 配置 `allowedCommands` 里某一项的全部单词开头，否则 `denied`。短时间内说话和指令加起来超过大约 8 条也返回 `denied`（再多会被服务器当刷屏踢掉），等几秒再试 |
 | `bot.look` | `{bot, x,y,z}` | `{}` |
@@ -284,7 +284,8 @@ PlayerView（`world.player` 的结果，也是 `chat`、`whisper` 事件里的 `
   "motion":{"x":0.0,"y":0.18,"z":0.0},   // 上一个 tick 实际移动了多少（格/tick，一秒 20 tick）
   "freeSlots":20,
   "task":TaskInfo|null,"queue":[TaskInfo],
-  "settings":{"invulnerable":true,"hunger":false}
+  "settings":{"invulnerable":true,"hunger":false},
+  "model":{"id":"…","texture":"default"}   // 给它设过 Yes Steve Model 模型才有
 }
 ```
 

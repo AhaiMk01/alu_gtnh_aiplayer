@@ -10,8 +10,11 @@ import net.minecraft.command.WrongUsageException;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.ChatComponentText;
 
+import com.google.gson.JsonObject;
+
 import alu.aiplayer.bot.Bot;
 import alu.aiplayer.bot.BotManager;
+import alu.aiplayer.bot.YsmModels;
 import alu.aiplayer.bridge.RpcException;
 
 /**
@@ -38,7 +41,7 @@ public final class CommandAiPlayer extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/aiplayer list | spawn <name> | despawn <name> | stop <name>";
+        return "/aiplayer list | spawn <name> | despawn <name> | stop <name> | model <name> [<model> [texture]]";
     }
 
     @Override
@@ -80,7 +83,7 @@ public final class CommandAiPlayer extends CommandBase {
                     }
                     Bot existing = bots.find(name);
                     // A bot that has been online before returns to where it logged out.
-                    Bot b = bots.spawn(name, dim, existing == null ? pos : null, null);
+                    Bot b = bots.spawn(name, dim, existing == null ? pos : null, null, null);
                     reply(sender, b.name + " is online.");
                     break;
                 }
@@ -92,6 +95,20 @@ public final class CommandAiPlayer extends CommandBase {
                     int n = bots.require(arg(sender, args)).tasks.cancel(null)
                         .size();
                     reply(sender, "Canceled " + n + " task(s).");
+                    break;
+                }
+                case "model": {
+                    Bot b = bots.require(arg(sender, args));
+                    if (args.length < 3) {
+                        reply(sender, b.name + " wears " + (b.model == null ? "no model of its own" : b.model));
+                        for (java.util.Map.Entry<String, List<String>> e : YsmModels.loaded()
+                            .entrySet()) reply(sender, "  " + e.getKey() + " " + e.getValue());
+                        break;
+                    }
+                    JsonObject model = new JsonObject();
+                    model.addProperty("id", args[2]);
+                    if (args.length > 3) model.addProperty("texture", args[3]);
+                    reply(sender, b.name + " now wears " + bots.setModel(b, model));
                     break;
                 }
                 default:
@@ -114,7 +131,14 @@ public final class CommandAiPlayer extends CommandBase {
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
         if (args.length == 1) {
-            return getListOfStringsMatchingLastWord(args, "list", "spawn", "despawn", "stop");
+            return getListOfStringsMatchingLastWord(args, "list", "spawn", "despawn", "stop", "model");
+        }
+        if (args.length == 3 && "model".equals(args[0])) {
+            return getListOfStringsMatchingLastWord(
+                args,
+                YsmModels.loaded()
+                    .keySet()
+                    .toArray(new String[0]));
         }
         if (args.length == 2) {
             List<String> names = new ArrayList<>();
