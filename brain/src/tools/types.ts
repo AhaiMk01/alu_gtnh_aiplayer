@@ -61,6 +61,8 @@ export interface MemoryAccess {
   list(): MemoryNote[]
   /** 按词找（每个词都要在键或正文里）；没有词是全部。 */
   search(query: string): MemoryHit[]
+  /** 这几条的全文刚读出来给模型看了：各记一次。 */
+  touch(keys: readonly string[]): void
   totalChars(pinned?: boolean): number
 }
 

@@ -327,6 +327,26 @@ describe('记忆、历史、用量', () => {
     assert.deepEqual(b.search('没有这个词'), [])
   })
 
+  it('每条笔记记着全文被读过几次、最近一次什么时候：重启后还在，改内容、换档不清零；索引放不下时，读过的和改过的一样算“最近用过”', (t) => {
+    const tmp = tmpDir()
+    t.after(tmp.cleanup)
+    const a = new MemoryStore(tmp.dir, () => 4000)
+    for (let i = 0; i < 60; i++) a.set(`home:${String(i).padStart(2, '0')}`, `(${i},64,${i}) 第 ${i} 个地点，用来放第 ${i} 类东西的仓库`, { pinned: false, now: 100 + i })
+    // 最早记的那一条本来排不进索引
+    assert.equal(a.render().includes('- home:00: '), false)
+    assert.deepEqual([a.get('home:00')!.recalls, a.get('home:00')!.recalledAt], [0, undefined])
+    a.touch(['home:00', 'home:00', '没有这一条'], 5000)
+    a.touch(['home:00'], 6000)
+    assert.deepEqual([a.get('home:00')!.recalls, a.get('home:00')!.recalledAt], [2, 6000])
+    // 它读过：现在是最近用过的一条，列出来了
+    assert.equal(a.render().includes('- home:00: '), true)
+    assert.match(a.render(), /（列出来的是最近改过或读过的）/)
+    // 改内容、换到常驻那一档：读过几次还记着
+    a.set('home:00', '(0,64,0) 换了个说法', { pinned: true, now: 7000 })
+    const b = new MemoryStore(tmp.dir, () => 4000)
+    assert.deepEqual([b.get('home:00')!.pinned, b.get('home:00')!.recalls, b.get('home:00')!.recalledAt, b.get('home:01')!.recalls], [true, 2, 6000, 0])
+  })
+
   it('按需的记忆太多、键和开头那几行放不下时：最近改过的照常列，其余的只说各个前缀下有几条、怎么看', (t) => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)
@@ -341,7 +361,7 @@ describe('记忆、历史、用量', () => {
     assert.equal(listed.at(-1)!.startsWith('- home:59: '), true)
     assert.equal(text.includes('- 杂项0'), false)
     const rest = 65 - listed.length
-    assert.match(text, new RegExp(`\\n另有 ${rest} 条按需的这里放不下，没有列（列出来的是最近改过的）：home: 开头的 ${rest - 5} 条、键里没有冒号的 5 条。recall 不带参数列全部的键，带 query 按词找。$`))
+    assert.match(text, new RegExp(`\\n另有 ${rest} 条按需的这里放不下，没有列（列出来的是最近改过或读过的）：home: 开头的 ${rest - 5} 条、键里没有冒号的 5 条。recall 不带参数列全部的键，带 query 按词找。$`))
   })
 
   it('历史重启后还在，轮的编号接着往下排', (t) => {

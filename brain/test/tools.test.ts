@@ -2105,8 +2105,23 @@ describe('home、记忆、提醒', () => {
 
     const missing = await s.run('recall', { key: 'mine' })
     assert.deepEqual([missing.isError, missing.content], [true, 'There is no note with key "mine". Notes that have it in their key or text: "home:mine". recall without arguments lists every key; query searches.'])
-    // 只读：什么都没变
+    // 只读：笔记本身什么都没变
     assert.equal(s.memory.list().length, 3)
+    // 每条笔记记着它的全文被读出来过几次：按键读了一次 home:base，按词找又给过它两次全文（“矿”和“home 抽屉”）；
+    // home:mine 只在“矿”那次给过全文。列键（只有开头）和没找到的那两次不算
+    const reads = (key: string): [number, boolean] => [s.memory.get(key)!.recalls, s.memory.get(key)!.recalledAt !== undefined]
+    assert.deepEqual([reads('home:base'), reads('home:mine'), reads('主人的习惯')], [[3, true], [1, true], [0, false]])
+  })
+
+  it('recall 按词找到的太多、放不下全文的只给键：只给了键的不算读过', async (t) => {
+    const s = setup(t)
+    for (let i = 0; i < 20; i++) s.memory.set(`矿点:${i}`, `第 ${i} 个矿点。${'这里的矿很多。'.repeat(138)}`, { pinned: false, now: 1000 - i })
+    const found = await s.run('recall', { query: '矿点' })
+    const whole = [...found.content.matchAll(/^- (矿点:\d+) \(on demand/gm)].map((m) => m[1]!)
+    const keysOnly = /These matched too but did not fit; read them by key: (.*)\.$/m.exec(found.content)![1]!.split(', ').map((k) => k.slice(1, -1))
+    assert.ok(whole.length >= 1 && keysOnly.length >= 1 && whole.length + keysOnly.length === 20, `${whole.length} whole, ${keysOnly.length} keys only`)
+    for (const key of whole) assert.equal(s.memory.get(key)!.recalls, 1, key)
+    for (const key of keysOnly) assert.equal(s.memory.get(key)!.recalls, 0, key)
   })
 
   it('set_reminder 登记一个若干分钟后的提醒', async (t) => {

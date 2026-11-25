@@ -37,6 +37,12 @@ async function loadMemory() {
   }
 }
 
+/** 按需的一条后面写它用 recall 读过几次全文：一次都没读过的，要么用不上，要么它没想起来去读。常驻的全文本来就在它眼前，不写。 */
+function readNote(note) {
+  if (note.pinned !== false) return ''
+  return note.recalls > 0 ? ` · 它读过全文 ${note.recalls} 次，最近 ${dateTime(note.recalledAt)}` : ' · 它还没读过全文'
+}
+
 function renderMemory(data) {
   const el = pane('memory')
   if (!el) return
@@ -57,11 +63,13 @@ function renderMemory(data) {
           if (next) renderMemory(next)
         })
       : null
-    return h('div', { class: 'memo' }, h('div', { class: 'memo-key' }, key, tier, note ? h('p', { class: 'hint', text: `更新于 ${dateTime(note.updatedAt)}` }) : null), h('div', { class: 'memo-text' }, text), h('div', { class: 'memo-actions' }, saveBtn, delBtn))
+    return h('div', { class: 'memo' }, h('div', { class: 'memo-key' }, key, tier, note ? h('p', { class: 'hint', text: `更新于 ${dateTime(note.updatedAt)}${readNote(note)}` }) : null), h('div', { class: 'memo-text' }, text), h('div', { class: 'memo-actions' }, saveBtn, delBtn))
   }
   const ratio = data.maxChars > 0 ? data.totalChars / data.maxChars : 0
   const always = data.notes.filter((n) => n.pinned !== false).length
-  const recall = data.recallMaxChars !== undefined ? `；按需的 ${data.notes.length - always} 条，${num(data.recallChars)} / ${num(data.recallMaxChars)} 字符` : ''
+  const onDemand = data.notes.filter((n) => n.pinned === false)
+  const read = onDemand.filter((n) => n.recalls > 0).length
+  const recall = data.recallMaxChars !== undefined ? `；按需的 ${onDemand.length} 条（它读过全文的 ${read} 条），${num(data.recallChars)} / ${num(data.recallMaxChars)} 字符` : ''
   put(el, 
     h(
       'div',

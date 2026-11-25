@@ -55,7 +55,10 @@ export const recall: Tool = {
     if (i.key !== undefined && i.key.trim().length > 0) {
       const key = i.key.trim()
       const note = ctx.memory.get(key)
-      if (note) return { content: `Note "${note.key}" (${tierOf(note)}${stamp(note)}):\n${note.text}`, data: { note: noteData(note) }, keepWhole: true }
+      if (note) {
+        ctx.memory.touch([note.key])
+        return { content: `Note "${note.key}" (${tierOf(note)}${stamp(note)}):\n${note.text}`, data: { note: noteData(note) }, keepWhole: true }
+      }
       // 键记岔了：键里含这几个字的、正文里有的，列几个
       const near = ctx.memory.search(key).slice(0, 8)
       return fail(`There is no note with key "${key}".${near.length > 0 ? ` Notes that have it in their key or text: ${near.map((h) => `"${h.note.key}"`).join(', ')}.` : ''} recall without arguments lists every key; query searches.`)
@@ -97,6 +100,8 @@ export const recall: Tool = {
         blocks.push(block)
       }
     }
+    // 全文给出去了的才算读过；放不下、只给了键的不算
+    ctx.memory.touch(shown.map((h) => h.note.key).filter((key) => !keysOnly.includes(key)))
     const tail = keysOnly.length > 0 ? [`These matched too but did not fit; read them by key: ${keysOnly.map((k) => `"${k}"`).join(', ')}.`] : []
     return { content: [head, ...blocks, ...tail].join('\n'), data, keepWhole: true }
   },
