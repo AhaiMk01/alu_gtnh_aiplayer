@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { STANDING_DELTA_HEAD } from '../src/agent/standing.ts'
 import { BridgeApi } from '../src/bridge/api.ts'
 import { loadPackData } from '../src/packdata/index.ts'
 import { ManualStore } from '../src/store/manuals.ts'
@@ -260,7 +261,7 @@ describe('基地的做法', () => {
     h.agent.handleEvent(told('去仓库'))
     await h.agent.whenIdle()
     const empty = '# 基地的做法\n这个基地怎么做东西的记录：主人教的，和你自己定过的。total_materials 展开一样东西要的材料时按它走；base_methods 看全部，set_base_method 记一条、改一条、删一条。\n（现在一条都还没记。）\n\n# 你的记忆\n'
-    for (const prompt of [h.llm.lastUserText(0), h.talk.lastUserText(0)]) assert.ok(prompt.includes(empty), prompt.slice(-500))
+    for (const prompt of [h.llm.requests[0]!.system ?? '', h.talk.requests[0]!.system ?? '']) assert.ok(prompt.includes(empty), prompt.slice(-500))
     const workSysBefore = h.llm.requests[0]!.system ?? ''
     const talkSysBefore = h.talk.requests[0]!.system ?? ''
     // 记了几条（存储是两条线共用的那一份）
@@ -287,8 +288,8 @@ describe('基地的做法', () => {
       '另外记着 1 样具体的东西各用哪条配方、 1 台机器各是干什么的：base_methods 看。',
       '[需要你处理的事]',
     ].join('\n')
-    // 上一轮开头给过全貌了：这一轮开头只说变了的那一节（整节重给），手册目录和记忆没变，不再给
-    const changed = `[手册目录、基地的做法、你的记忆：上次给你看过以后变了的。没提到的照旧。]\n\n${section.replace('# 基地的做法', '# 基地的做法（变了，整节以这一份为准）')}`
+    // 全貌冻结在系统提示词里（上面那一份）：这一轮开头只说变了的那一节（整节重给），手册目录和记忆没变，不提
+    const changed = `${STANDING_DELTA_HEAD}\n\n${section.replace('# 基地的做法', '# 基地的做法（变了，整节以这一份为准）')}`
     for (const prompt of [h.llm.lastUserText(h.llm.requests.length - 1), h.talk.lastUserText(h.talk.requests.length - 1)]) {
       assert.ok(prompt.startsWith(changed), prompt.slice(0, 900))
       assert.equal(/^# 手册|^# 你的记忆/m.test(prompt), false)

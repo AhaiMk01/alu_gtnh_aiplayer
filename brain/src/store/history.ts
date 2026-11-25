@@ -8,13 +8,11 @@ import { readJson, writeJsonAtomic } from './files.ts'
 import { isRecord } from '../util.ts'
 
 /**
- * 这一轮开头给模型看过“一直在眼前的那三节”（手册目录、基地的做法、记忆，见 agent/standing.ts）时记下的：
- * 给的是全貌（base）还是只说了变动，以及给完以后它眼前的是哪一版（每一节里每一样的指纹）。
- * 和这一轮的消息一起落盘：下一轮据此只说变了什么，历史里没有带全貌的一轮了就重给全貌。
+ * 冻结在系统提示词里的那三节（手册目录、基地的做法、记忆，见 agent/standing.ts）：冻结的那一份全文，
+ * 和模型眼前现在是哪一版（冻结的那一份加上之后各轮开头说过的变动；节 → 这一节里的每一样 → 它那段字的指纹）。
  */
-export interface TurnStanding {
-  base: boolean
-  /** 节 → 这一节里的每一样 → 它那段字的指纹。 */
+export interface StandingState {
+  text: string
   seen: Record<string, Record<string, string>>
 }
 
@@ -22,18 +20,16 @@ export interface Turn {
   id: number
   startedAt: number
   messages: Message[]
-  /** 这一轮开头没给那三节（它们没变）时没有这一项。 */
-  standing?: TurnStanding
 }
 
-function parseStanding(v: unknown): TurnStanding | undefined {
-  if (!isRecord(v) || !isRecord(v.seen)) return undefined
-  const seen: Record<string, Record<string, string>> = {}
+function parseStanding(v: unknown): StandingState | undefined {
+  if (!isRecord(v) || typeof v.text !== 'string' || !isRecord(v.seen)) return undefined
+  const seen: StandingState['seen'] = {}
   for (const [section, items] of Object.entries(v.seen)) {
     if (!isRecord(items)) continue
     seen[section] = Object.fromEntries(Object.entries(items).filter((e): e is [string, string] => typeof e[1] === 'string'))
   }
-  return { base: v.base === true, seen }
+  return { text: v.text, seen }
 }
 
 /** 摘要是哪几轮压成的。 */
@@ -54,6 +50,10 @@ export interface HistoryState {
   summaryOf?: SummaryRange
   turns: Turn[]
   nextTurnId: number
+  /**
+   * 冻结在系统提示词里的那三节。没有：还没冻结过，或者历史的开头刚被重写（replace、clear）——下一次调模型之前重新冻结。
+   */
+  standing?: StandingState
 }
 
 function parseRange(v: unknown): SummaryRange | undefined {
@@ -102,23 +102,23 @@ export class HistoryStore {
       if (Array.isArray(raw.turns)) {
         for (const t of raw.turns) {
           if (!isRecord(t) || !Array.isArray(t.messages)) continue
-          const standing = parseStanding(t.standing)
           turns.push({
             id: typeof t.id === 'number' ? t.id : turns.length + 1,
             startedAt: typeof t.startedAt === 'number' ? t.startedAt : 0,
             messages: t.messages.filter(isMessage),
-            ...(standing ? { standing } : {}),
           })
         }
       }
       const maxId = turns.reduce((m, t) => Math.max(m, t.id), 0)
       const summary = typeof raw.summary === 'string' ? raw.summary : ''
       const summaryOf = summary.length > 0 ? parseRange(raw.summaryOf) : undefined
+      const standing = parseStanding(raw.standing)
       this.state = {
         summary,
         ...(summaryOf ? { summaryOf } : {}),
         turns,
         nextTurnId: Math.max(maxId + 1, typeof raw.nextTurnId === 'number' ? raw.nextTurnId : 1),
+        ...(standing ? { standing } : {}),
       }
     }
     this.ids?.atLeast(this.state.nextTurnId)
@@ -147,14 +147,26 @@ export class HistoryStore {
    * 一轮结束，记进历史。这一轮里给模型看过的图不存（换成占位文字），也不存 opaque 思考块（thinking / reasoning_content）：
    * 它们只在当前轮的多步调用里需要回放，留在历史里会导致之后每一轮反复付钱。
    */
-  appendTurn(turn: Turn): void {
+  appendTurn(turn: Turn, seen?: StandingState['seen']): void {
     this.state.turns.push({ ...turn, messages: withoutOpaque(withoutImages(turn.messages)) })
+    // 这一轮开头说了那三节的变动：它眼前的那一版跟着这一轮一起往前挪（同一次落盘）
+    if (seen && this.state.standing) this.state.standing = { ...this.state.standing, seen }
+    this.save()
+  }
+
+  /**
+   * 重新冻结那三节：换上新冻结的一份，各轮换成拿掉了旧变动的（调用方给）。只在前缀反正作废的时候做
+   * （还没冻结过、历史的开头刚被重写），所以不算“前面的被换过”（generation 不变）。
+   */
+  freeze(standing: StandingState, turns: Turn[]): void {
+    this.state = { ...this.state, turns, standing }
     this.save()
   }
 
   /**
    * 压缩后整体替换。folded：这次折进摘要里的是哪几轮——和以前记着的并起来，摘要开头据此写明“这是第几轮到第几轮压成的”。
    * 原来就有摘要、却没有记着范围的（老数据）：并起来的范围带 unknownBefore。
+   * 历史的开头变了，冻结的那三节跟着作废（新的 state 里没有 standing）：下一次调模型之前重新冻结。
    */
   replace(summary: string, turns: Turn[], folded?: SummaryRange): void {
     const before = this.state.summaryOf

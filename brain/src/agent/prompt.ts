@@ -1,5 +1,5 @@
 // 系统提示词 = 公共部分（你是谁、这个世界的事实、一个玩家两条线）+ 这条线自己的部分 + 程序生成的几节（名字、主人、这个服务器、游戏内指南）。
-// 会变的三节（手册目录、基地的做法、记忆）不在系统提示词里：standingSections，只追加地放在各轮开头（agent/standing.ts）。
+// 会变的三节（手册目录、基地的做法、记忆）在系统提示词里的是冻结的一份，之后的变动只追加在各轮开头：standingSections 和 agent/standing.ts。
 // 两条线（docs/TALK_WORK.md）：对话线只跟人说话和查资料，干活线操作身体。各自的部分只写事实和后果：两条线各能做什么、
 // 事情怎么来怎么去；什么时候该交出去、该问谁由模型自己判断。
 // 主人在面板上能改的那一段是对话线的“说话风格”（DEFAULT_PERSONA）；干活线不跟玩家说话，没有这一段。
@@ -114,6 +114,8 @@ export interface PromptInput {
   environment?: { name: string; rules: string }
   /** 两条线每轮最多各走几步（设置里的数）。不给用默认值。 */
   steps?: { talk: number; work: number }
+  /** 冻结的手册目录、基地的做法、记忆（agent/standing.ts 的 freezeStanding）。只在历史的开头重写时才换。 */
+  standing?: string
 }
 
 /**
@@ -209,8 +211,8 @@ export function corePrompt(line: LineName, botName: string, style = '', steps: {
 }
 
 /**
- * 两条线的系统提示词：只有不随它干活而变的那几节，所以每一次请求都一样。
- * 手册目录、基地的做法、记忆不在这里（standingSections）。
+ * 两条线的系统提示词。平时每一次请求都一样：手册目录、基地的做法、记忆是冻结的那一份（input.standing），
+ * 它们变了只在那一轮开头说变动，冻结的这一份到历史的开头重写时才换（agent/standing.ts）。
  */
 export function buildSystemPrompt(input: PromptInput): string {
   const parts: string[] = [corePrompt(input.line, input.botName, input.persona, input.steps)]
@@ -231,6 +233,7 @@ export function buildSystemPrompt(input: PromptInput): string {
 
   const environment = input.environment ? environmentSection(input.environment) : undefined
   if (environment !== undefined) parts.push(environment)
+  if (input.standing !== undefined && input.standing.length > 0) parts.push(input.standing)
   return parts.join('\n\n')
 }
 
@@ -249,8 +252,8 @@ export interface StandingInput {
 }
 
 /**
- * 运行期随时会变的三节：手册目录、基地的做法、记忆。不在 system 前缀里，也不是每一轮重贴一份：
- * 全貌只在历史里没有的时候给一次，之后只在变了的那一轮开头说变了什么，给过的字原样落进历史（agent/standing.ts）。
+ * 运行期随时会变的三节：手册目录、基地的做法、记忆。全貌冻结在系统提示词里，
+ * 之后只在变了的那一轮开头说变了什么，说过的字原样落进历史（agent/standing.ts）。
  * 这里给出每一节的全文、里面的每一样（认它变没变用）和“只说变了的”怎么写。
  */
 export function standingSections(input: StandingInput): StandingSection[] {

@@ -4,6 +4,7 @@
 // 也能独立运行（npm run mock-llm -- [--port 25601]），那时用一套很傻的固定规则回应，只为了手动看面板。
 
 import http from 'node:http'
+import { STANDING_DELTA_HEAD } from '../src/agent/standing.ts'
 import { MOCK_LLM_DEFAULT_PORT, checkMockPort } from './ports.ts'
 
 export interface MockToolCall {
@@ -398,14 +399,13 @@ export class MockLlm {
 // ── 独立运行：一套固定规则，假装是个模型 ──
 
 /**
- * 去掉一条消息里那一段手册目录、基地的做法和记忆（全貌或变动，agent/standing.ts）：它在一轮开头那条消息的最前面，
- * 一轮中途重给时接在最后。假模型只按这一轮的事回话，不该把目录里的字（“平地”“跟着人”）当成指令。
+ * 去掉一轮开头那条消息最前面说手册目录、基地的做法、记忆变了什么的那一段（agent/standing.ts）。
+ * 假模型只按这一轮的事回话，不该把那一段里的字（一本新手册的“平地”“跟着人”）当成指令。
  */
 export function withoutStanding(text: string): string {
-  const at = text.indexOf('[手册目录、基地的做法、你的记忆')
-  if (at < 0) return text
-  const next = text.indexOf('[需要你处理的事', at)
-  return next >= 0 ? `${text.slice(0, at)}${text.slice(next)}` : text.slice(0, at)
+  if (!text.startsWith(STANDING_DELTA_HEAD)) return text
+  const next = text.indexOf('[需要你处理的事')
+  return next >= 0 ? text.slice(next) : ''
 }
 
 /** 取出请求里最后一条 user 消息的文字（不含手册目录和记忆那一段）和“是不是刚拿到工具结果”，两种线格式都认。 */
