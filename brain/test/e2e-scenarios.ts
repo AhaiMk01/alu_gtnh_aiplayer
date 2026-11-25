@@ -3,13 +3,18 @@
 // 然后从这条聊天一路走到对话线应声并把事交出去、干活线启动任务、任务结束再唤醒、对话线回话。
 // 两条线各接一个模拟模型服务：头一个场景里两个都按脚本回（对话线怎么说、怎么交事都在脚本里）；
 // 后面那些场景要证明的是干活线怎么把事办成，对话线接的是只传话的那个（relayTalk）。
+//
+// 这个文件不直接跑：一个测试文件里的场景是一个接一个跑的，二十几个场景要七十多秒。
+// e2e-1.test.ts … e2e-6.test.ts 各在自己的进程里导入它，各跑其中一份（下面的 it），几份同时跑。
+// 只跑一个场景：node --test --test-name-pattern="自动上下线" "test/e2e-*.test.ts"
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { it } from 'node:test'
+import { it as scenarioTest } from 'node:test'
+import type { TestContext } from 'node:test'
 import { buildFixturePackdata, pythonMissing } from './fixture-pack.ts'
 import { P, R, installMockBase, stack, writePlanFixture } from './fixture-plan.ts'
 import { assertMode, encodePng, makeSchematic, sleep, stopBrain, tmpDir, waitFor } from './helpers.ts'
@@ -18,6 +23,20 @@ import { MockLlm, imagesInRequest, isTalkLine, talkRelay } from './mock-llm.ts'
 import type { MockReply, RecordedLlmRequest } from './mock-llm.ts'
 
 const BRAIN_ROOT = path.resolve(import.meta.dirname, '..')
+
+/** 导入这个文件的那一份跑哪些场景：第 n 个场景（从 0 数）归第 n % of 份。没有设（直接导入）就全跑。 */
+const SHARD = (globalThis as { e2eShard?: { index: number; of: number } }).e2eShard
+let scenarios = 0
+type Scenario = (t: TestContext) => Promise<void>
+function it(name: string, fn: Scenario): void
+function it(name: string, options: { skip?: boolean | string }, fn: Scenario): void
+function it(name: string, a: Scenario | { skip?: boolean | string }, b?: Scenario): void {
+  const mine = SHARD === undefined || scenarios % SHARD.of === SHARD.index
+  scenarios++
+  if (!mine) return
+  if (typeof a === 'function') void scenarioTest(name, a)
+  else void scenarioTest(name, a, b!)
+}
 
 interface Brain {
   child: ChildProcess
@@ -1686,8 +1705,10 @@ it('端到端：主人说“做一个直升机桨叶” → 它自己一层层�
   bridge.whisper('Alu', 'Steve', '做一个直升机桨叶')
   await waitFor('it asked the owner', () => bridge.commandLog.some((c) => c.command.includes('卡在这')), 20_000).catch((e) => assert.fail(`${e.message}\n(script stopped at step ${next})\n${seen.at(-1)}${diag()}`))
   assert.equal(bridge.requestsOf('task.start').length, 0, 'nothing is started before the owner answers')
-  // 问的话里是它查到的那条链和卡住的那一样，用的是工具给的中文名
-  assert.match(bridge.commandLog.at(-1)!.command, /精炼铁柄.*模头（转轴）.*模头（杆）仓库里没有，配方册里也没有做法/)
+  // 问的话里是它查到的那条链和卡住的那一样，用的是工具给的中文名。这句悄悄话比一条 tell 指令放得下的长，身体那边收到的是
+  // 接连几条：等它们到齐、接起来看（只看最后一条的话，看到的是哪一截全凭那几条到得多快）
+  const whispered = (): string => bridge.commandLog.map((c) => c.command.replace(/^tell Steve /, '')).join('')
+  await waitFor('the whole question arrived', () => /精炼铁柄.*模头（转轴）.*模头（杆）仓库里没有，配方册里也没有做法/.test(whispered()), 10_000).catch((e) => assert.fail(`${e.message}\n${whispered()}${diag()}`))
   // 这句话是干活线作为提问送给对话线的（它自己不对玩家说话），对话线替它说给了主人
   assert.ok(talk.requests.some((r) => /干活线提问（它在等回答，用 tell_worker 带话给它）：查到这了/.test(JSON.stringify(r.body.messages.at(-1)))))
   assert.ok(seen.some((x) => x.startsWith('Sent to the talk line as a question.')))
