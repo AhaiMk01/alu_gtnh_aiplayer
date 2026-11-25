@@ -117,6 +117,7 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
 ## 更新
 
 - **只改大脑**（提示词、模型、决策逻辑）：`systemctl --user restart aiplayer-brain`。游戏不受影响，它正在做的任务也不受影响。
+- **停大脑要让它收尾**：收尾时它落盘续传位置和聊天记录、等产线计算存完。Linux 上 systemd 发的 SIGTERM、终端里的 Ctrl+C 都走收尾。Windows 上没有信号，别的进程发 SIGINT / SIGTERM 是直接杀掉：往它的标准输入写一行 `stop`（和游戏服务器控制台一样）。用 MCSManager 这类面板管它时，把实例的停止命令设成 `stop`，不要用 `^c`（不开伪终端时面板发的是信号）；终端里直接跑时敲 `stop` 回车也行。
 - **改 mod**：重新编译，替换 `overrides/.../aiplayer.jar` 和实例里的同名文件，更新 `extras.json` 的 `sha256`，重启游戏服务器。它没做完的任务会在重启后继续。
 - **GTNH 升级**：先在测试实例上跑一遍（`tools/testserver` 重新 setup 到新版本），确认它能上线、能走、能挖，再升级正式服。
 

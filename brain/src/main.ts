@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import readline from 'node:readline'
 import type { AgentSettings, PersistedAgentState } from './agent/agent.ts'
 import type { AgentEvent } from './agent/events.ts'
 import { Lines } from './agent/lines.ts'
@@ -458,11 +459,20 @@ async function main(): Promise<void> {
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))
-  // 父进程经 IPC 发来的一句 shutdown：Windows 上没有信号（kill 是直接杀掉，上面的收尾不会跑），
-  // 管着它的进程要它照常收尾，只有这一条路。没有 IPC 通道（systemd、终端里直接跑）时这个事件不会来。
-  process.on('message', (message) => {
-    if (message === 'shutdown') shutdown('shutdown（IPC）')
-  })
+  // 标准输入里的一行 stop：和游戏服务器控制台的 stop 一样。Windows 上没有信号——管着它的进程（MCSManager 这类）
+  // 发 SIGINT、SIGTERM 是直接杀掉，上面的收尾不会跑，续传位置和聊天记录的最后一次落盘就丢了；要它照常收尾只有这一条路。
+  // 终端里直接跑时敲 stop 回车也一样。标准输入没接着（systemd、后台服务）时一行都不会来。
+  try {
+    const lines = readline.createInterface({ input: process.stdin })
+    lines.on('line', (line) => {
+      if (line.trim().toLowerCase() === 'stop') shutdown('stop（标准输入）')
+    })
+    process.stdin.on('error', () => {})
+    // 只为等这一行不该拦着进程退出
+    process.stdin.unref?.()
+  } catch {
+    // 标准输入打不开（有的服务管理器不给）：没有这条路，别的照旧
+  }
   process.on('unhandledRejection', (reason) => {
     console.error('[main] unhandled rejection:', reason)
   })

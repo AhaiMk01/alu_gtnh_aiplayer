@@ -83,7 +83,7 @@ function startBrain(dataDir: string, bridge: MockBridge, opts: { packdata?: stri
       // 开发机上的 brain/packdata 是真实整合包生成的，不能混进测试：没指定就指向一个不存在的目录
       AIPLAYER_PACKDATA: opts.packdata ?? path.join(dataDir, 'no-packdata'),
     },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   let out = ''
   child.stdout!.on('data', (d: Buffer) => (out += d.toString()))

@@ -93,7 +93,7 @@ return {id:first.data.id,nativeContractFound:true,staticAnalysis:saved.data.summ
     cwd: tmp.dir,
     env: { PATH: path.dirname(process.execPath), AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_PACKDATA: pack,
       AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: String(panelPort), AIPLAYER_BRIDGE_PORT: '25682' },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   let output = ''
   child.stdout!.on('data', chunk => { output += String(chunk) })
