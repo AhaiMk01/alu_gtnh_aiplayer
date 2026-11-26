@@ -566,3 +566,25 @@ test('forced disposal qualifies solve, read and list even when all numeric goals
   const listed = await s.planner.list()
   assert.deepEqual(listed.items.map(row => row.status), ['requires-forced-flow', 'requires-forced-flow'])
 })
+
+test('a recipe read from a page that is a view of another recipe map is planned on that map\'s machines', async (t) => {
+  const s = setup(t)
+  // Fixture ref 5 is on the cutting machine's NEI display page (gt.recipe.fakecuttingsaw); the machines are the cutting saw map's.
+  const described = await s.run({ action: 'describe', refs: [5] })
+  const d = (described.data as { recipes: DescribedRecipe[] }).recipes[0]
+  assert.equal(d.recipe.machineType, 'Cutting Machine')
+  assert.equal(d.machineOptions[0]?.handler.id, 'cutting-machine')
+  assert.deepEqual(d.issues.filter((issue) => issue.severity === 'error'), [])
+  // It stays marked for what it is: a display recipe, a baseline rather than a promise.
+  assert.ok(d.issues.some((issue) => issue.code === 'DISPLAY_RECIPE'))
+})
+
+test('the summary names each machine node with its build count', async (t) => {
+  const s = setup(t)
+  const d = ((await s.run({ action: 'describe', refs: [0] })).data as { recipes: DescribedRecipe[] }).recipes[0]
+  const solved = await s.run({ action: 'solve', project: oneRecipeProject(d) })
+  // Fixture fact: 56 ticks for one plate at 24 EU/t, 1/s wanted: 2.8 machines, 3 built, 67.2 EU/t.
+  // The node id is the drawer's own word; the line also says which machine it is and what it makes.
+  assert.match(solved.content, /\nMachines: 1 node\(s\)\.\n- bender \(bending-machine making Steel Plate\): build 3 \(load 2\.8\) at LV, 67\.2 EU\/t average\n/)
+  assert.doesNotMatch(solved.content, /TIER_RAISED/)
+})

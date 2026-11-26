@@ -19,7 +19,27 @@ interface CatalogData { tiers: string[]; recipeTiers: [string, number][]; coils:
 const data = JSON.parse(fs.readFileSync(new URL('../../vendor/gtnh-planner/mod/handlers.json', import.meta.url), 'utf8')) as CatalogData
 const maps = new Map(data.maps.map(map => [map.id, map]))
 
+/**
+ * NEI pages that are a view of another recipe map: a category of it (recycling, moulding) or its display page. The
+ * local export names recipes by the page they were read from; the machines that run them are the parent map's. Each
+ * pair was checked against a 2.9.0 export: every machine the page lists is a machine of the map named here.
+ */
+const PAGE_OF_MAP: Readonly<Record<string, string>> = {
+  'gt.recipe.fakecuttingsaw': 'gt.recipe.cuttingsaw',
+  'gt.recipe.category.macerator_recycling': 'gt.recipe.macerator',
+  'gt.recipe.category.fluid_extractor_recycling': 'gt.recipe.fluidextractor',
+  'gt.recipe.category.arc_furnace_recycling': 'gt.recipe.arcfurnace',
+  'gt.recipe.category.alloy_smelter_recycling': 'gt.recipe.alloysmelter',
+  'gt.recipe.category.alloy_smelter_molding': 'gt.recipe.alloysmelter',
+  'gt.recipe.category.forge_hammer_recycling': 'gt.recipe.hammer',
+  'gt.recipe.category.tic_part_extruding': 'gt.recipe.extruder',
+  'gt.recipe.category.tic_bolt_molding': 'gt.recipe.fluidsolidifier',
+  'gt.recipe.category.abs_non_alloy_recipes': 'gt.recipe.alloyblastsmelter',
+}
+
 export function recipeMapFor(handlerKey: string): MapEntry | undefined {
+  const page = PAGE_OF_MAP[handlerKey]
+  if (page !== undefined) return maps.get(page)
   // Original mod WebCards.entry aliases its current GT++ map ids to the website export.
   return maps.get(handlerKey) ?? (handlerKey === 'gt.recipe.industrialcokeoven' ? maps.get('gtpp.recipe.cokeoven')
     : handlerKey.startsWith('gt.recipe.') ? maps.get(`gtpp.recipe.${handlerKey.slice(10)}`) : undefined)

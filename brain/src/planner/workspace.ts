@@ -54,6 +54,8 @@ export interface PlannerRecordSummaryView {
   externalInputs: unknown[]
   forcedFlows: unknown[]
   assumptions: unknown[]
+  /** Per machine node: load, integer build count, power. The numbers a plan is asked for first. */
+  machines: unknown[]
   issues: unknown[]
   totalEuT?: unknown
   averageEuT?: unknown
@@ -94,6 +96,7 @@ export function plannerRecordSummary(record: PlannerRecord): PlannerRecordSummar
     unmetGoals: array(explanation.goals).filter((goal) => object(goal).met !== true),
     shortfalls: array(explanation.shortfalls), externalInputs: array(explanation.externalInputs),
     forcedFlows: array(explanation.forcedFlows), assumptions: array(explanation.assumptions),
+    machines: array(explanation.machines),
     issues: sortedDiagnostics(array(explanation.issues).length ? array(explanation.issues) : record.issues),
     ...(explanation.totalEuT !== undefined ? { totalEuT: explanation.totalEuT } : {}),
     ...(explanation.averageEuT !== undefined ? { averageEuT: explanation.averageEuT } : {}),

@@ -33,6 +33,20 @@ function facts(label: string, entries: unknown[], section: string): string[] {
     ...(entries.length > 3 ? [`${entries.length - 3} further entries: read section "${section}" with offset/limit, or inspect data.`] : [])]
 }
 
+/** One line per machine node: how many to build, the load behind that number, the tier it runs at and its average draw. */
+function machineLines(machines: unknown[]): string[] {
+  if (machines.length === 0) return []
+  const shown = machines.slice(0, 12).map((raw) => {
+    const m = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+    const sections = Array.isArray((m.energy as { sections?: unknown } | undefined)?.sections) ? (m.energy as { sections: { power?: { tier?: unknown } }[] }).sections : []
+    const tier = sections[0]?.power?.tier
+    const load = typeof m.fractionalMachines === 'number' ? Math.round(m.fractionalMachines * 1000) / 1000 : m.fractionalMachines
+    const euT = typeof m.euT === 'number' ? Math.round(m.euT * 100) / 100 : m.euT
+    return `- ${String(m.nodeId)}: build ${String(m.buildMachines)} (load ${String(load)})${typeof tier === 'string' ? ` at ${tier}` : ''}, ${String(euT)} EU/t average${m.capacityExceeded === true ? ', CAPACITY EXCEEDED' : ''}`
+  })
+  return [`Machines: ${machines.length} node(s).`, ...shown, ...(machines.length > shown.length ? [`${machines.length - shown.length} further node(s): read section "machines".`] : [])]
+}
+
 function summaryText(summary: PlannerRecordSummaryView): string {
   return [
     `Analysis ${summary.id}: ${summary.status} (execution: ${summary.outcome}).`,
@@ -47,6 +61,7 @@ function summaryText(summary: PlannerRecordSummaryView): string {
     ...(summary.totalEuT !== undefined ? [`Native totalEuT: ${summary.totalEuT} EU/t (Build: nameplate; Solve/Plan: native scaled total).`] : []),
     ...(Number(summary.averageSteamMbPerSecond) > 0 || Number(summary.buildPeakSteamMbPerSecond) > 0
       ? [`Steam demand: average ${summary.averageSteamMbPerSecond} mB/s; integer-build full-speed ${summary.buildPeakSteamMbPerSecond} mB/s. Zero EU/t on a steam machine does not mean free energy.`] : []),
+    ...machineLines(summary.machines),
     ...facts('Unmet goals', summary.unmetGoals, 'goals'),
     ...facts('Shortfalls', summary.shortfalls, 'shortfalls'),
     ...facts('External input assumptions', summary.externalInputs, 'externalInputs'),
