@@ -71,7 +71,10 @@ export interface PanelDeps {
   manuals: ManualStore
   /** 它自己出设计用的：图纸草稿和主人传的图片。 */
   design: DesignWorkspace
-  /** Read-only access to offline production analyses; these routes cannot start a calculation or body task. */
+  /**
+   * Offline production analyses: reading them, bringing in a plan the owner drew in the GTNH Planner mod (which
+   * calculates it), and handing one to that mod in the owner's game. None of these routes starts a body task.
+   */
   planner?: PlannerWorkspace
   /** 意见簿：它自己记下的反馈。 */
   feedback: FeedbackStore
@@ -135,6 +138,8 @@ export interface PanelDeps {
 }
 
 const MAX_BODY_BYTES = 1024 * 1024
+/** 一份方案的文字（方案码、链接或导出的 JSON）最多这么大：和规划器 mod 自己一次收的一样。 */
+const PRODUCTION_IMPORT_MAX_BYTES = 4 * 1024 * 1024
 /** 图纸文件的上限，协议定的（blueprint.put 最大 2 MiB）。 */
 export const BLUEPRINT_MAX_BYTES = 2 * 1024 * 1024
 /** 上传图纸的请求体：文件的 base64（长 4/3）加上名字和 JSON 的壳。只有这一个接口放宽到这么大。 */
@@ -470,11 +475,14 @@ export class PanelServer {
 
     // 到这里会话和 Origin 都已经验过了，才开始读请求体；上传图纸的请求体比别的接口大
     const uploadsBlueprint = route === '/blueprints' && method === 'POST'
+    const importsPlan = route === '/production/import' && method === 'POST'
     const body = !isWrite
       ? {}
       : uploadsBlueprint
         ? await this.readBody(req, BLUEPRINT_BODY_MAX_BYTES, `文件太大，图纸最大 ${BLUEPRINT_MAX_BYTES / 1024 / 1024} MiB`)
-        : await this.readBody(req)
+        : importsPlan
+          ? await this.readBody(req, PRODUCTION_IMPORT_MAX_BYTES, '这份方案太大了')
+          : await this.readBody(req)
     if (route === '/settings/password' && method === 'PUT') {
       this.changePassword(req, res, body)
       return
@@ -606,6 +614,20 @@ export class PanelServer {
         return guidePage(this.deps.guide, url.searchParams, panelReject)
       case 'GET /production':
         return this.productionPlanner().list({ offset: Number(url.searchParams.get('offset') ?? 0), limit: Number(url.searchParams.get('limit') ?? 25) })
+      case 'GET /production/code':
+        return this.productionPlanner().planCode(url.searchParams.get('id') ?? '')
+      case 'POST /production/offer':
+        return this.productionPlanner().offerToGame(typeof body.id === 'string' ? body.id : '')
+      case 'POST /production/import': {
+        const record = await this.productionPlanner().importText(typeof body.text === 'string' ? body.text : '')
+        const name = typeof (record.project as { name?: unknown } | null)?.name === 'string' ? String((record.project as { name: string }).name) : ''
+        // 背景里告诉它一声，不叫醒：主人接下来多半会在游戏里说起这份方案
+        this.deps.agent.handleEvent({
+          type: 'notice', time: this.now(), wake: false,
+          text: `主人在面板上导入了一份他在 GTNH Planner（游戏里的规划器）里画的方案，已经照原样算过、存成了产线分析 ${record.id}${name ? `（${name.slice(0, 80)}）` : ''}。要看用 production_plan {action:"read", id:"${record.id}"}。`,
+        })
+        return { id: record.id, outcome: record.outcome }
+      }
       case 'GET /production/record':
         return this.productionPlanner().read(url.searchParams.get('id') ?? '', {
           section: (url.searchParams.get('section') ?? 'summary') as PlannerReadSection,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { AgentEvent } from '../src/agent/events.ts'
@@ -17,6 +18,7 @@ import { PanelLive } from '../src/panel/live.ts'
 import { PanelServer } from '../src/panel/server.ts'
 import { PlannerEngine } from '../src/planner/engine.ts'
 import { NATIVE_PROJECT_EXAMPLE } from '../src/planner/model.ts'
+import { planTextToJson } from '../src/planner/plan-code.ts'
 import { PlannerWorkspace } from '../src/planner/workspace.ts'
 import { ActivityLog } from '../src/store/activity-log.ts'
 import { ConfigStore, overridesFromEnv } from '../src/store/config.ts'
@@ -177,6 +179,48 @@ describe('面板：产线静态分析', () => {
     assert.equal((await s.call('GET', `/api/production/record?id=pp_${'0'.repeat(32)}`)).status, 404)
     assert.equal((await s.call('POST', '/api/production', { project })).status, 404)
     assert.equal((await planner.list()).total, 1)
+    assert.deepEqual(s.game.calls, [])
+  })
+
+  it('和游戏里的规划器互通：取方案码；导入主人画的方案（算一遍、存下、背景里告诉她，不叫醒）；递进游戏时没有开着的规划器就照实说', async (t) => {
+    const tmp = tmpDir()
+    const engine = new PlannerEngine()
+    // 一个确定没人听的端口：测试不该去敲这台机器上真开着的游戏
+    const probe = http.createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const closed = (probe.address() as { port: number }).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    const planner = new PlannerWorkspace({ directory: path.join(tmp.dir, 'production-plans'), engine, gameLink: { ports: { first: closed, last: closed } } })
+    const s = await setup(t, {}, { dir: tmp, planner })
+    const project = { ...structuredClone(NATIVE_PROJECT_EXAMPLE), name: '主人画的钢板线' }
+    const record = await planner.solve(project)
+    await s.login()
+
+    const code = await s.call('GET', `/api/production/code?id=${record.id}`)
+    assert.equal(code.status, 200)
+    assert.equal(code.json.name, '主人画的钢板线')
+    assert.deepEqual(JSON.parse(planTextToJson(code.json.code)), project)
+
+    const imported = await s.call('POST', '/api/production/import', { text: `https://gtnhplanner.com/#p=${code.json.code}` })
+    assert.equal(imported.status, 200)
+    assert.equal(imported.json.outcome, 'calculated')
+    assert.notEqual(imported.json.id, record.id)
+    assert.deepEqual((await planner.export(imported.json.id)).record.project, project)
+    const told = s.events.filter((ev) => ev.type === 'notice')
+    assert.equal(told.length, 1)
+    assert.equal(told[0]!.type === 'notice' && told[0]!.wake, false)
+    assert.match(told[0]!.type === 'notice' ? told[0]!.text : '', new RegExp(`${imported.json.id}（主人画的钢板线）`))
+
+    const refused = await s.call('POST', '/api/production/import', { text: '这不是方案' })
+    assert.equal(refused.status, 400)
+    assert.equal(refused.json.error.code, 'invalid_plan_text')
+    assert.equal((await planner.list()).total, 2)
+    assert.equal(s.events.filter((ev) => ev.type === 'notice').length, 1)
+
+    const offered = await s.call('POST', '/api/production/offer', { id: record.id })
+    assert.equal(offered.status, 200)
+    assert.deepEqual(offered.json.result, { status: 'absent' })
+    assert.equal((await s.call('POST', '/api/production/offer', { id: `pp_${'0'.repeat(32)}` })).status, 404)
     assert.deepEqual(s.game.calls, [])
   })
 

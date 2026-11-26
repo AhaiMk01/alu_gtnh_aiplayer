@@ -19,3 +19,6 @@
   .production-layout { grid-template-columns: 1fr; }
   .production-layout.has-selected .production-report { order: -1; }
 }
+.production-import { margin: 12px 0 18px; }
+.production-import summary { cursor: pointer; color: var(--accent); }
+.production-import-text { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }

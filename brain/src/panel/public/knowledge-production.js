@@ -1,4 +1,6 @@
-// Static analyses only. Native English fields stay intact; no solve or world-action button here.
+// Static analyses. Native English fields stay intact; no world-action button here.
+// The plans are the same FactoryProject the GTNH Planner client mod draws, so one can go into the owner's game
+// (the mod asks them in chat) and one they drew there can come in (it is calculated on arrival).
 import { api, badge, button, dateTime, empty, h, kv, loadError, put } from './ui.js'
 
 const STATES = {
@@ -65,6 +67,76 @@ function entries(items, section) {
     return h('div', { class: 'production-entry' }, typeof item === 'string' ? h('p', { text: item }) : json(item))
   }))
 }
+/** 主人在游戏里的规划器（GTNH Planner，客户端 mod）画的方案拿进来：方案码、链接，或它导出的 JSON 文件。 */
+function importBox(onImported) {
+  const text = h('textarea', { class: 'production-import-text', rows: '4', placeholder: '粘贴方案码（gtnh1.…）、方案链接，或导出的 JSON' })
+  const note = h('p', { class: 'muted' })
+  const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': '选择导出的方案文件',
+    onchange: async (event) => {
+      const picked = event.target.files?.[0]
+      if (picked) text.value = await picked.text()
+    } })
+  const go = button('导入并计算', { class: 'small' }, async () => {
+    if (!text.value.trim()) { note.textContent = '先粘贴方案码，或者选一个导出的文件。'; return }
+    go.disabled = true
+    note.textContent = '正在导入并计算…'
+    try {
+      const done = await api('POST', '/production/import', { text: text.value })
+      note.textContent = ''
+      onImported(done.id)
+    } catch (error) {
+      note.textContent = `没导入：${error.message}`
+    } finally {
+      go.disabled = false
+    }
+  })
+  return h('details', { class: 'production-import' },
+    h('summary', { text: '导入你在游戏里的规划器画的方案' }),
+    h('p', { class: 'muted', text: '在 GTNH Planner（NEI 里的规划器，含汉化版）里“复制方案”得到方案码，或“导出方案文件”得到游戏目录 gtnhplanner/exports 下的 JSON。导入后照原样计算一次、存成一份分析，她就读得到了。里面的配方是规划器写的，没有和本服的配方资料核对过。' }),
+    text, h('div', { class: 'production-actions' }, file, go), note)
+}
+
+/** 一份分析的原始计划怎么到游戏里：直接递给开着的规划器，或者拷方案码自己粘贴。 */
+function gameActions(id) {
+  const note = h('p', { class: 'muted' })
+  const shown = h('div')
+  const offer = button('在游戏里打开', { class: 'small', title: '递给这台机器上开着的游戏里的 GTNH Planner；它会在聊天栏问你要不要打开' }, async () => {
+    offer.disabled = true
+    note.textContent = '正在找开着的规划器…'
+    try {
+      const { result } = await api('POST', '/production/offer', { id })
+      note.textContent = result.status === 'asked'
+        ? '递过去了：游戏聊天栏里有一行在问你，点 [Open] 就打开。'
+        : result.status === 'absent'
+          ? '这台大脑所在的机器上没有找到开着的规划器（要装了 GTNH Planner 的游戏正开着，并且和大脑在同一台机器上）。可以改用“复制方案码”，到规划器里粘贴。'
+          : `规划器没有收下（${result.httpStatus}：${result.reason}）。可以改用“复制方案码”。`
+    } catch (error) {
+      note.textContent = `没递过去：${error.message}`
+    } finally {
+      offer.disabled = false
+    }
+  })
+  const copy = button('复制方案码', { class: 'small', title: '在规划器里“粘贴方案”就能打开' }, async () => {
+    try {
+      const { code } = await api('GET', `/production/code?id=${encodeURIComponent(id)}`)
+      try {
+        await navigator.clipboard.writeText(code)
+        note.textContent = `方案码已复制（${code.length} 个字符）。到规划器里“粘贴方案”。`
+      } catch {
+        // 不是从本机地址打开面板时浏览器不给写剪贴板：摆出来让人自己拷
+        const area = h('textarea', { class: 'production-import-text', rows: '4', readonly: '' })
+        area.value = code
+        put(shown, area)
+        area.select()
+        note.textContent = '浏览器不让直接写剪贴板，方案码在下面，全选复制。'
+      }
+    } catch (error) {
+      note.textContent = `方案码没取到：${error.message}`
+    }
+  })
+  return h('div', {}, h('div', { class: 'production-actions' }, offer, copy), note, shown)
+}
+
 function pagination(data, load) {
   return h('div', { class: 'production-pagination' },
     button('上一页', { class: 'small', disabled: data.offset <= 0 }, () => load(Math.max(0, data.offset - data.limit))),
@@ -80,6 +152,7 @@ export function showProduction(el, selectedId) {
   put(el,
     h('div', { class: 'section-head' }, h('h2', { text: '产线规划' }), button('刷新', { class: 'small' }, () => showProduction(el, selectedId))),
     h('p', { class: 'muted', text: '这里查看她自主构图、计算和修改后留下的分析，不要求你先画图。原版英文计划和结果原样保存；这些是静态预测，不是施工图，也不证明现场机器、库存、电力或管线已经满足。' }),
+    importBox((id) => { location.hash = `#knowledge/production:${encodeURIComponent(id)}` }),
     h('div', { class: `production-layout${selectedId ? ' has-selected' : ''}` }, listing, report))
   if (!selectedId) put(report, empty('选择一份分析', '可让她比较不同配方、机型、产出目标和资源约束。每次计算保存新记录，不覆盖以前的方案。'))
 
@@ -95,7 +168,7 @@ export function showProduction(el, selectedId) {
           h('strong', { text: item.namePreview ?? item.id }), item.namePreviewTruncated ? h('small', { class: 'muted', text: '名称预览；完整名称见原始计划' }) : null,
           h('div', {}, badge(statusText(status), tone(status))), h('small', { class: 'muted', text: dateTime(item.createdAt) }),
           item.parentId ? h('small', { class: 'muted', text: `基于 ${item.parentId}` }) : null)
-      }), data.items.length ? pagination(data, loadList) : empty('还没有产线分析', '她可以从本地配方开始直接构图和计算，不需要游戏客户端或主人先导入方案。'))
+      }), data.items.length ? pagination(data, loadList) : empty('还没有产线分析', '她可以从本地配方开始直接构图和计算，不需要游戏客户端或主人先导入方案；你在游戏里的规划器画的也可以从上面导入。'))
     } catch (error) {
       if (current() && ticket === listRequest && error.status !== 401) put(listing, loadError(`分析目录没读到：${error.message}`, () => loadList(offset)))
     }
@@ -126,6 +199,7 @@ export function showProduction(el, selectedId) {
         h('div', { class: 'production-actions' }, select,
           h('a', { class: 'button small', href: `/api/production/export?id=${encodeURIComponent(selectedId)}`, text: '下载完整分析 JSON' }),
           h('a', { class: 'button small', href: `/api/production/export?id=${encodeURIComponent(selectedId)}&format=project`, text: '下载原始计划 JSON' })),
+        gameActions(selectedId),
         entries(data.items, section), pagination(data, (next) => loadReport(section, next)))
     } catch (error) {
       if (current() && ticket === detailRequest && error.status !== 401) put(report, loadError(`分析没读到：${error.message}`, () => loadReport(section, offset)))

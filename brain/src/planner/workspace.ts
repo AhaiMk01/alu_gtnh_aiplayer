@@ -1,6 +1,9 @@
 import type { PackData } from '../packdata/index.ts'
 import { describeRecipes, prepareProject } from './adapter.ts'
 import { PlannerEngineError } from './engine.ts'
+import { offerPlanToGame } from './game-link.ts'
+import type { GameLinkOptions, OfferResult } from './game-link.ts'
+import { PlanCodeError, encodePlanCode, planTextToJson } from './plan-code.ts'
 import type { PlannerEngine } from './engine.ts'
 import { NATIVE_PROJECT_EXAMPLE } from './model.ts'
 import type { DescribeOptions, ReportSummary } from './model.ts'
@@ -22,6 +25,8 @@ export interface PlannerWorkspaceOptions {
   packdata?: PackData
   engine: Pick<PlannerEngine, 'calculate' | 'calculateDetailed' | 'checkInput' | 'checkTimeout' | 'info' | 'close'>
   now?: () => number
+  /** Where the owner's in-game planner mod listens; tests point this at a stand-in. */
+  gameLink?: GameLinkOptions
 }
 
 export interface PlannerSolveOptions {
@@ -154,12 +159,19 @@ function failure(error: unknown): { code: string; message: string } {
   return { code: typeof code === 'string' ? code : 'error', message: error instanceof Error ? error.message : String(error) }
 }
 
+/** What to call a plan when showing it to a person: the name its author gave it, else the analysis id. */
+function planName(record: PlannerRecord): string {
+  const name = object(record.project).name
+  return typeof name === 'string' && name.trim().length > 0 ? name.trim() : record.id
+}
+
 export class PlannerWorkspace {
   readonly store: PlannerStore
   private readonly packdata: PackData | undefined
   private readonly engine: PlannerWorkspaceOptions['engine']
   private readonly now: () => number
   private readonly pending = new Set<Promise<PlannerRecord>>()
+  private readonly gameLink: GameLinkOptions
   private closed = false
 
   constructor(options: PlannerWorkspaceOptions) {
@@ -167,6 +179,7 @@ export class PlannerWorkspace {
     this.packdata = options.packdata
     this.engine = options.engine
     this.now = options.now ?? Date.now
+    this.gameLink = options.gameLink ?? {}
   }
 
   reference(name?: NativeReference, options?: { query?: string; offset?: number; limit?: number }) {
@@ -285,6 +298,38 @@ export class PlannerWorkspace {
   private engineSnapshot() {
     const { lastRun: _lastRun, ...info } = this.engine.info()
     return info
+  }
+
+  /**
+   * A plan the owner drew in the GTNH Planner mod or on its website, as they can hand it over: a plan code, a plan
+   * link, or the JSON the mod exports. It is the same native FactoryProject, so it is calculated and saved like any
+   * other; nothing about it is trusted more than a project the model wrote.
+   */
+  importText(text: string, options: PlannerSolveOptions = {}): Promise<PlannerRecord> {
+    let project: unknown
+    try {
+      project = JSON.parse(planTextToJson(text))
+    } catch (error) {
+      const why = error instanceof PlanCodeError ? error.message : 'the text is not valid JSON'
+      return Promise.reject(new PlannerStoreError('invalid_plan_text', `Not imported: ${why}. Give a gtnh1. plan code, a plan link, or the planner's exported project JSON.`))
+    }
+    return this.solve(project, options)
+  }
+
+  /** The plan code of a saved analysis' original project: what the planner mod and its website take as a pasted plan. */
+  async planCode(id: string): Promise<{ id: string; name: string; code: string }> {
+    const record = await this.store.get(id)
+    return { id: record.id, name: planName(record), code: encodePlanCode(JSON.stringify(record.project)) }
+  }
+
+  /**
+   * Hands a saved analysis' original project to the planner mod in a game running on this machine. The mod asks
+   * its player in chat whether to open it; nothing opens without that click.
+   */
+  async offerToGame(id: string): Promise<{ id: string; name: string; result: OfferResult }> {
+    const record = await this.store.get(id)
+    const name = planName(record)
+    return { id: record.id, name, result: await offerPlanToGame(name, JSON.stringify(record.project), this.gameLink) }
   }
 
   list(options: { offset?: number; limit?: number } = {}) { return this.store.list(options) }

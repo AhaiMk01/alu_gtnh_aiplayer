@@ -36,6 +36,7 @@ return {
 - `read`：给 `id`，可选 `section`（默认 summary）、`offset`（默认 0）、`limit`（默认 25，最多 200）。返回 `items/total/more/nextOffset`。只要 more 为 true，就用 nextOffset 继续读。摘要在每一页重复安全相关事实，即使那一页已没有条目。
 - `list`：同样用 offset/limit 翻页，最新记录在前。目录只返回状态、目标/未满足/外部流/诊断计数、能耗数字与有标记的名称/错误预览，不带整张图或完整 explanation；详情用 read/export。
 - `export`：给 `id`。`data.record` 是完整结构，`data.json` 是完整 JSON 文本，`data.filename` 是下载建议名。没有任意本地路径参数，也不会偷偷导入文件。
+- `import`、`offer`：和主人游戏里的规划器互通，见下一节。
 
 可读的 section：
 
@@ -54,6 +55,16 @@ return {
 | native / record | 完整原生报告 / 完整记录 |
 
 `project/preparedProject/native/record/summary` 是 JSON-pointer 叶子分页：每条 `{path,value}`，空对象/数组也保留。想直接操作原来的嵌套对象，用 export 的 data.record；不必自己拼叶子。文字预览太长会明确说明哪些条目只在 data 中，原始 data 和磁盘结果不会截尾。程序应取需要的字段返回，避免 `run_program` 自己的返回文字上限；尤其不要只看一长段 JSON 的开头而漏掉最后的警告。
+
+# 和主人的规划器互通
+
+主人可能在用 GTNH Planner：NEI 里的那个产线规划器（纯客户端的 mod，有汉化版），以及它的网站 gtnhplanner.com。它画的图和这里算的是同一种 `FactoryProject`，所以两边的方案可以直接来往。你没有客户端，用不了它的界面；你能做的是读它的方案、把你的方案递过去。
+
+- **主人的方案到你这里**：`production_plan {action:"import", text:…}`。`text` 是他给的方案码（`gtnh1.` 开头的一长串）、方案链接，或规划器导出的 JSON 文字，原样、完整地给，不要改写或截短。导入就是照原样算一次、存成一份新的分析，之后和你自己算的一样 read、改、再 solve（带 `parentId`）。里面的配方是那边的规划器按 NEI 写的，没有和本服的配方资料核对过：先读 provenance 和 diagnostics，要用到本服数据时拿 `describe` 查到的配方替换进去再算。
+- 方案码有几千个字符，游戏聊天栏发不下。主人在面板「知识 → 产线规划」上面的导入框里粘贴或选文件就行；他这样导入以后，你会在背景里看到一句话和那份分析的 ID，直接 read，不用再 import。他把方案码贴进面板的对话框发给你时，才用得着自己调 import。
+- **你的方案到主人那里**：`production_plan {action:"offer", id:…}`。把那份分析的原始计划递给他正开着的游戏里的规划器，他的聊天栏里出现一行问他要不要打开，他点了才打开。递到了只说明在问他，不说明他看了。
+- offer 只在大脑和主人的游戏在同一台机器上、游戏开着、装了规划器时递得到。递不到时结果里写着原因：这时告诉主人去面板「知识 → 产线规划」里那份分析上点“复制方案码”（到规划器里粘贴），或“下载原始计划 JSON”（放进游戏目录的 `gtnhplanner/exports`，在规划器里打开方案文件）。不要在游戏里念方案码。
+- 递过去的是原始计划（`project`），不带你这边的计算结果：规划器会按它自己的配方数据重新配平，数字可能和你的略有出入。出入大时以本服资料算的为准，并告诉主人差在哪。
 
 # 查原版英文参数
 

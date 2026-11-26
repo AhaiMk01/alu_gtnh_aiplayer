@@ -58,10 +58,12 @@ GTNH（GT New Horizons，Minecraft 1.7.10）服务器里的 AI 玩家：一个�
 
 大脑的 `production_plan` 库函数让 AI 从本地配方开始自行构图、计算、修改和比较，不要求主人先画图，也不依赖主人在线或 Minecraft 客户端。两条线和查想子思维都能计算；面板的「知识 → 产线规划」可以查看、分页读取和下载记录。内部保留原版英文 `FactoryProject` 和计算结果，`reference` 可以分页查原版类型和复杂参数，不限于示例；向主人讲解时再转成中文。
 
+主人自己在游戏里用 GTNH Planner（含[社区汉化版](https://github.com/yuanshi-kuang/GTNH-planer-ZH_CN)）的话，方案可以两边走：他画的（方案码、方案链接或导出的 JSON）在面板里导入，AI 就读得到、接着改；AI 算的可以递进他开着的游戏，规划器在聊天栏里问他要不要打开。两边用的是同一种 `FactoryProject`，AI 不操作那个 mod 的界面。细节见 [brain/README](brain/README.md#产线规划)。
+
 **这个模块使用、借鉴了以下原版项目：**
 
 - [GTNH Factory Flow](https://github.com/jackwrichards/gtnh-factory-flow)：直接复用它的 TypeScript 机器计算、超频和产线配平实现。
-- [GTNH Planner](https://github.com/jackwrichards/gtnh-planner-mod)：上述计算器的同源模组实现；本项目使用其机器目录和对照数据，参考其导出与机器规则。直接采用原版，不依赖汉化发布。
+- [GTNH Planner](https://github.com/jackwrichards/gtnh-planner-mod)：上述计算器的同源模组实现；本项目使用其机器目录和对照数据，参考其导出与机器规则。直接采用原版，不依赖汉化发布；和它（及汉化版）互通的方案码写法、本机递送接口读自它 0.2.0-beta.3 的发布包，没有带入它的代码。
 - [HiGHS / highs-js](https://github.com/lovasoa/highs-js)：随模块分发的本地 WASM 线性规划求解器。
 
 这些组件的 MIT 版权和许可均保留在 [`brain/vendor/gtnh-planner/`](brain/vendor/gtnh-planner/)，固定版本、来源、改动和构建哈希见 [`provenance.json`](brain/vendor/gtnh-planner/provenance.json)，其他许可说明见 [NOTICE](NOTICE)。我们补的是本地配方绑定、离线运行、资源限制、结果记录和工具接线，不另写一套替代原版的数学。
