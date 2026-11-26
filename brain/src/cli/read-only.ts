@@ -1,5 +1,5 @@
-// 游戏外的 agent 经 MCP 查东西时用的 bridge：只放行只读的方法。
-// 工具清单（tools.ts）已经只列只查不改的；这里是第二道，也是结构上的那一道：就算清单里混进一个会动身体的工具，
+// 游戏外的 agent 经命令行查东西时用的 bridge：只放行只读的方法。
+// 命令的清单（lookups.ts）已经只列只查不改的；这里是第二道，也是结构上的那一道：就算清单里混进一个会动身体的工具，
 // 或者哪个查询工具以后顺手发了个会改东西的请求，到这里也发不出去。外面来的 agent 不是这个身体的主人，
 // 说话、走动、点界面、领任务奖励这些事不归它。
 
@@ -42,7 +42,7 @@ export const READ_ONLY_METHODS: readonly string[] = [
 ]
 
 /**
- * 会改东西的协议方法。写成明写的一份而不是“其余的都算”：身体多了一个方法时，test/mcp.test.ts 会因为它两边都不在而不过，
+ * 会改东西的协议方法。写成明写的一份而不是“其余的都算”：身体多了一个方法时，test/cli.test.ts 会因为它两边都不在而不过，
  * 逼着人想清楚它算哪一边。
  */
 export const CHANGING_METHODS: readonly string[] = [
@@ -71,20 +71,28 @@ export const CHANGING_METHODS: readonly string[] = [
 ]
 
 /** BridgeClient 里这一层用到的那几样；测试里可以换成假的。 */
-export type Connection = Pick<BridgeClient, 'request' | 'isConnected' | 'onReady' | 'status'>
+export type Connection = Pick<BridgeClient, 'start' | 'request' | 'isConnected' | 'onReady' | 'onStatus' | 'status'>
 
 export interface ReadOnlyOptions {
-  /** 还没连上时等多久。MCP 服务刚起来就被问到时，连接多半只差几百毫秒。 */
+  /** 头一次连接最多等多久。连不上（对面没人听）不用等满：那一次试完就知道了。 */
   connectWaitMs?: number
 }
 
 export class ReadOnlyBridge implements Requester {
   private readonly connection: Connection
   private readonly connectWaitMs: number
+  private started = false
+  /** 头一次连接试完了没有（连上或没连上）。一条命令只试这一次：它查完就退出，没有等着重连的道理。 */
+  private settled: Promise<void> | undefined
 
   constructor(connection: Connection, options: ReadOnlyOptions = {}) {
     this.connection = connection
-    this.connectWaitMs = options.connectWaitMs ?? 3000
+    this.connectWaitMs = options.connectWaitMs ?? 5000
+  }
+
+  /** 这条命令到现在连没连过游戏。只查本地资料的命令从头到尾不连。 */
+  get used(): boolean {
+    return this.started
   }
 
   async request(method: string, params: Record<string, unknown> = {}, opts: { timeoutMs?: number } = {}): Promise<unknown> {
@@ -101,29 +109,36 @@ export class ReadOnlyBridge implements Requester {
     return this.connection.request(method, params, opts)
   }
 
-  /** 没配置口令时说清楚缺什么；在连的等一小会儿；别的照实让请求自己失败（disconnected）。 */
+  /** 用到才连。没配置口令时说清楚缺什么；连不上时说清楚是哪里、为什么。 */
   private async connected(): Promise<void> {
+    if (!this.started) {
+      this.started = true
+      this.settled = this.firstAttempt()
+    }
+    await this.settled
     if (this.connection.isConnected()) return
     const state = this.connection.status()
     if (state.state === 'unconfigured') {
-      throw new BridgeError('disconnected', 'no bridge token is configured for this MCP server (set AIPLAYER_BRIDGE_TOKEN_FILE to the bridge-token.txt of the game server), so nothing in the live game can be read')
+      throw new BridgeError('disconnected', 'where the game server is has not been set on this machine, so nothing in the live game can be read: put AIPLAYER_LIVE_SERVER=<the game server folder> in tools/local.env (or set AIPLAYER_BRIDGE_TOKEN_FILE). Lookups in the local pack data still work')
     }
-    if (this.connectWaitMs <= 0) return
-    await new Promise<void>((resolve) => {
-      let off: (() => void) | undefined
-      const timer = setTimeout(() => {
-        off?.()
-        resolve()
-      }, this.connectWaitMs)
-      timer.unref()
-      off = this.connection.onReady(() => {
+    throw new BridgeError('disconnected', `not connected to the game server at ${state.address}${state.lastError ? ` (${state.lastError})` : ''}; the game may be stopped. Lookups in the local pack data still work`)
+  }
+
+  private firstAttempt(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const offs: (() => void)[] = []
+      const done = (): void => {
         clearTimeout(timer)
-        off?.()
+        for (const off of offs) off()
         resolve()
-      })
+      }
+      const timer = setTimeout(done, this.connectWaitMs)
+      timer.unref()
+      offs.push(this.connection.onReady(done))
+      // waiting：这一次没连上，客户端排了下一次重试；unconfigured：没有口令，根本不去连
+      offs.push(this.connection.onStatus((status) => (status.state === 'waiting' || status.state === 'unconfigured') && done()))
+      this.connection.start()
+      if (this.connection.isConnected() || this.connection.status().state === 'unconfigured') done()
     })
-    if (this.connection.isConnected()) return
-    const why = this.connection.status().lastError
-    throw new BridgeError('disconnected', `not connected to the game server at ${state.address}${why ? ` (${why})` : ''}; the game may be stopped. Lookups in the local pack data still work`)
   }
 }

@@ -46,7 +46,7 @@ GTNH（GT New Horizons，Minecraft 1.7.10）服务器里的 AI 玩家：一个�
 
 交给身体的动作任务由身体自己做完，期间不调用模型；动作任务队列存在世界存档里，服务器重启后接着做。产线分析则在大脑本地运行和保存。
 
-游戏外的 agent（Claude Code、Codex 这类）也能查同一套东西：大脑目录里带一个只读的 MCP 服务，给的是 bot 自己用的那些查询工具（物品、配方、任务书、指南、结构，和某个 bot 眼前的世界与库存），不能让 bot 做任何事。接法见 [brain/README](brain/README.md#给游戏外的-agent-查mcp)。
+游戏外的 agent（Claude Code、Codex 这类）也能查同一套东西：大脑目录里带一个只读的命令行，命令就是 bot 自己用的那些查询工具（物品、配方、任务书、指南、结构，和某个 bot 眼前的世界与库存），不能让 bot 做任何事；它能生成一份技能文件装进 agent 的技能目录，agent 就知道什么时候该用它。接法见 [brain/README](brain/README.md#给游戏外的-agent-查命令行--技能文件)。
 
 ![面板的“现在”页：它在想什么、身体在做什么、背包和周围](docs/img/panel-now.png)
 

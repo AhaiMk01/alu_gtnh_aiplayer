@@ -7,6 +7,7 @@
 
 import { CarvingBook } from './carving.ts'
 import { GuideBook } from './guide.ts'
+import type { GuideNames } from './guide.ts'
 import { itemLines } from './icons.ts'
 import { TooltipTable } from './tooltips.ts'
 import { FluidTable } from './fluids.ts'
@@ -219,20 +220,97 @@ function loadTextures(dir: string, log: (message: string) => void): TextureAtlas
   }
 }
 
+const NO_DIR = (dir: string): string => `没有本地资料（${dir} 不存在）：任务书改问服务器，内容是英文的。生成办法见 docs/PACKDATA.md。`
+
+function loadMeta(dir: string, log: (message: string) => void): Record<string, unknown> {
+  try {
+    const raw: unknown = JSON.parse(readText(path.join(dir, 'meta.json')) ?? '{}')
+    if (isRecord(raw)) return raw
+  } catch (e) {
+    log(`meta.json 读不了（${errorText(e)}），当它没有。`)
+  }
+  return {}
+}
+
+/** 流体没有单独的文件：配方册里出现过的流体，加上物品表里“流体展示”物品的英文名。 */
+function loadFluids(recipes: RecipeBook, items: ItemTable | undefined, log: (message: string) => void): FluidTable | undefined {
+  const fluids = new FluidTable(recipes.fluidEntries(), items)
+  if (fluids.size === 0) return undefined
+  log(`流体：配方册里有 ${fluids.size} 种。`)
+  return fluids
+}
+
+function loadStructures(dir: string, log: (message: string) => void): StructureBook | undefined {
+  try {
+    const loaded = StructureBook.load(dir)
+    // 文件不在就当没有，不用说
+    if (!loaded) return undefined
+    log(`多方块结构：${loaded.book.machines.length} 台机器、${loaded.rows} 种等级的结构${loaded.bad > 0 ? `（${loaded.bad} 行认不出来，跳过了）` : ''}。`)
+    return loaded.book
+  } catch (e) {
+    log(`多方块结构（structures.jsonl）读不了（${errorText(e)}），当它没有。`)
+    return undefined
+  }
+}
+
+function loadCarving(dir: string, log: (message: string) => void): CarvingBook | undefined {
+  try {
+    const loaded = CarvingBook.load(dir)
+    // 文件不在就当没有，不用说
+    if (!loaded) return undefined
+    log(`凿子的组：${loaded.book.groups.length} 组、${loaded.book.variants} 种方块${loaded.bad > 0 ? `（${loaded.bad} 行认不出来，跳过了）` : ''}。`)
+    return loaded.book
+  } catch (e) {
+    log(`凿子的组（carving.jsonl）读不了（${errorText(e)}），当它没有。`)
+    return undefined
+  }
+}
+
+/** names：指南里的物品、任务叫什么名字，从别的资料来；哪样没有，那里就原样留 id。 */
+function loadGuide(dir: string, names: GuideNames, log: (message: string) => void): GuideBook | undefined {
+  try {
+    const loaded = GuideBook.load(dir)
+    // 文件不在就当没有，不用说
+    if (!loaded) return undefined
+    loaded.guide.bind(names)
+    const books = loaded.guide.books()
+    const english = books.reduce((n, b) => n + b.englishOnly, 0)
+    log(`游戏内指南：${books.length} 本书、${loaded.guide.size} 页（${english > 0 ? `其中 ${english} 页只有英文；` : ''}文件里两种语言一共 ${loaded.rows} 行${loaded.bad > 0 ? `，${loaded.bad} 行认不出来，跳过了` : ''}）。`)
+    return loaded.guide
+  } catch (e) {
+    log(`游戏内指南（guide.jsonl）读不了（${errorText(e)}），当它没有。`)
+    return undefined
+  }
+}
+
+function loadTooltips(dir: string, meta: Record<string, unknown>, log: (message: string) => void): TooltipTable | undefined {
+  try {
+    const loaded = TooltipTable.load(dir)
+    // 文件不在就当没有，不用说
+    if (!loaded) return undefined
+    const { shift, ctrl } = loaded.table.counts()
+    // 它是按 id + meta 认的，和物品表不是同一次导出的也照用；对不上只说一声（可能有物品缺提示、有提示对不上物品）
+    const info = isRecord(meta.tooltips) ? meta.tooltips : {}
+    const itemsText = typeof info.itemsSha1 === 'string' && info.itemsSha1.length > 0 ? readText(path.join(dir, 'items.jsonl')) : undefined
+    const other = itemsText !== undefined && itemLines(itemsText).sha1 !== String(info.itemsSha1).toLowerCase()
+    log(
+      `物品的提示文字：${loaded.table.size} 个物品有（按住 Shift 另有一版的 ${shift} 个、按住 Ctrl 的 ${ctrl} 个；文件里 ${loaded.rows} 行，去掉只是界面提示的行以后剩这些${loaded.bad > 0 ? `；${loaded.bad} 行认不出来，跳过了` : ''}）${other ? '；它不是照现在这份物品表取的（itemsSha1 对不上），按 id/meta 照用' : ''}。`,
+    )
+    return loaded.table
+  } catch (e) {
+    log(`物品的提示文字（tooltips.jsonl）读不了（${errorText(e)}），当它没有。`)
+    return undefined
+  }
+}
+
 /** 读本地资料。什么情况下都不抛错：读到多少算多少，没读到的在 log 里各说一句。 */
 export function loadPackData(dir: string, log: (message: string) => void = () => {}): PackData {
   const data: PackData = { dir }
   if (!fs.existsSync(dir)) {
-    log(`没有本地资料（${dir} 不存在）：任务书改问服务器，内容是英文的。生成办法见 docs/PACKDATA.md。`)
+    log(NO_DIR(dir))
     return data
   }
-  let meta: Record<string, unknown> = {}
-  try {
-    const raw: unknown = JSON.parse(readText(path.join(dir, 'meta.json')) ?? '{}')
-    if (isRecord(raw)) meta = raw
-  } catch (e) {
-    log(`meta.json 读不了（${errorText(e)}），当它没有。`)
-  }
+  const meta = loadMeta(dir, log)
   const quests = loadQuests(dir, meta, log)
   if (quests) data.quests = quests
   const items = loadItems(dir, log)
@@ -244,63 +322,71 @@ export function loadPackData(dir: string, log: (message: string) => void = () =>
   const recipes = loadRecipes(dir, log)
   if (recipes) {
     data.recipes = recipes
-    // 流体没有单独的文件：配方册里出现过的流体，加上物品表里“流体展示”物品的英文名
-    const fluids = new FluidTable(recipes.fluidEntries(), items)
-    if (fluids.size > 0) {
-      data.fluids = fluids
-      log(`流体：配方册里有 ${fluids.size} 种。`)
-    }
+    const fluids = loadFluids(recipes, items, log)
+    if (fluids) data.fluids = fluids
   }
-  try {
-    const loaded = StructureBook.load(dir)
-    // 文件不在就当没有，不用说
-    if (loaded) {
-      data.structures = loaded.book
-      log(`多方块结构：${loaded.book.machines.length} 台机器、${loaded.rows} 种等级的结构${loaded.bad > 0 ? `（${loaded.bad} 行认不出来，跳过了）` : ''}。`)
-    }
-  } catch (e) {
-    log(`多方块结构（structures.jsonl）读不了（${errorText(e)}），当它没有。`)
+  const structures = loadStructures(dir, log)
+  if (structures) data.structures = structures
+  const carving = loadCarving(dir, log)
+  if (carving) data.carving = carving
+  const guide = loadGuide(dir, { items: data.items, fluids: data.fluids, quests: data.quests }, log)
+  if (guide) data.guide = guide
+  const tooltips = loadTooltips(dir, meta, log)
+  if (tooltips) data.tooltips = tooltips
+  return data
+}
+
+/**
+ * 同一份本地资料，哪一样第一次被用到才读哪一样。给一次只查一件事就退出的进程用（命令行）：配方册要读大半秒，
+ * 查任务书、看世界的那一次不该等它。大脑是常驻的，启动时用 loadPackData 一次读完。
+ *
+ * 和 loadPackData 给的对象有一点不一样：每一样都是一个取值时才读的属性，所以 `'recipes' in data` 总是 true，
+ * 把它整个展开（{ ...data }）会把所有的都读一遍。用的地方都是 data.recipes?.… 这样问，不受影响。
+ */
+export function lazyPackData(dir: string, log: (message: string) => void = () => {}): PackData {
+  const data: PackData = { dir }
+  if (!fs.existsSync(dir)) {
+    log(NO_DIR(dir))
+    return data
   }
-  try {
-    const loaded = CarvingBook.load(dir)
-    // 文件不在就当没有，不用说
-    if (loaded) {
-      data.carving = loaded.book
-      log(`凿子的组：${loaded.book.groups.length} 组、${loaded.book.variants} 种方块${loaded.bad > 0 ? `（${loaded.bad} 行认不出来，跳过了）` : ''}。`)
-    }
-  } catch (e) {
-    log(`凿子的组（carving.jsonl）读不了（${errorText(e)}），当它没有。`)
+  let meta: Record<string, unknown> | undefined
+  const metaOnce = (): Record<string, unknown> => (meta ??= loadMeta(dir, log))
+  const part = <K extends Exclude<keyof PackData, 'dir'>>(key: K, load: () => PackData[K]): void => {
+    let read = false
+    let value: PackData[K]
+    Object.defineProperty(data, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        if (!read) {
+          value = load()
+          read = true
+        }
+        return value
+      },
+    })
   }
-  try {
-    const loaded = GuideBook.load(dir)
-    // 文件不在就当没有，不用说
-    if (loaded) {
-      // 指南里的物品、任务叫什么名字，从上面读到的物品表、流体表、任务书来；哪样没有，那里就原样留 id
-      loaded.guide.bind({ items: data.items, fluids: data.fluids, quests: data.quests })
-      data.guide = loaded.guide
-      const books = loaded.guide.books()
-      const english = books.reduce((n, b) => n + b.englishOnly, 0)
-      log(`游戏内指南：${books.length} 本书、${loaded.guide.size} 页（${english > 0 ? `其中 ${english} 页只有英文；` : ''}文件里两种语言一共 ${loaded.rows} 行${loaded.bad > 0 ? `，${loaded.bad} 行认不出来，跳过了` : ''}）。`)
-    }
-  } catch (e) {
-    log(`游戏内指南（guide.jsonl）读不了（${errorText(e)}），当它没有。`)
+  part('quests', () => loadQuests(dir, metaOnce(), log))
+  part('items', () => loadItems(dir, log))
+  part('blocks', () => loadBlocks(dir, log))
+  part('textures', () => loadTextures(dir, log))
+  part('recipes', () => loadRecipes(dir, log))
+  part('fluids', () => (data.recipes ? loadFluids(data.recipes, data.items, log) : undefined))
+  part('structures', () => loadStructures(dir, log))
+  part('carving', () => loadCarving(dir, log))
+  // 指南要的名字也是用到才读：读一页指南不该先把配方册读了
+  const names: GuideNames = {
+    get items() {
+      return data.items
+    },
+    get fluids() {
+      return data.fluids
+    },
+    get quests() {
+      return data.quests
+    },
   }
-  try {
-    const loaded = TooltipTable.load(dir)
-    // 文件不在就当没有，不用说
-    if (loaded) {
-      data.tooltips = loaded.table
-      const { shift, ctrl } = loaded.table.counts()
-      // 它是按 id + meta 认的，和物品表不是同一次导出的也照用；对不上只说一声（可能有物品缺提示、有提示对不上物品）
-      const info = isRecord(meta.tooltips) ? meta.tooltips : {}
-      const itemsText = typeof info.itemsSha1 === 'string' && info.itemsSha1.length > 0 ? readText(path.join(dir, 'items.jsonl')) : undefined
-      const other = itemsText !== undefined && itemLines(itemsText).sha1 !== String(info.itemsSha1).toLowerCase()
-      log(
-        `物品的提示文字：${loaded.table.size} 个物品有（按住 Shift 另有一版的 ${shift} 个、按住 Ctrl 的 ${ctrl} 个；文件里 ${loaded.rows} 行，去掉只是界面提示的行以后剩这些${loaded.bad > 0 ? `；${loaded.bad} 行认不出来，跳过了` : ''}）${other ? '；它不是照现在这份物品表取的（itemsSha1 对不上），按 id/meta 照用' : ''}。`,
-      )
-    }
-  } catch (e) {
-    log(`物品的提示文字（tooltips.jsonl）读不了（${errorText(e)}），当它没有。`)
-  }
+  part('guide', () => loadGuide(dir, names, log))
+  part('tooltips', () => loadTooltips(dir, metaOnce(), log))
   return data
 }
