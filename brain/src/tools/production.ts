@@ -33,10 +33,51 @@ function facts(label: string, entries: unknown[], section: string): string[] {
     ...(entries.length > 3 ? [`${entries.length - 3} further entries: read section "${section}" with offset/limit, or inspect data.`] : [])]
 }
 
+/**
+ * Diagnostics for the three-line preview: errors, then warnings, then the rest; within one severity, the first entry
+ * of each code before any second entry of a code. Every recipe adds the same routine entries (an info on machine
+ * defaults, a warning on a declared recipe) ahead of anything the calculation found, so a preview in stored order
+ * showed none of the entries that say what is wrong. The diagnostics section itself keeps the stored order.
+ */
+function mostSevereFirst(issues: unknown[]): unknown[] {
+  const field = (issue: unknown, key: string): unknown => (issue !== null && typeof issue === 'object' ? (issue as Record<string, unknown>)[key] : undefined)
+  const severityRank = (issue: unknown): number => {
+    const severity = field(issue, 'severity')
+    return severity === 'error' ? 0 : severity === 'warning' ? 1 : severity === 'info' ? 3 : 2
+  }
+  const seen = new Map<string, number>()
+  return issues
+    .map((issue, i) => {
+      const key = `${severityRank(issue)}:${String(field(issue, 'code'))}`
+      const repeat = seen.get(key) ?? 0
+      seen.set(key, repeat + 1)
+      return { issue, i, severity: severityRank(issue), repeat }
+    })
+    .sort((a, b) => a.severity - b.severity || a.repeat - b.repeat || a.i - b.i)
+    .map((entry) => entry.issue)
+}
+
+/** One line per machine node: how many to build, the load behind that number, the tier it runs at and its average draw. */
+function machineLines(machines: unknown[]): string[] {
+  if (machines.length === 0) return []
+  const shown = machines.slice(0, 12).map((raw) => {
+    const m = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+    const sections = Array.isArray((m.energy as { sections?: unknown } | undefined)?.sections) ? (m.energy as { sections: { power?: { tier?: unknown } }[] }).sections : []
+    const tier = sections[0]?.power?.tier
+    const load = typeof m.fractionalMachines === 'number' ? Math.round(m.fractionalMachines * 1000) / 1000 : m.fractionalMachines
+    const euT = typeof m.euT === 'number' ? Math.round(m.euT * 100) / 100 : m.euT
+    return `- ${String(m.nodeId)}: build ${String(m.buildMachines)} (load ${String(load)})${typeof tier === 'string' ? ` at ${tier}` : ''}, ${String(euT)} EU/t average${m.capacityExceeded === true ? ', CAPACITY EXCEEDED' : ''}`
+  })
+  return [`Machines: ${machines.length} node(s).`, ...shown, ...(machines.length > shown.length ? [`${machines.length - shown.length} further node(s): read section "machines".`] : [])]
+}
+
 function summaryText(summary: PlannerRecordSummaryView): string {
   return [
     `Analysis ${summary.id}: ${summary.status} (execution: ${summary.outcome}).`,
     'Static calculation only; no game action was requested. External supply, machine availability and settings are assumptions, not observed world facts.',
+    // A goal reads "met" when the solver could only meet it by adding supply or removal at a machine port itself.
+    ...(summary.forcedFlows.length > 0
+      ? [`NOT MET AS DRAWN: the goals below count as met only with ${summary.forcedFlows.length} forced boundary flow(s), supply or removal the solver added at a machine port outside the chain you drew. Until that count is 0 this line does not reach its targets by itself.`] : []),
     ...(summary.outcome !== 'calculated' || summary.status === 'failed' || summary.status === 'invalid'
       ? ['Goals and external supply have not been reliably assessed. Empty lists below do not mean the plan is satisfied.'] : []),
     ...(summary.error ? [`ERROR ${summary.error.code}: ${summary.error.message}`] : []),
@@ -45,11 +86,12 @@ function summaryText(summary: PlannerRecordSummaryView): string {
     ...(summary.totalEuT !== undefined ? [`Native totalEuT: ${summary.totalEuT} EU/t (Build: nameplate; Solve/Plan: native scaled total).`] : []),
     ...(Number(summary.averageSteamMbPerSecond) > 0 || Number(summary.buildPeakSteamMbPerSecond) > 0
       ? [`Steam demand: average ${summary.averageSteamMbPerSecond} mB/s; integer-build full-speed ${summary.buildPeakSteamMbPerSecond} mB/s. Zero EU/t on a steam machine does not mean free energy.`] : []),
+    ...machineLines(summary.machines),
     ...facts('Unmet goals', summary.unmetGoals, 'goals'),
     ...facts('Shortfalls', summary.shortfalls, 'shortfalls'),
     ...facts('External input assumptions', summary.externalInputs, 'externalInputs'),
     ...facts('Forced boundary flows', summary.forcedFlows, 'flows'),
-    ...facts('Diagnostics', summary.issues, 'diagnostics'),
+    ...facts('Diagnostics (errors and warnings first)', mostSevereFirst(summary.issues), 'diagnostics'),
     ...facts('Assumptions', summary.assumptions, 'assumptions'),
     'Read nodes/machines for loads and integer build counts, energy for voltage/amps/hatches/steam, flows for material rates, and diagnostics before drawing conclusions. Native report and original project are complete in export.',
   ].join('\n')

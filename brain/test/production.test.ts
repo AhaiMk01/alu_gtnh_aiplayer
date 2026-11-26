@@ -7,6 +7,7 @@ import { BridgeApi } from '../src/bridge/api.ts'
 import { DesignWorkspace } from '../src/design/index.ts'
 import { loadPackData, RecipeBook } from '../src/packdata/index.ts'
 import type { PackData } from '../src/packdata/index.ts'
+import { validateMachineSettings } from '../src/planner/catalog.ts'
 import { PlannerEngine } from '../src/planner/engine.ts'
 import type { PlannerCalculateOptions } from '../src/planner/engine.ts'
 import type { DescribedRecipe, FactoryProject, ReportSummary } from '../src/planner/model.ts'
@@ -413,4 +414,108 @@ test('closing the workspace waits for the interrupted analysis to be saved', asy
   assert.equal((await s.planner.list()).total, 1)
   await assert.rejects(s.planner.solve(interrupted.project), { code: 'closed' })
   assert.deepEqual(s.calls, [])
+})
+
+test('the summary leads with what is wrong: errors ahead of the routine notes, and goals met only by forced supply say so', async (t) => {
+  const s = setup(t)
+  const d = ((await s.run({ action: 'describe', refs: [0] })).data as { recipes: DescribedRecipe[] }).recipes[0]
+
+  // A healthy line: no forced flow, nothing said about one.
+  const healthy = await s.run({ action: 'solve', project: oneRecipeProject(d) })
+  assert.equal(healthy.isError, undefined, healthy.content)
+  assert.equal(explanation(healthy.data).forcedFlows.length, 0)
+  assert.doesNotMatch(healthy.content, /NOT MET AS DRAWN/)
+
+  // An edge wired to a handle the recipe does not have. Every recipe adds info entries first, so in stored order the
+  // one entry that says what is wrong sat below the three previewed.
+  const miswired = oneRecipeProject(d)
+  miswired.edges[0].targetHandle = 'input:item:nope%400'
+  const rejected = await s.run({ action: 'solve', project: miswired })
+  assert.equal(rejected.isError, true)
+  const issues = explanation(rejected.data).issues as { severity?: string; code?: string }[]
+  assert.ok(issues.findIndex((issue) => issue.severity === 'error') > 0, 'the fixture is only meaningful when an info entry is stored first')
+  const preview = rejected.content.slice(rejected.content.indexOf('Diagnostics (errors and warnings first): '))
+  const firstEntry = preview.split('\n')[1]!
+  assert.match(firstEntry, /^- \{"severity":"error","code":"EDGE_HANDLE_MISMATCH"/)
+  assert.match(firstEntry, /input:item:nope%400/)
+
+  // A one-machine line whose feed is too small is reported honestly as unmet, with a shortfall naming the feed.
+  const starved = oneRecipeProject(d)
+  starved.storages![0]!.targetPerSecond = -0.25
+  const unmet = await s.run({ action: 'solve', project: starved })
+  assert.equal(explanation(unmet.data).goals.find((goal) => goal.ownerId === 'product')?.met, false)
+  assert.doesNotMatch(unmet.content, /NOT MET AS DRAWN/)
+
+  // Two steps, and the first is starved: the ore source gives a sixth of what the target needs. The native solve still
+  // reports every goal met, by adding dust at the second machine's own input. The summary has to say that this is not
+  // the line as drawn, above the goals, and the warning has to be among the diagnostics shown.
+  const step = (id: string, machineType: string, input: string, output: string, amount: number) =>
+    ({ id, name: id, machineType, minimumTier: 'LV', eut: 30, durationTicks: 20, inputs: [{ kind: 'item', id: input, amount: 1 }], outputs: [{ kind: 'item', id: output, amount }] })
+  const twoSteps = {
+    schemaVersion: 1, id: 'forced', name: 'Capped ore with forced dust', planMode: true, solveMode: true,
+    recipes: [step('crush', 'Macerator', 'ore', 'dust', 2), step('press', 'Bending Machine', 'dust', 'plate', 1)],
+    nodes: ['crush', 'press'].map((id) => ({ id, recipeId: id, machineCount: 1, parallel: 1, overclockTier: 'LV', enabled: true, position: { x: 0, y: 0 } })),
+    storages: [
+      { id: 'ore-source', kind: 'item', resourceId: 'ore', targetMode: 'at-most', targetPerSecond: -0.5, position: { x: 0, y: 0 } },
+      { id: 'product', kind: 'item', resourceId: 'plate', targetMode: 'exact', targetPerSecond: 3, position: { x: 0, y: 0 } },
+    ],
+    edges: [
+      { id: 'supply', source: 'ore-source', target: 'crush', resourceKind: 'item', resourceId: 'ore' },
+      { id: 'dust', source: 'crush', target: 'press', resourceKind: 'item', resourceId: 'dust' },
+      { id: 'out', source: 'press', target: 'product', resourceKind: 'item', resourceId: 'plate' },
+    ],
+    fuelProfiles: [],
+  }
+  const forced = await s.run({ action: 'solve', project: twoSteps })
+  assert.equal(record(forced.data).outcome, 'calculated')
+  assert.equal(explanation(forced.data).forcedFlows.length, 1, forced.content)
+  assert.ok(explanation(forced.data).goals.every((goal) => goal.met))
+  assert.match(forced.content.split('\n')[2]!, /^NOT MET AS DRAWN: the goals below count as met only with 1 forced boundary flow\(s\)/)
+  // Both recipes carry the same routine warning (declared, not verified here): it takes one line of the preview, not two,
+  // so the warning about the result is shown however many recipes the project has.
+  const shown = forced.content.slice(forced.content.indexOf('Diagnostics (errors and warnings first): ')).split('\n').slice(1, 4)
+  assert.deepEqual(shown.map((line) => /"code":"([A-Z_]+)"/.exec(line)?.[1]), ['DECLARED_RECIPE', 'FORCED_IMPORT', 'DECLARED_RECIPE'])
+  assert.deepEqual(s.calls, [])
+})
+
+test('a recipe read from a page that is a view of another recipe map is planned on that map\'s machines', async (t) => {
+  const s = setup(t)
+  // Fixture ref 5 is on the cutting machine's NEI display page (gt.recipe.fakecuttingsaw); the machines are the cutting saw map's.
+  const described = await s.run({ action: 'describe', refs: [5] })
+  const d = (described.data as { recipes: DescribedRecipe[] }).recipes[0]
+  assert.equal(d.recipe.machineType, 'Cutting Machine')
+  assert.equal(d.machineOptions[0]?.handler.id, 'cutting-machine')
+  assert.deepEqual(d.issues.filter((issue) => issue.severity === 'error'), [])
+  // It stays marked for what it is: a display recipe, a baseline rather than a promise.
+  assert.ok(d.issues.some((issue) => issue.code === 'DISPLAY_RECIPE'))
+})
+
+test('the summary names each machine node with its build count, and says when a node was calculated above the tier it was set to', async (t) => {
+  const s = setup(t)
+  const d = ((await s.run({ action: 'describe', refs: [0] })).data as { recipes: DescribedRecipe[] }).recipes[0]
+  const solved = await s.run({ action: 'solve', project: oneRecipeProject(d) })
+  // Fixture fact: 56 ticks for one plate at 24 EU/t, 1/s wanted: 2.8 machines, 3 built, 67.2 EU/t.
+  assert.match(solved.content, /\nMachines: 1 node\(s\)\.\n- bender: build 3 \(load 2\.8\) at LV, 67\.2 EU\/t average\n/)
+  assert.doesNotMatch(solved.content, /TIER_RAISED/)
+
+  // A single-block machine set below what its recipe needs is not invalid to the native calculation: it runs the node
+  // at the recipe's tier. The check has to say so, or a line drawn "at LV" reports MV power with nothing to show why.
+  // The fixture has no single-block recipe above LV, so the bender's recipe is raised to 120 EU/t here, in the recipe
+  // and in the local snapshot the machine options are read from.
+  const needsMv = structuredClone(d.recipe)
+  needsMv.eut = 120
+  const binding = needsMv.metadata!.localBinding as { snapshot: { eut: number } }
+  binding.snapshot.eut = 120
+  const atLv = validateMachineSettings(needsMv, { ...d.nodeTemplate, id: 'bender', overclockTier: 'LV' })
+  assert.deepEqual(atLv.map((issue) => [issue.severity, issue.code, issue.nodeId]), [['warning', 'TIER_RAISED', 'bender']])
+  assert.match(atLv[0]!.message, /set to LV, below what its recipe needs: it is calculated at MV/)
+  assert.deepEqual(validateMachineSettings(needsMv, { ...d.nodeTemplate, id: 'bender', overclockTier: 'MV' }), [])
+  assert.deepEqual(validateMachineSettings(d.recipe, { ...d.nodeTemplate, id: 'bender', overclockTier: 'LV' }), [])
+
+  // A multiblock is another matter: fixture ref 6 is a blast furnace recipe at 120 EU/t, and a furnace on LV hatches
+  // carries it with more amps. The native resolver keeps it at LV, and nothing is said.
+  const furnace = ((await s.run({ action: 'describe', refs: [6] })).data as { recipes: DescribedRecipe[] }).recipes[0]
+  const onLvHatches = await s.run({ action: 'solve', project: oneRecipeProject(furnace) })
+  assert.equal(record(onLvHatches.data).outcome, 'calculated', onLvHatches.content)
+  assert.doesNotMatch(onLvHatches.content, /TIER_RAISED/)
 })
