@@ -7,6 +7,8 @@ import path from 'node:path'
 import { BridgeClient } from '../bridge/client.ts'
 import { readBridgeToken } from '../bridge/token.ts'
 import { lazyPackData } from '../packdata/index.ts'
+import { PlannerEngine } from '../planner/engine.ts'
+import { PlannerWorkspace } from '../planner/workspace.ts'
 import { useLocalNames } from '../tools/format.ts'
 import { runCli } from './cli.ts'
 import { localSettings } from './local.ts'
@@ -55,10 +57,13 @@ export async function main(argv: readonly string[]): Promise<number> {
     clientName: `cli/${VERSION}`,
     log: (message) => debug(`[bridge] ${message}`),
   })
+  // 产线计算器：只有 production_plan 用，用到才建
+  let planner: PlannerWorkspace | undefined
   const lookups = new Lookups({
     requester: new ReadOnlyBridge(client),
     status: () => client.status(),
     packdata,
+    planner: () => (planner ??= new PlannerWorkspace({ directory: settings.plansDir, packdata, engine: new PlannerEngine() })),
     packdataParts: () => Object.entries(PACKDATA_FILES).filter(([, file]) => fs.existsSync(path.join(settings.packdataDir, file))).map(([part]) => part),
     ...(settings.bot !== undefined ? { defaultBot: settings.bot } : {}),
     ...(settings.player !== undefined ? { defaultPlayer: settings.player } : {}),
@@ -77,8 +82,11 @@ export async function main(argv: readonly string[]): Promise<number> {
     },
     home: os.homedir(),
     protocolDoc: path.resolve(BRAIN_ROOT, '..', 'docs', 'PROTOCOL.md').replaceAll('\\', '/'),
+    productionManual: path.join(BRAIN_ROOT, 'manuals', 'production.md').replaceAll('\\', '/'),
   })
   client.stop()
+  // 算出来的分析要落完盘才走
+  await planner?.close()
   // 写完再走：管道上的输出是异步的，直接退出会丢掉后半截
   await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()))
   return code

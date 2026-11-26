@@ -22,9 +22,11 @@ const EXAMPLES: Partial<Record<string, string>> = {
   find_structure: 'find_structure 工业高炉',
   find_quests: 'find_quests steam --state available --player <name>',
   list_stock: 'list_stock 铁 --radius 32',
+  production_plan: 'production_plan describe --refs <recipe numbers>',
 }
 
-export function renderSkill(bin: string): string {
+/** bin：这个命令行怎么起；manual：产线规划的手册在哪（给要规划的 agent 指路）。 */
+export function renderSkill(bin: string, manual: string): string {
   const groups = Object.keys(LOOKUP_GROUPS) as LookupGroup[]
   const commands = groups.flatMap((group) => [
     '',
@@ -35,12 +37,12 @@ export function renderSkill(bin: string): string {
   return [
     '---',
     `name: ${SKILL_NAME}`,
-    'description: Looks up GregTech New Horizons facts on the user\'s own server with the gtnh CLI. Use for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, and for what is in the user\'s base right now (a bot\'s inventory, stored items, machines, blocks).',
+    "description: Looks up GregTech New Horizons facts on the user's own server with the gtnh CLI. Use for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, for what is in the user's base right now (a bot's inventory, stored items, machines, blocks), and to calculate a production line (machine counts, flows, power).",
     '---',
     '',
     '# gtnh',
     '',
-    'Read-only lookups for the GTNH pack this user plays, read from the same recipe book, quest book and live world that their AI players ("bots") use. Recipes and ids change between pack versions, so answer from these lookups.',
+    'Lookups for the GTNH pack this user plays, read from the same recipe book, quest book and live world that their AI players ("bots") use, plus the production line calculator those bots use. Recipes and ids change between pack versions, so answer from these lookups. Everything here reads; nothing acts in the game.',
     '',
     'Every command is run as:',
     '',
@@ -57,15 +59,27 @@ export function renderSkill(bin: string): string {
     '## Commands',
     ...commands,
     '',
-    'Also: `status` (the live state alone), `bridge <method> \'<json>\'` (one read-only request in the game server\'s own protocol, raw JSON back; `gtnh bridge` lists the methods).',
+    "Also: `status` (the live state alone), `bridge <method> '<json>'` (one read-only request in the game server's own protocol, raw JSON back; `gtnh bridge` lists the methods).",
+    '',
+    '## Planning a production line',
+    '',
+    '`production_plan` calculates a line you describe as a FactoryProject (recipes, machine nodes, storages for sources and targets, edges between ports) and saves each calculation as a new analysis. It builds nothing.',
+    '',
+    '1. Choose the recipes with `gtnh find_recipes <id/meta>` and note their `#` numbers.',
+    '2. `gtnh production_plan describe --refs <n,n,…> --data` gives those recipes as native data: `projectTemplate` is a project to start from, `recipes[].ports` the handles to wire.',
+    '3. Write the project to a file and run `gtnh production_plan solve --project @plan.json`. It prints the analysis id, unmet goals, shortfalls and what must come from outside.',
+    '4. `gtnh production_plan read <id> --section nodes` (also flows, energy, goals, diagnostics) gives the detail. Change the file and solve again to compare.',
+    "5. `gtnh production_plan offer <id>` asks the GTNH Planner mod in the user's running game to open the plan. `gtnh production_plan import --text @file` calculates a plan code or exported JSON the user made there.",
+    '',
+    `The project format, its units and its traps are in ${manual}. It is written for the bots: where it calls production_plan with {action, …}, run the command with the same names as flags.`,
     '',
     '## Reading and writing arguments',
     '',
     '- Items carry the Chinese name the game shows and are written `id/meta`. Pass that form back as it is printed.',
     '- Results speak to a bot: "you" is the bot (choose with `--bot <name>`), "your owner" is the human player it works for.',
-    '- Results name tools that act (craft_item, withdraw_items, build_blueprint, …). Those are the bot\'s. For anything to be done in the game, tell the user what to ask the bot in game chat.',
-    '- A place is `--at x,y,z`. Long results come a page at a time (`--page 2`); `--data` prints JSON where a command has it.',
-    '- A command that cannot reach the game says so and exits 1; the pack commands keep working then.',
+    "- Results name tools that act (craft_item, withdraw_items, build_blueprint, …). Those are the bot's. For anything to be done in the game, tell the user what to ask the bot in game chat.",
+    '- A place is `--at x,y,z`. Long results come a page at a time (`--page 2`). `--data` prints JSON where a command has it. JSON and long text can come from a file: `--project @plan.json`.',
+    '- A command that cannot reach the game says so and exits 1; the pack and plan commands keep working then.',
     '',
   ].join('\n')
 }
@@ -73,9 +87,9 @@ export function renderSkill(bin: string): string {
 export type InstallOutcome = { path: string; state: 'written' | 'unchanged' }
 
 /** 写到 <技能目录>/gtnh/SKILL.md。内容一样就不动它。 */
-export function installSkill(skillsDir: string, bin: string): InstallOutcome {
+export function installSkill(skillsDir: string, bin: string, manual: string): InstallOutcome {
   const file = path.join(skillsDir, SKILL_NAME, 'SKILL.md')
-  const content = renderSkill(bin)
+  const content = renderSkill(bin, manual)
   let existing: string | undefined
   try {
     existing = fs.readFileSync(file, 'utf8')
