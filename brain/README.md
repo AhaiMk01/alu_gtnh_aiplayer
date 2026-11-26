@@ -231,6 +231,8 @@ node src/cli/main.ts <命令> --help
 
 **让 agent 知道有它**：`node src/cli/main.ts skill --agent claude`（或 `codex`、`agents`；别的用 `--install <技能目录>`）把一份技能文件写进那个 agent 的技能目录（`<目录>/gtnh/SKILL.md`）。文件从命令的清单生成，带着这份检出的绝对路径，所以不进 git；仓库挪了地方就再装一次。技能文件只讲有这个命令行、什么时候用、怎么起头，每条命令的参数 agent 用到时自己看 `--help`（那是从工具的参数 schema 来的，不会和工具对不上）。
 
+**这台服务器以外的资料**不做成命令，写在技能目录里的另一份文件 `SOURCES.md`（仓库里是 `src/cli/sources.md`，原样复制过去），`SKILL.md` 里有一句指过去，用到才读：官方维基、GTNewHorizons 各模组的仓库和更新日志、基础模组的维基、社区（B 站、MC 百科、贴吧、Reddit）。它讲的是去哪、网址怎么写、哪个站直接 `curl` 就行、哪个要用浏览器（`patchright-cli`）读、各有什么坑，以及先后信谁：这台服务器的数据最准，外面查到的配方、电压、数量先用命令核对过再告诉人；外面的攻略是给哪一版写的，拿 `status` 里的 `pack`（本地资料导出自哪个整合包）来对。那里面每个网址和每条坑都是实际走过一遍记下来的；社区站点对没登录的浏览器时好时坏，文件里照实写着。
+
 **这台机器上游戏在哪**：环境变量（和大脑的一样：`AIPLAYER_BRIDGE_HOST`、`AIPLAYER_BRIDGE_PORT`、`AIPLAYER_BRIDGE_TOKEN_FILE` 或 `AIPLAYER_BRIDGE_TOKEN`、`AIPLAYER_PACKDATA`），没有就看 `tools/local.env`（不进 git，`tools/live` 用的也是它）里的 `AIPLAYER_LIVE_SERVER=<游戏服务器目录>`（口令在它的 `config/aiplayer/bridge-token.txt`）和 `AIPLAYER_LIVE_BRIDGE_PORT`。都没有就只有资料那一半。`AIPLAYER_CLI_BOT`、`AIPLAYER_CLI_PLAYER`（两处都可以写）是没说 `--bot`、查任务书进度没说 `--player` 时用谁。
 
 - **参数怎么写**：照工具自己的参数来，一个参数一个 `--名字`；常用的那一两个可以不写名字直接跟在命令后面。物品写成结果里印的 `id/meta`；位置写 `--at 152,60,417`；一串值用逗号；再复杂的给 JSON（`--json` 是整个参数对象），JSON 和长文字可以放在文件里写 `@路径`。不认得的参数直接报错并列出有哪些，不悄悄忽略。

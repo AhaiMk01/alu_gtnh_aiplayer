@@ -152,7 +152,9 @@ function serverLines(info: ServerInfo): string[] {
 }
 
 function packLine(state: GameState): string {
-  return state.packdata.length > 0 ? `packdata[${state.packdata.length}]: ${state.packdata.join(',')}` : 'packdata: none (items, recipes and quests are asked of the game instead; the guide and structures are unavailable)'
+  const parts = state.packdata.length > 0 ? `packdata[${state.packdata.length}]: ${state.packdata.join(',')}` : 'packdata: none (items, recipes and quests are asked of the game instead; the guide and structures are unavailable)'
+  // 资料导出自哪个整合包：名字里有版本号，外面的攻略是给哪一版写的拿它来对
+  return state.pack !== undefined ? [field('pack', state.pack), parts].join('\n') : parts
 }
 
 async function home(env: CliEnv): Promise<number> {
