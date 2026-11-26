@@ -1,0 +1,249 @@
+// 命令行参数 ↔ 工具的参数对象。照工具自己的参数 schema 来，不另写一份：工具多一个参数，命令行就多一个 --参数。
+//
+// 写法（都是为了少敲、少转义，尤其是 PowerShell 里引号难写的时候）：
+//   --query 钢板            字符串、数字
+//   --detail                开关（要关写 --detail=false）
+//   --at 152,60,417         小对象：按参数说明里的顺序用逗号分开，或者写 x=152,y=60,z=417
+//   --ids a,b,c             一串简单值：逗号分开，或者重复写这个参数
+//   --items id/meta --items ore=plateSteel    一串小对象：每写一次是一个
+//   --chisel '[{…}]'        再复杂的：JSON
+//   物品写成 id/meta（结果里就是这么印的）时，id 和 meta 一起认。
+// 不认得的参数直接报错并列出有哪些，不悄悄忽略：悄悄忽略的话调用的人以为筛过了，其实没有。
+
+import type { ObjectSchema, Schema } from '../tools/schema.ts'
+
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'UsageError'
+  }
+}
+
+/** 每条命令都有的参数，不属于哪个工具。 */
+export interface CommonFlags {
+  help: boolean
+  bot?: string
+  data: boolean
+  maxChars?: number
+  out?: string
+}
+
+export interface Parsed {
+  input: Record<string, unknown>
+  common: CommonFlags
+}
+
+export interface ParseOptions {
+  /** 不带 -- 的参数按顺序对上这些名字。 */
+  positional?: readonly string[]
+  /** 这条命令认不认 --bot。 */
+  bot: boolean
+  /** 这条命令会不会出图（--help 里才提 --out）。 */
+  picture?: boolean
+}
+
+const flagName = (key: string): string => `--${key}`
+
+/** 这条命令认得的全部参数（报错和 --help 里列的）。 */
+export function knownFlags(schema: ObjectSchema, opts: ParseOptions): string[] {
+  return [...Object.keys(schema.properties).map(flagName), ...(opts.bot ? ['--bot'] : []), '--data', '--max-chars', '--out', '--json', '--help']
+}
+
+const isScalar = (s: Schema): boolean => s.type === 'string' || s.type === 'integer' || s.type === 'number' || s.type === 'boolean'
+const isFlat = (s: Schema): s is ObjectSchema => s.type === 'object' && Object.values(s.properties).every(isScalar)
+
+function scalar(schema: Schema, raw: string, what: string): unknown {
+  switch (schema.type) {
+    case 'string':
+      return raw
+    case 'integer':
+    case 'number': {
+      const n = Number(raw)
+      if (raw.trim() === '' || !Number.isFinite(n) || (schema.type === 'integer' && !Number.isInteger(n))) throw new UsageError(`${what} takes ${schema.type === 'integer' ? 'a whole number' : 'a number'}, got "${raw}"`)
+      return n
+    }
+    case 'boolean':
+      if (raw === 'true' || raw === 'false') return raw === 'true'
+      throw new UsageError(`${what} is true or false, got "${raw}"`)
+    default:
+      throw new UsageError(`${what} cannot be written as a plain value; pass JSON`)
+  }
+}
+
+function json(raw: string, what: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new UsageError(`${what}: "${raw}" is not valid JSON`)
+  }
+}
+
+/** 一个小对象：152,60,417（按声明的顺序）、x=152,y=60,z=417，或者 id/meta。 */
+function flat(schema: ObjectSchema, raw: string, what: string): Record<string, unknown> {
+  const keys = Object.keys(schema.properties)
+  const out: Record<string, unknown> = {}
+  const slash = /^([^,=]+)\/(\d+)$/.exec(raw)
+  if (slash && 'id' in schema.properties && 'meta' in schema.properties) return { id: slash[1]!, meta: Number(slash[2]) }
+  let position = 0
+  for (const piece of raw.split(',')) {
+    const eq = piece.indexOf('=')
+    const named = eq > 0 && keys.includes(piece.slice(0, eq)) ? piece.slice(0, eq) : undefined
+    const key = named ?? keys[position++]
+    if (key === undefined) throw new UsageError(`${what} takes ${keys.join(',')} — "${raw}" has too many parts`)
+    out[key] = scalar(schema.properties[key]!, named ? piece.slice(eq + 1) : piece, `${what} (${key})`)
+  }
+  return out
+}
+
+/** 一个参数的一次出现 → 它的值。数组在这里给出这一次带来的那几个元素。 */
+function value(schema: Schema, raw: string, what: string): unknown {
+  const looksJson = raw.startsWith('[') || raw.startsWith('{')
+  if (schema.type === 'array') {
+    if (raw.startsWith('[')) return json(raw, what)
+    if (isScalar(schema.items)) return raw.split(',').map((piece) => scalar(schema.items, piece, what))
+    if (isFlat(schema.items)) return [raw.startsWith('{') ? json(raw, what) : flat(schema.items, raw, what)]
+    return [json(raw, what)]
+  }
+  if (schema.type === 'object') {
+    if (looksJson) return json(raw, what)
+    if (isFlat(schema)) return flat(schema, raw, what)
+    throw new UsageError(`${what} takes JSON`)
+  }
+  return scalar(schema, raw, what)
+}
+
+/** 把一次出现的值并进参数对象：数组是接上去，别的不许写两次。 */
+function put(input: Record<string, unknown>, key: string, schema: Schema, parsed: unknown, what: string): void {
+  if (schema.type === 'array') {
+    input[key] = [...((input[key] as unknown[] | undefined) ?? []), ...(parsed as unknown[])]
+    return
+  }
+  if (key in input) throw new UsageError(`${what} is given twice`)
+  input[key] = parsed
+}
+
+/**
+ * 解析一条命令的参数。不认得的参数、缺值、写错类型的都抛 UsageError（消息是英文一句话，给调用的 agent 看）。
+ * 必填的缺了不在这里查：交给工具自己的校验，它的报错里有每个参数的规矩。
+ */
+export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: ParseOptions): Parsed {
+  const input: Record<string, unknown> = {}
+  const common: CommonFlags = { help: false, data: false }
+  const props = schema.properties
+  const positional = [...(opts.positional ?? [])]
+  const unknown = (flag: string): UsageError => new UsageError(`unknown flag ${flag}`)
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    if (!arg.startsWith('--') || arg === '--') {
+      // 不带 -- 的：按顺序对上位置参数。物品的 id/meta 写在一起时一次占两个位置
+      const key = positional.shift()
+      if (key === undefined) throw new UsageError(`unexpected argument "${arg}"`)
+      const slash = /^(.+)\/(\d+)$/.exec(arg)
+      if (key === 'id' && slash && 'meta' in props && positional[0] === 'meta') {
+        positional.shift()
+        put(input, 'id', props.id!, slash[1]!, 'id')
+        put(input, 'meta', props.meta!, Number(slash[2]), 'meta')
+        continue
+      }
+      put(input, key, props[key]!, value(props[key]!, arg, key), key)
+      continue
+    }
+    const eq = arg.indexOf('=')
+    const name = (eq > 0 ? arg.slice(2, eq) : arg.slice(2)).replaceAll('-', '_')
+    const inline = eq > 0 ? arg.slice(eq + 1) : undefined
+    const flag = `--${eq > 0 ? arg.slice(2, eq) : arg.slice(2)}`
+    const next = (): string => {
+      if (inline !== undefined) return inline
+      const following = argv[i + 1]
+      if (following === undefined) throw new UsageError(`${flag} needs a value`)
+      i++
+      return following
+    }
+    const prop = props[name]
+    if (prop !== undefined) {
+      // 位置参数已经给过的，--参数 再给就是写了两次（put 会说）；没给过的从位置里划掉
+      const at = positional.indexOf(name)
+      if (at >= 0) positional.splice(at, 1)
+      if (prop.type === 'boolean') {
+        put(input, name, prop, inline === undefined ? true : scalar(prop, inline, flag), flag)
+        continue
+      }
+      const raw = next()
+      const slash = /^(.+)\/(\d+)$/.exec(raw)
+      if (name === 'id' && slash && 'meta' in props && !('meta' in input)) {
+        put(input, 'id', prop, slash[1]!, flag)
+        put(input, 'meta', props.meta!, Number(slash[2]), '--meta')
+        continue
+      }
+      put(input, name, prop, value(prop, raw, flag), flag)
+      continue
+    }
+    switch (name) {
+      case 'help':
+        common.help = true
+        break
+      case 'data':
+        common.data = true
+        break
+      case 'bot':
+        if (!opts.bot) throw unknown(flag)
+        common.bot = next()
+        if (!/^[A-Za-z0-9_]{1,16}$/.test(common.bot)) throw new UsageError(`--bot takes the name of a bot, got "${common.bot}"`)
+        break
+      case 'max_chars': {
+        const n = Number(next())
+        if (!Number.isInteger(n) || n < 200) throw new UsageError('--max-chars takes a whole number of at least 200')
+        common.maxChars = n
+        break
+      }
+      case 'out':
+        common.out = next()
+        break
+      case 'json': {
+        const whole = json(next(), '--json')
+        if (whole === null || typeof whole !== 'object' || Array.isArray(whole)) throw new UsageError('--json takes a JSON object: the whole input of the command')
+        for (const [key, v] of Object.entries(whole)) {
+          if (!(key in props)) throw unknown(`"${key}" in --json`)
+          if (key in input) throw new UsageError(`${key} is given twice`)
+          input[key] = v
+        }
+        break
+      }
+      default:
+        throw unknown(flag)
+    }
+  }
+  return { input, common }
+}
+
+// ── --help ──
+
+function typeText(schema: Schema): string {
+  if (schema.type === 'array') return isScalar(schema.items) ? `${typeText(schema.items)},…` : isFlat(schema.items) ? typeText(schema.items) : 'JSON array'
+  if (schema.type === 'object') return isFlat(schema) ? Object.keys(schema.properties).join(',') : 'JSON'
+  if (schema.type === 'string' && schema.enum) return schema.enum.join('|')
+  if (schema.type === 'boolean') return ''
+  return schema.type === 'string' ? 'text' : 'n'
+}
+
+/** 一条命令的 --help：它是什么、怎么写、每个参数。只讲这一条命令。 */
+export function helpText(bin: string, name: string, description: string, schema: ObjectSchema, opts: ParseOptions): string {
+  const positional = opts.positional ?? []
+  const required = schema.required ?? []
+  const usage = [bin, name, ...positional.map((key) => (required.includes(key) ? `<${key}>` : `[${key}]`)), '[flags]'].join(' ')
+  const lines = [`usage: ${usage}`, '', description, '', 'flags:']
+  for (const [key, prop] of Object.entries(schema.properties)) {
+    const type = typeText(prop)
+    const many = prop.type === 'array' && isFlat(prop.items)
+    const notes = [required.includes(key) ? 'required' : '', positional.includes(key) ? 'also positional' : '', many ? 'repeat for more' : '', prop.description ?? ''].filter((s) => s.length > 0)
+    lines.push(`  --${key}${type ? ` <${type}>` : ''}${notes.length > 0 ? `  ${notes.join('; ')}` : ''}`)
+  }
+  if (opts.bot) lines.push('  --bot <name>  which bot is "you" in this call (default: see the home view)')
+  if (opts.picture) lines.push('  --out <file>  where to save the picture (default: a new file in the temp folder; its path is printed)')
+  lines.push('  --data  print the result as JSON data instead of text (not every command has data)')
+  lines.push('  --max-chars <n>  cut the result at n characters instead of 20000')
+  lines.push('  --json <object>  the whole input as one JSON object, for values the flags cannot express')
+  if ('id' in schema.properties && 'meta' in schema.properties) lines.push('', 'An item can be written id/meta in one piece, as results print it: gregtech:gt.metaitem.01/17305')
+  return lines.join('\n')
+}
