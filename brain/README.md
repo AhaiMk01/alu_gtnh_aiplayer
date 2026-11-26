@@ -31,7 +31,14 @@ npm start                 # 等于 node --disable-sigusr1 src/main.ts
 
 库函数 `production_plan` 接受原版英文 `FactoryProject`，让模型自行构图、求解、保存、比较和读取结果。两条线和查想子思维均可调用；面板「知识 → 产线规划」只读查看与下载，不启动计算或游戏任务。用法见 [production 手册](manuals/production.md)。
 
-此模块直接使用 [GTNH Factory Flow](https://github.com/jackwrichards/gtnh-factory-flow) 的计算实现，并使用、借鉴同作者原版 [GTNH Planner](https://github.com/jackwrichards/gtnh-planner-mod) 的机器目录和规则；采用 HiGHS WASM。固定版本、改动、重建方式及 MIT 许可在 [vendor/gtnh-planner](vendor/gtnh-planner/)，项目署名见根目录 [README](../README.md#产线规划与来源) 和 [NOTICE](../NOTICE)。不是汉化客户端的远程接口。
+**和游戏里的规划器互通。** 主人用的 GTNH Planner（NEI 里的产线规划器，纯客户端 mod，含[汉化版](https://github.com/yuanshi-kuang/GTNH-planer-ZH_CN)）画的也是这种 `FactoryProject`，所以方案可以两边走，模型不用操作任何界面：
+
+- **主人的方案进来**：面板「知识 → 产线规划」的导入框收方案码（`gtnh1.` 开头）、方案链接或 mod 导出的 JSON，照原样算一次、存成一份分析，并在背景里告诉对话线它的 ID。模型自己拿到这些文字时用 `production_plan {action:"import", text}`。
+- **她的方案出去**：`production_plan {action:"offer", id}`，或面板里那份分析上的“在游戏里打开”。mod 开着游戏时在本机 `127.0.0.1:25640–25649` 听着（本来给它的网站用），大脑以本机的身份把 `{name, code}` 发到 `/open`，mod 在聊天栏里问玩家要不要打开，点了才打开。只在大脑和主人的游戏在同一台机器上时递得到；别的情况用面板上的“复制方案码”（到规划器里粘贴）或“下载原始计划 JSON”（放进游戏目录的 `gtnhplanner/exports`）。
+- 方案码是 `gtnh1.` + 不带填充的 base64url（raw deflate（JSON））。编解码在 `planner/plan-code.ts`，递送在 `planner/game-link.ts`；写法读自 mod 0.2.0-beta.3，并拿它自己的解码器、解析器和监听器对过（要它的 jar，不在测试里；测试里钉着一段它编出来的码）。
+- 递过去的是原始计划，不带这边的结果：mod 按它自己从 NEI 取的配方重新配平。导入的方案里，配方是 mod 写的，没和本服资料核对，来源里照实标着。
+
+此模块直接使用 [GTNH Factory Flow](https://github.com/jackwrichards/gtnh-factory-flow) 的计算实现，并使用、借鉴同作者原版 [GTNH Planner](https://github.com/jackwrichards/gtnh-planner-mod) 的机器目录和规则；采用 HiGHS WASM。固定版本、改动、重建方式及 MIT 许可在 [vendor/gtnh-planner](vendor/gtnh-planner/)，项目署名见根目录 [README](../README.md#产线规划与来源) 和 [NOTICE](../NOTICE)。它不操作客户端的界面，只和它交换方案（见上）。
 
 默认一次计算最多30秒（含准备和排队，可逐次指定1–120000毫秒）；同一引擎只跑一项，最多再排两项，输入默认8MiB。展开后的机台section、边、端口和实际LP矩阵还有独立预算，超限明确拒绝，不静默裁剪或改算。取消和超时终止相应worker；下次可重新计算。进程退出会关闭计算器并等待安全快照的失败记录落盘。
 

@@ -274,7 +274,10 @@ describe('模型拿到的工具清单', () => {
   // ME 终端（AE2）：list_containers 的说明里多了 [ME terminal] 和 ME network 的数量是真实的（两条线各 +40），
   // deposit_items / withdraw_items 的说明各多 “, an ME terminal”（干活线 +32）。work 62,125，talk 29,559，上限没动。
   // 没有新增工具：终端照容器走现有的查看和存取，怎么用写在 containers 手册里。
-  for (const [line, ceiling] of [['work', 62_200], ['talk', 29_600]] as const) {
+  // 和主人的 GTNH Planner 模组互通：production_plan 在库函数索引里的那一行多了 text 参数和“也和那个模组互通”（两条线各 +54）。
+  // work 62,179，上限没动；talk 29,559 → 29,613，上限 29,600 → 29,700。没有新增工具：import、offer 是 production_plan 的两个 action，
+  // 怎么用写在 production 手册里。
+  for (const [line, ceiling] of [['work', 62_200], ['talk', 29_700]] as const) {
     it(`防回涨：${line === 'work' ? '干活线' : '对话线'}（不能看图的模型）每一轮收到的工具清单不超过 ${ceiling.toLocaleString('en-US')} 字符`, () => {
       const sizes = modelToolSpecs(LINE_TOOLS[line], { canSee: false, line })
         .map((spec) => ({ name: spec.name, chars: JSON.stringify(spec).length }))
