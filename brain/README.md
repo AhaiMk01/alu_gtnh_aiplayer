@@ -214,11 +214,34 @@ AIPLAYER_DATA_DIR=/tmp/aiplayer-demo AIPLAYER_BRIDGE_PORT=25600 AIPLAYER_BRIDGE_
 - bridge 的主机不能在面板上改，口令文件的内容不像口令（多行、带空格、超长）时不会发出去——否则登上面板的人可以把路径指向别的文件、把主机指向自己的机器，把文件内容套走。
 - 面板本身是明文 HTTP：对局域网开放时，面板口令和你填的 API key 在局域网里不加密。家里的网络可以接受；要经过不信任的网络访问，用 SSH 隧道或带 HTTPS 的反向代理，不要把这个端口映射到公网。
 
+## 给游戏外的 agent 查（MCP）
+
+`src/mcp/main.ts` 是一个 MCP 服务（stdio），让游戏外的 agent（Claude Code、Codex 这类写代码或陪你规划的）直接查这个服：物品、配方、用途、材料树、多方块结构、任务书、游戏内指南，以及某个 bot 眼前的世界、背包、箱子里的库存、附近的机器。它给的就是 bot 自己用的那套只查不改的工具，结果也是同样的文字（中文物品名、id、配方编号），所以外面的 agent 和 bot 说的是同一种话。
+
+它不是哪一个大脑的一部分：自己读本地资料、自己连 bridge，大脑开没开都能用。游戏没开时资料那一半（物品、配方、任务书、指南、结构）照常，要看世界的那一半照实说连不上。启动要一秒多（读配方册），占 350 MB 左右内存。
+
+```sh
+# Claude Code（只在这个项目里生效；加 --scope user 是所有项目）
+claude mcp add gtnh \
+  -e AIPLAYER_BRIDGE_TOKEN_FILE=/path/to/server/config/aiplayer/bridge-token.txt \
+  -- node /path/to/brain/src/mcp/main.ts
+```
+
+别的客户端照它自己的写法填同样三样：命令 `node`、参数 `brain/src/mcp/main.ts` 的绝对路径、环境变量。环境变量和大脑的一样：`AIPLAYER_BRIDGE_HOST`、`AIPLAYER_BRIDGE_PORT`、`AIPLAYER_BRIDGE_TOKEN_FILE`（或 `AIPLAYER_BRIDGE_TOKEN`）、`AIPLAYER_PACKDATA`；不给口令就只有资料那一半。另有两个它自己的：`AIPLAYER_MCP_BOT`（调用没说 `bot` 时从谁那儿看）、`AIPLAYER_MCP_PLAYER`（查任务书进度没说看谁时看谁的）。
+
+- **谁是“you”**：工具是写给 bot 的，说明和结果里的 you 是 bot。每次调用用 `bot` 参数说从哪个 bot 的位置和背包看；不说时用 `AIPLAYER_MCP_BOT`，没配就看服务器上的——只有一个在线就是它，好几个在线时取第一个，并在用到它的结果后面写明是谁、还有谁。`server_status` 列出游戏开着没有、谁在线、有哪些 bot。
+- **只读，有两道**：清单是明写的一份，每个名字都得在大脑的“只查不动”清单里；连 bridge 的那一层另外只放行只读的协议方法（`src/mcp/read-only.ts`），会改东西的方法发不出去。说话、走动、点界面、开任务、领任务奖励都不在这里：要它做事，在游戏里或面板上跟 bot 说。
+- **`bridge_query`**：按协议原样问一句只读的（`world.block`、`blueprint.read`、`bot.probe`……），回原始 JSON。工具的文字省掉了你要的细节时用，没有 bot 在附近的坐标也用它查；方法和字段见 `docs/PROTOCOL.md`。
+- **没有的**：某一个大脑自己的东西——记忆、活动日志、聊天记录、基地的做法、图纸草稿、产线分析——这个进程读不到，这些还在面板上看。按当前眼位的重建图（`view_area {view:"eyes"}`）也没接，别的视图有。
+
+协议那一层是手写的（`server.ts`，只有工具这一样），没有用 SDK：大脑到现在没有运行时依赖。
+
 ## 代码结构
 
 ```
 src/
   main.ts          组装并启动
+  mcp/             给游戏外的 agent 用的 MCP 服务：协议（server.ts）、stdio 传输（stdio.ts）、只读的 bridge（read-only.ts）、开放哪些工具和“you 是谁”（tools.ts）、它自己的入口（main.ts）。用 tools/、bridge/、packdata/，不用 agent/ 和 store/ 里任何一个大脑的状态
   llm/             模型调用层：统一的“消息 + 工具”请求 ↔ 各家接口。不知道 Minecraft，也不知道 agent
   agent/           agent 循环：一条线怎么收事件、决定要不要叫醒模型、跑一轮决策、压缩历史（agent.ts）；两条线怎么分事件、怎么互相往来、怎么叫停（lines.ts）；两条线的提示词（prompt.ts）；例程（routine.ts：它写的程序在后台一步步调工具）；子思维（helpers.ts：对话线派出去专门想一件事的那部分心思，只查不改）；程序运行的记录（run-log.ts：每一步的全量落盘，对话日志里一条汇总）。不发 HTTP，不碰 socket
   tools/           模型能用的工具：名字、参数 schema、执行函数；两条线各自的清单（index.ts）；两条线之间的工具（lines.ts）。只调 bridge 和本地资料，不含策略
