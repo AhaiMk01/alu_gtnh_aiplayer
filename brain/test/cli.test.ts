@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { BridgeClient } from '../src/bridge/client.ts'
@@ -15,6 +16,9 @@ import { cell, field, list, table } from '../src/cli/toon.ts'
 import { VERSION } from '../src/cli/version.ts'
 import { lazyPackData, loadPackData } from '../src/packdata/index.ts'
 import type { PackData } from '../src/packdata/index.ts'
+import { PlannerEngine } from '../src/planner/engine.ts'
+import { NATIVE_PROJECT_EXAMPLE } from '../src/planner/model.ts'
+import { PlannerWorkspace } from '../src/planner/workspace.ts'
 import { ALL_TOOLS, QUERY_TOOLS, programTools } from '../src/tools/index.ts'
 import type { ObjectSchema } from '../src/tools/schema.ts'
 import { writeRecipeFixture } from './fixture-recipes.ts'
@@ -75,6 +79,28 @@ describe('命令行参数 ↔ 工具的参数', () => {
     })
     assert.deepEqual(parse(['--deep', '[{"from":{"id":"x"}}]']).input, { deep: [{ from: { id: 'x' } }] })
     assert.deepEqual(parse(['--json', '{"query":"a b","radius":3}']).input, { query: 'a b', radius: 3 })
+  })
+
+  it('JSON 和长文字可以放在文件里写 @路径；短的字符串参数里 @ 就是 @', () => {
+    const files: Record<string, string> = { 'plan.json': '{"nodes":[1,2]}', 'deep.json': '[{"from":{"id":"x"}}]', 'code.txt': 'gtnh1.abc\n', 'all.json': '{"query":"from a file"}' }
+    const readFile = (file: string): string => {
+      if (!(file in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return files[file]!
+    }
+    const wide: ObjectSchema = {
+      type: 'object',
+      properties: { ...schema.properties, project: { type: 'object', properties: {}, additionalProperties: true }, text: { type: 'string', maxLength: 1_000_000 } },
+    }
+    const from = (argv: string[]) => parseArgs(wide, argv, { bot: false, readFile }).input
+    assert.deepEqual(from(['--project', '@plan.json']), { project: { nodes: [1, 2] } })
+    assert.deepEqual(from(['--project', '{"a":1}']), { project: { a: 1 } })
+    assert.deepEqual(from(['--deep', '@deep.json']), { deep: [{ from: { id: 'x' } }] })
+    assert.deepEqual(from(['--text', '@code.txt']), { text: 'gtnh1.abc\n' })
+    assert.deepEqual(from(['--json', '@all.json']), { query: 'from a file' })
+    assert.deepEqual(from(['--query', '@plan.json']), { query: '@plan.json' })
+    assert.throws(() => from(['--project', '@nope.json']), /cannot read the file nope\.json \(ENOENT\)/)
+    assert.throws(() => from(['--project', '@code.txt']), /the file code\.txt is not valid JSON/)
+    assert.throws(() => from(['--project', 'plan.json']), /--project takes JSON, or @file/)
   })
 
   it('不认得的、缺值的、写错类型的、写了两次的、多出来的：一个都不悄悄放过', () => {
@@ -254,6 +280,15 @@ describe('只读的 bridge', () => {
   })
 })
 
+/** 一个确定没人听的端口。 */
+async function closedPort(): Promise<number> {
+  const server = net.createServer()
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as net.AddressInfo
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
+
 describe('命令行', () => {
   async function setup(t: { after(fn: () => void | Promise<void>): void }, bots: string[], over: { defaultBot?: string } = {}) {
     const game = new MockBridge({ bots })
@@ -265,7 +300,17 @@ describe('命令行', () => {
       await game.stop()
       tmp.cleanup()
     })
-    const lookups = new Lookups({ requester: new ReadOnlyBridge(client), status: () => client.status(), ...over })
+    // 产线计算器：和真的一样，用到才建；分析存在这次测试的临时目录里。
+    // “递进主人的游戏”指到一个确定没人听的端口：这台机器上真开着带规划器的游戏时，测试不该去敲它的门
+    let planner: PlannerWorkspace | undefined
+    t.after(() => planner?.close())
+    const nobody = await closedPort()
+    const lookups = new Lookups({
+      requester: new ReadOnlyBridge(client),
+      status: () => client.status(),
+      planner: () => (planner ??= new PlannerWorkspace({ directory: path.join(tmp.dir, 'plans'), engine: new PlannerEngine(), gameLink: { ports: { first: nobody, last: nobody } } })),
+      ...over,
+    })
     const pictures: string[] = []
     const run = async (...argv: string[]): Promise<{ code: number; out: string }> => {
       let out = ''
@@ -281,6 +326,7 @@ describe('命令行', () => {
         },
         home: tmp.dir,
         protocolDoc: '/repo/docs/PROTOCOL.md',
+        productionManual: '/repo/brain/manuals/production.md',
       })
       return { code, out }
     }
@@ -305,7 +351,7 @@ describe('命令行', () => {
     s.game.addBot('Zed', false)
     const home = await s.run()
     assert.equal(home.code, 0)
-    assert.match(home.out, /^bin: gtnh\ndescription: "Read-only lookups for GregTech New Horizons/)
+    assert.match(home.out, /^bin: gtnh\ndescription: "Lookups and production planning for GregTech New Horizons/)
     assert.match(home.out, /\ngame: up\n/)
     assert.match(home.out, /\nbots\[2\]\{name,online,x,y,z,dim,doing\}:\n  Alu,true,.*\n  Zed,false,null,null,null,null,null\n/)
     assert.match(home.out, /\nyou: Alu\n/)
@@ -415,7 +461,7 @@ describe('命令行', () => {
     t.after(() => client.stop())
     const lookups = new Lookups({ requester: new ReadOnlyBridge(client), status: () => client.status(), packdataParts: () => ['items', 'recipes'] })
     let out = ''
-    const env = { bin: 'gtnh', lookups, write: (text: string) => void (out += text), savePicture: () => '', home: '', protocolDoc: '' }
+    const env = { bin: 'gtnh', lookups, write: (text: string) => void (out += text), savePicture: () => '', home: '', protocolDoc: '', productionManual: '' }
     assert.equal(await runCli(['status'], env), 1)
     assert.match(out, /^game: down\nreason: .*\npackdata\[2\]: items,recipes\nhelp: commands that read the pack .* still work/)
     out = ''
@@ -423,11 +469,53 @@ describe('命令行', () => {
     assert.match(out, /^error: disconnected: /)
   })
 
+  it('产线规划：describe 给能照着改的原生示例；图放在文件里 solve，存成一份新的分析；read、list 读得回来', async (t) => {
+    const s = await setup(t, ['Alu'])
+    const described = await s.run('production_plan', 'describe', '--data')
+    assert.equal(described.code, 0, described.out)
+    const example = (JSON.parse(described.out) as { exampleProject: Record<string, unknown> }).exampleProject
+    assert.deepEqual(example, NATIVE_PROJECT_EXAMPLE)
+
+    const file = path.join(s.home, 'plan.json')
+    fs.writeFileSync(file, JSON.stringify({ ...example, name: '命令行算的' }))
+    const solved = await s.run('production_plan', 'solve', '--project', `@${file}`)
+    assert.equal(solved.code, 0, solved.out)
+    const id = /^Analysis (pp_[A-Za-z0-9_-]+): /.exec(solved.out)?.[1]
+    assert.ok(id, solved.out.slice(0, 200))
+    assert.match(solved.out, /Saved a new immutable analysis/)
+    assert.equal(fs.readdirSync(path.join(s.home, 'plans')).filter((name) => name.startsWith(id)).length, 1)
+
+    const read = await s.run('production_plan', 'read', id, '--section', 'goals')
+    assert.equal(read.code, 0, read.out)
+    assert.match(read.out, /\nSection goals: /)
+    const listed = await s.run('production_plan', 'list', '--data')
+    assert.equal((JSON.parse(listed.out) as { total: number }).total, 1)
+    // 和主人游戏里的规划器互通的那两样也在：这里没有开着的游戏，offer 照实说没递成
+    const exported = JSON.parse((await s.run('production_plan', 'export', id, '--data')).out) as { record: { project: { name: string } } }
+    assert.equal(exported.record.project.name, '命令行算的')
+
+    // 没成的结果带着数据时，--data 照样给数据，退出码还是 1：没有开着的游戏，方案没递进去，方案码在数据里
+    const offered = await s.run('production_plan', 'offer', id)
+    assert.equal(offered.code, 1)
+    assert.match(offered.out, /^error: Not handed over\. /)
+    const code = await s.run('production_plan', 'offer', id, '--data')
+    assert.equal(code.code, 1)
+    assert.match((JSON.parse(code.out) as { code: string }).code, /^gtnh1\./)
+
+    const noFile = await s.run('production_plan', 'solve', '--project', `@${path.join(s.home, 'missing.json')}`)
+    assert.equal(noFile.code, 2)
+    assert.match(noFile.out, /^error: --project: cannot read the file .*missing\.json \(ENOENT\) for production_plan\n/)
+    assert.equal((await s.run('production_plan', 'solve', '--project', 'plan.json')).code, 2)
+    assert.equal((await s.run('production_plan', 'solve')).code, 1)
+  })
+
   it('技能文件：从命令的清单生成，带着这台机器上的命令；装进技能目录，再装一次不动它', async (t) => {
     const s = await setup(t, ['Alu'])
     const printed = await s.run('skill')
     assert.equal(printed.code, 0)
-    assert.equal(printed.out, renderSkill('gtnh'))
+    assert.equal(printed.out, renderSkill('gtnh', '/repo/brain/manuals/production.md'))
+    assert.match(printed.out, /## Planning a production line\n/)
+    assert.match(printed.out, /are in \/repo\/brain\/manuals\/production\.md\./)
     assert.match(printed.out, new RegExp(`^---\\nname: ${SKILL_NAME}\\ndescription: [^\\n:]+\\n---\\n`))
     assert.match(printed.out, /```sh\ngtnh <command> \[arguments\]\n```/)
     for (const lookup of LOOKUPS) assert.ok(printed.out.includes(`\`${lookup.name}`), lookup.name)

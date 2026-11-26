@@ -6,6 +6,8 @@
 // 命令行自己的两项，环境变量和 tools/local.env 里都可以写：
 //   AIPLAYER_CLI_BOT=名字      没说 --bot 时从谁那儿看
 //   AIPLAYER_CLI_PLAYER=名字   查任务书进度没说看谁时看谁的
+//   AIPLAYER_CLI_PLANS=目录    产线分析存哪儿（默认 brain/data/cli/production-plans）。指到某个大脑数据目录里的 production-plans，
+//                              那个 bot 和它的面板就看得到这里算的分析：记录是只增不改的一个个文件，两边一起写没有冲突
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,6 +21,8 @@ export interface LocalSettings {
   /** 口令文件；空串是没有。两样都没有时不连游戏。 */
   tokenFile: string
   packdataDir: string
+  /** 产线分析存在哪个目录。 */
+  plansDir: string
   bot?: string
   player?: string
 }
@@ -51,12 +55,14 @@ export function localSettings(env: NodeJS.ProcessEnv, brainRoot: string): LocalS
   const tokenFile = fromEnv.bridgeTokenFile ?? (fromEnv.bridgeToken === undefined && liveServer ? path.join(liveServer, 'config', 'aiplayer', 'bridge-token.txt') : '')
   const bot = text(env.AIPLAYER_CLI_BOT) ?? text(file.AIPLAYER_CLI_BOT)
   const player = text(env.AIPLAYER_CLI_PLAYER) ?? text(file.AIPLAYER_CLI_PLAYER)
+  const plans = text(env.AIPLAYER_CLI_PLANS) ?? text(file.AIPLAYER_CLI_PLANS)
   return {
     host: fromEnv.bridgeHost ?? '127.0.0.1',
     port: fromEnv.bridgePort ?? (Number.isInteger(livePort) && livePort > 0 && livePort <= 65535 ? livePort : DEFAULT_BRIDGE_PORT),
     token: fromEnv.bridgeToken ?? '',
     tokenFile,
     packdataDir: path.resolve(brainRoot, fromEnv.packdataDir ?? DEFAULT_PACKDATA_DIR),
+    plansDir: path.resolve(brainRoot, plans ?? path.join('data', 'cli', 'production-plans')),
     ...(bot !== undefined ? { bot } : {}),
     ...(player !== undefined ? { player } : {}),
   }

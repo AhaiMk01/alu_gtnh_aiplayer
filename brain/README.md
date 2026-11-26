@@ -216,13 +216,14 @@ AIPLAYER_DATA_DIR=/tmp/aiplayer-demo AIPLAYER_BRIDGE_PORT=25600 AIPLAYER_BRIDGE_
 
 ## 给游戏外的 agent 查（命令行 + 技能文件）
 
-`src/cli/main.ts` 是一个命令行，让游戏外的 agent（Claude Code、Codex 这类写代码或陪你规划的）直接查这个服：物品、配方、用途、材料树、多方块结构、任务书、游戏内指南，以及某个 bot 眼前的世界、背包、箱子里的库存、附近的机器。命令就是 bot 自己用的那套只查不改的工具，名字一样、结果也是同样的文字（中文物品名、id、配方编号），所以外面的 agent 和 bot 说的是同一种话。
+`src/cli/main.ts` 是一个命令行，让游戏外的 agent（Claude Code、Codex 这类写代码或陪你规划的）直接查这个服：物品、配方、用途、材料树、多方块结构、任务书、游戏内指南，以及某个 bot 眼前的世界、背包、箱子里的库存、附近的机器；也能用 bot 的那个产线计算器规划产线。命令就是 bot 自己用的那套只查不改的工具，名字一样、结果也是同样的文字（中文物品名、id、配方编号），所以外面的 agent 和 bot 说的是同一种话。
 
 ```sh
 node src/cli/main.ts                                        # 现状（游戏开着没有、谁在线、有哪些 bot）和全部命令
 node src/cli/main.ts find_item 钢板
 node src/cli/main.ts find_recipes gregtech:gt.metaitem.01/17305
 node src/cli/main.ts list_stock 铁 --radius 32 --bot Alu
+node src/cli/main.ts production_plan solve --project @plan.json   # 整张产线图放在文件里
 node src/cli/main.ts <命令> --help
 ```
 
@@ -232,12 +233,13 @@ node src/cli/main.ts <命令> --help
 
 **这台机器上游戏在哪**：环境变量（和大脑的一样：`AIPLAYER_BRIDGE_HOST`、`AIPLAYER_BRIDGE_PORT`、`AIPLAYER_BRIDGE_TOKEN_FILE` 或 `AIPLAYER_BRIDGE_TOKEN`、`AIPLAYER_PACKDATA`），没有就看 `tools/local.env`（不进 git，`tools/live` 用的也是它）里的 `AIPLAYER_LIVE_SERVER=<游戏服务器目录>`（口令在它的 `config/aiplayer/bridge-token.txt`）和 `AIPLAYER_LIVE_BRIDGE_PORT`。都没有就只有资料那一半。`AIPLAYER_CLI_BOT`、`AIPLAYER_CLI_PLAYER`（两处都可以写）是没说 `--bot`、查任务书进度没说 `--player` 时用谁。
 
-- **参数怎么写**：照工具自己的参数来，一个参数一个 `--名字`；常用的那一两个可以不写名字直接跟在命令后面。物品写成结果里印的 `id/meta`；位置写 `--at 152,60,417`；一串值用逗号；再复杂的给 JSON（`--json` 是整个参数对象）。不认得的参数直接报错并列出有哪些，不悄悄忽略。
-- **输出**：工具的结果原样印在标准输出上；命令行自己的（首页、状态、报错、提示）用 [TOON](https://toonformat.dev/) 写。`--data` 给同一个结果的 JSON，`view_area` 把图存成文件、印出路径。标准错误上平时什么都没有（`AIPLAYER_CLI_DEBUG=1` 看读了哪些资料、连接怎么回事）。退出码：0 查到了（包括“没有”），1 查不了，2 命令写错了。
+- **参数怎么写**：照工具自己的参数来，一个参数一个 `--名字`；常用的那一两个可以不写名字直接跟在命令后面。物品写成结果里印的 `id/meta`；位置写 `--at 152,60,417`；一串值用逗号；再复杂的给 JSON（`--json` 是整个参数对象），JSON 和长文字可以放在文件里写 `@路径`。不认得的参数直接报错并列出有哪些，不悄悄忽略。
+- **输出**：工具的结果原样印在标准输出上；命令行自己的（首页、状态、报错、提示）用 [TOON](https://toonformat.dev/) 写。`--data` 给同一个结果的 JSON（整份，不截；大的重定向进文件），`view_area` 把图存成文件、印出路径。标准错误上平时什么都没有（`AIPLAYER_CLI_DEBUG=1` 看读了哪些资料、连接怎么回事）。退出码：0 查到了（包括“没有”），1 查不了，2 命令写错了。
 - **谁是“you”**：工具是写给 bot 的，结果里的 you 是 bot。`--bot` 说从哪个 bot 的位置和背包看；不说时用配置的默认，没配就看服务器上的——只有一个在线就是它，好几个在线时取第一个，并在用到它的结果后面写明是谁、还有谁。
-- **只读，有两道**：命令的清单是明写的一份，每个名字都得在大脑的“只查不动”清单里；连 bridge 的那一层另外只放行只读的协议方法（`src/cli/read-only.ts`），会改东西的方法发不出去。说话、走动、点界面、开任务、领任务奖励都不在这里：要它做事，在游戏里或面板上跟 bot 说。
+- **对游戏只读，有两道**：命令的清单是明写的一份，每个名字都得在大脑的“只查不动”清单里；连 bridge 的那一层另外只放行只读的协议方法（`src/cli/read-only.ts`），会改东西的方法发不出去。说话、走动、点界面、开任务、领任务奖励都不在这里：要它做事，在游戏里或面板上跟 bot 说。
+- **产线规划（`production_plan`）**：和 bot 用的是同一个库函数，流程也一样（`find_recipes` 选配方 → `describe --refs` 拿原生数据和端口 → 自己写 `FactoryProject` → `solve` → `read` 各节），细节在 [`manuals/production.md`](manuals/production.md)。它是纸面计算，不碰游戏；每算一次存一份只增不改的分析，默认存在 `brain/data/cli/production-plans/`。把 `AIPLAYER_CLI_PLANS` 指到某个大脑数据目录里的 `production-plans`，那个 bot 和它的面板（「知识 → 产线规划」）就看得到这里算的，反过来这里也读得到它算的。`offer` 把一份分析递给这台机器上开着的游戏里的 GTNH Planner（它在聊天栏里问玩家要不要打开），`import --text @文件` 算主人在那里画的方案。
 - **`bridge <方法> '<JSON>'`**：按协议原样问一句只读的，回原始 JSON。命令的文字省掉了你要的细节时用，没有 bot 在附近的坐标也用它查；方法和字段见 `docs/PROTOCOL.md`。
-- **没有的**：某一个大脑自己的东西——记忆、活动日志、聊天记录、基地的做法、图纸草稿、产线分析——这个进程读不到，这些还在面板上看。按当前眼位的重建图（`view_area --view eyes`）也没接，别的视图有。
+- **没有的**：某一个大脑自己的东西——记忆、活动日志、聊天记录、基地的做法、图纸草稿——这个进程读不到，这些还在面板上看。按当前眼位的重建图（`view_area --view eyes`）也没接，别的视图有。
 
 ## 代码结构
 

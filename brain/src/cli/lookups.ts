@@ -1,12 +1,13 @@
 // 游戏外的 agent 能查的东西：大脑自己那套只查不改的工具（查物品、配方、任务书、指南、结构，看世界、箱子、机器、身体的状态），
 // 加上这里才有的两样：status（游戏开着没有、有哪些 bot）和 bridge（按协议原样问一句，回原始 JSON）。
+// 产线规划（production_plan）也在：它是纸面计算，不碰游戏，算出来的分析存在这个命令行自己的目录里（见 LookupOptions.planner）。
 //
 // 这些工具是写给 bot 自己用的，说明和结果里的“you”是 bot。外面的 agent 每次用 --bot 说它要从哪个 bot 的位置和背包看；
 // 不说时按配置的默认，再不然看服务器上有谁（见 view）。工具本身一行不改：这里只是给它们搭一个没有大脑的上下文。
 //
 // 清单是明写的一份，而且每个名字都得在大脑的 QUERY_TOOLS 里（test/cli.test.ts 看着）：大脑以后多一个会动身体的工具，不会悄悄到这里。
-// 没放进来的只查不改的工具，是因为它们读的是某一个大脑自己的东西（记忆、活动日志、聊天记录、基地的做法、图纸草稿、主人传的图片、
-// 产线分析），这个进程不属于任何一个大脑。
+// 没放进来的只查不改的工具，是因为它们读的是某一个大脑自己的东西（记忆、活动日志、聊天记录、基地的做法、图纸草稿、主人传的图片），
+// 这个进程不属于任何一个大脑。
 
 import { BridgeApi } from '../bridge/api.ts'
 import type { Requester } from '../bridge/api.ts'
@@ -14,12 +15,13 @@ import type { BridgeStatus } from '../bridge/client.ts'
 import { BridgeError } from '../bridge/protocol.ts'
 import type { BotListEntry, PlayerInfo, ServerInfo } from '../bridge/protocol.ts'
 import type { PackData } from '../packdata/index.ts'
+import type { PlannerWorkspace } from '../planner/workspace.ts'
 import { ALL_TOOLS, DEFAULT_RESULT_MAX_CHARS, QuestProgressCache, SurroundingsCache, programTools, runTool } from '../tools/index.ts'
 import type { Tool, ToolContext, ToolImage } from '../tools/index.ts'
 import { ToolFailure } from '../tools/types.ts'
 import { errorText } from '../util.ts'
 
-export type LookupGroup = 'pack' | 'world' | 'storage' | 'blueprints'
+export type LookupGroup = 'pack' | 'plan' | 'world' | 'storage' | 'blueprints'
 
 export interface Lookup {
   /** 命令的名字，就是大脑里那个工具的名字：结果里提到别的工具时说的也是这些名字。 */
@@ -35,6 +37,7 @@ export interface Lookup {
 
 export const LOOKUP_GROUPS: Record<LookupGroup, string> = {
   pack: 'the pack itself, from local data (works with the game stopped)',
+  plan: 'production planning: a calculation on paper that saves an analysis and builds nothing (works with the game stopped)',
   world: 'the live world as a bot sees it (needs the game running)',
   storage: 'storage and machines around a bot or a place',
   blueprints: 'blueprints (.schematic files) on the game server',
@@ -51,6 +54,7 @@ export const LOOKUPS: readonly Lookup[] = [
   { name: 'get_quest', group: 'pack', does: 'one quest in full: requirements, tasks, rewards', positional: ['id'], noBot: true },
   { name: 'list_quest_lines', group: 'pack', does: 'the quest book chapters, with a player\'s progress', noBot: true },
   { name: 'read_guide', group: 'pack', does: 'the in-game guide (the G book): its books, pages, search', noBot: true },
+  { name: 'production_plan', group: 'plan', does: 'calculate a production line: machines, flows, power, unmet goals', positional: ['action', 'id'], noBot: true },
   { name: 'get_status', group: 'world', does: 'a bot: where it is, health, inventory, current task' },
   { name: 'task_status', group: 'world', does: 'a bot\'s running task, queue and recent results' },
   { name: 'look_around', group: 'world', does: 'players, mobs, containers and terrain near a bot or a place' },
@@ -81,6 +85,10 @@ export interface LookupOptions {
   packdata?: PackData
   /** 本地资料里有哪几样（看文件在不在，不去读它们：status 不该为了报这一行把配方册读一遍）。 */
   packdataParts?: () => string[]
+  /**
+   * 产线计算器和它存分析的地方。用到才建（它要起一个计算用的线程）。不给的话 production_plan 照实说这里没配置。
+   */
+  planner?: () => PlannerWorkspace
   /** 没说 bot 时用谁。不给的话看服务器上有谁。 */
   defaultBot?: string
   /** 查任务书进度没说看谁的时候看谁的。 */
@@ -234,7 +242,7 @@ export class Lookups {
       if (!cache) this.surroundings.set(view.name, (cache = new SurroundingsCache(this.now)))
       return cache
     }
-    const { packdata, defaultPlayer } = this.opts
+    const { packdata, defaultPlayer, planner } = this.opts
     return {
       get botName(): string {
         view.used = true
@@ -250,6 +258,9 @@ export class Lookups {
       questProgress: this.questProgress,
       get surroundings(): SurroundingsCache {
         return surroundings()
+      },
+      get planner(): PlannerWorkspace | undefined {
+        return planner?.()
       },
       hooks: {},
       canSeeImages: () => true,

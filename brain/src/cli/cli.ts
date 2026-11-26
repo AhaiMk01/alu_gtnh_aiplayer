@@ -21,7 +21,7 @@ import { READ_ONLY_METHODS } from './read-only.ts'
 import { AGENT_SKILL_DIRS, installSkill, renderSkill } from './skill.ts'
 import { field, list, table } from './toon.ts'
 
-export const DESCRIPTION = 'Read-only lookups for GregTech New Horizons on this server: the pack\'s items, recipes, quests, guide and structures, and the live world as one of its bots sees it'
+export const DESCRIPTION = 'Lookups and production planning for GregTech New Horizons on this server: the pack\'s items, recipes, quests, guide and structures, the live world as one of its bots sees it, and production line calculations. Reads the game, never acts in it'
 
 export interface CliEnv {
   /** 这个命令行怎么起（agent 照着敲的那一段）。 */
@@ -34,6 +34,8 @@ export interface CliEnv {
   home: string
   /** docs/PROTOCOL.md 在哪：bridge 命令指给能读文件的 agent。 */
   protocolDoc: string
+  /** 产线规划的手册（brain/manuals/production.md）在哪：技能文件和首页指给要规划的 agent。 */
+  productionManual: string
 }
 
 const OWN_COMMANDS = ['status', 'bridge', 'skill']
@@ -94,6 +96,11 @@ async function runLookup(lookup: Lookup, argv: readonly string[], env: CliEnv): 
   }
   const max = parsed.common.maxChars ?? DEFAULT_RESULT_MAX_CHARS
   const result = await env.lookups.run(lookup.name, parsed.input, { ...(parsed.common.bot !== undefined ? { bot: parsed.common.bot } : {}), maxResultChars: max })
+  if (result.isError && parsed.common.data && result.data !== undefined) {
+    // 没成的结果也可能带着数据（算出来有目标没满足的分析、没递进游戏的方案码）：要数据就给数据，退出码照样说没成
+    env.write(`${JSON.stringify(result.data)}\n`)
+    return 1
+  }
   if (result.isError) {
     // 参数不合工具的规矩：是命令写错了，接下来该看的就是这条命令的 --help
     const usage = result.text.startsWith(`Invalid arguments for ${lookup.name}:`)
@@ -105,7 +112,10 @@ async function runLookup(lookup: Lookup, argv: readonly string[], env: CliEnv): 
       env.write(`error: ${lookup.name} has no data form\nhelp: run it without --data for the text\n`)
       return 2
     }
-    env.write(`${clip(JSON.stringify(result.data), max)}\n`)
+    // 数据是整份给的：截断的 JSON 读不了。它可能很大（一张产线图、一个盒子的全部方块），所以多半是重定向进文件再用；
+    // 调用的人自己写了 --max-chars 才截
+    const whole = JSON.stringify(result.data)
+    env.write(`${parsed.common.maxChars !== undefined ? clip(whole, max) : whole}\n`)
     return 0
   }
   const lines = [result.text]
@@ -155,7 +165,8 @@ async function home(env: CliEnv): Promise<number> {
     ...groups.map((group) => table(group, ['command', 'does'], LOOKUPS.filter((l) => l.group === group).map((l) => [l.name, l.does]))),
     list('help', [
       `Run \`${env.bin} <command> --help\` for a command's arguments and flags`,
-      'pack commands read local data and work with the game stopped; world, storage and blueprints commands need the game running',
+      'pack and plan commands work with the game stopped; world, storage and blueprints commands need the game running',
+      `Before planning a production line read ${env.productionManual}; a project too big for one line goes in a file: production_plan solve --project @plan.json`,
       'Items are written id/meta as results print them, e.g. find_recipes gregtech:gt.metaitem.01/17305',
       '"you" in results is a bot: add --bot <name> to look as another one',
       'bridge <method> \'<json>\' asks the game one read-only request in its own protocol and prints raw JSON',
@@ -265,10 +276,10 @@ function skill(argv: readonly string[], env: CliEnv): number {
     }
   }
   if (dir === undefined) {
-    env.write(renderSkill(env.bin))
+    env.write(renderSkill(env.bin, env.productionManual))
     return 0
   }
-  const outcome = installSkill(dir, env.bin)
+  const outcome = installSkill(dir, env.bin, env.productionManual)
   const file = outcome.path.replaceAll('\\', '/')
   env.write(`${field('skill', outcome.state === 'written' ? `written to ${file}` : `${file} is already up to date (no-op)`)}\n`)
   return 0

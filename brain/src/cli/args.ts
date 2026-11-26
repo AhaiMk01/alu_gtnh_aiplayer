@@ -7,9 +7,11 @@
 //   --ids a,b,c             一串简单值：逗号分开，或者重复写这个参数
 //   --items id/meta --items ore=plateSteel    一串小对象：每写一次是一个
 //   --chisel '[{…}]'        再复杂的：JSON
+//   --project @plan.json    JSON 和长文字可以放在文件里，写 @路径（整张产线图不该挤在一行命令里）
 //   物品写成 id/meta（结果里就是这么印的）时，id 和 meta 一起认。
 // 不认得的参数直接报错并列出有哪些，不悄悄忽略：悄悄忽略的话调用的人以为筛过了，其实没有。
 
+import fs from 'node:fs'
 import type { ObjectSchema, Schema } from '../tools/schema.ts'
 
 export class UsageError extends Error {
@@ -40,6 +42,8 @@ export interface ParseOptions {
   bot: boolean
   /** 这条命令会不会出图（--help 里才提 --out）。 */
   picture?: boolean
+  /** 读 @路径 指的文件；测试里换成假的。 */
+  readFile?: (file: string) => string
 }
 
 const flagName = (key: string): string => `--${key}`
@@ -50,7 +54,8 @@ export function knownFlags(schema: ObjectSchema, opts: ParseOptions): string[] {
 }
 
 const isScalar = (s: Schema): boolean => s.type === 'string' || s.type === 'integer' || s.type === 'number' || s.type === 'boolean'
-const isFlat = (s: Schema): s is ObjectSchema => s.type === 'object' && Object.values(s.properties).every(isScalar)
+/** 小对象：有几个简单值的参数（x、y、z 这类）。没有声明参数的对象是随便什么 JSON，不算。 */
+const isFlat = (s: Schema): s is ObjectSchema => s.type === 'object' && Object.keys(s.properties).length > 0 && Object.values(s.properties).every(isScalar)
 
 function scalar(schema: Schema, raw: string, what: string): unknown {
   switch (schema.type) {
@@ -70,11 +75,29 @@ function scalar(schema: Schema, raw: string, what: string): unknown {
   }
 }
 
-function json(raw: string, what: string): unknown {
+type ReadFile = (file: string) => string
+
+const readFromDisk: ReadFile = (file) => fs.readFileSync(file, 'utf8')
+
+/** 多长的字符串参数算“长文字”，可以写成 @路径 从文件里读。 */
+const LONG_TEXT = 10_000
+
+/** @路径 → 那个文件的内容；别的原样。 */
+function fromFile(raw: string, what: string, read: ReadFile): string {
+  if (!raw.startsWith('@')) return raw
+  try {
+    return read(raw.slice(1))
+  } catch (e) {
+    throw new UsageError(`${what}: cannot read the file ${raw.slice(1)} (${(e as NodeJS.ErrnoException).code ?? 'error'})`)
+  }
+}
+
+function json(given: string, what: string, read: ReadFile): unknown {
+  const raw = fromFile(given, what, read)
   try {
     return JSON.parse(raw)
   } catch {
-    throw new UsageError(`${what}: "${raw}" is not valid JSON`)
+    throw new UsageError(given.startsWith('@') ? `${what}: the file ${given.slice(1)} is not valid JSON` : `${what}: "${raw}" is not valid JSON`)
   }
 }
 
@@ -96,19 +119,24 @@ function flat(schema: ObjectSchema, raw: string, what: string): Record<string, u
 }
 
 /** 一个参数的一次出现 → 它的值。数组在这里给出这一次带来的那几个元素。 */
-function value(schema: Schema, raw: string, what: string): unknown {
+function value(schema: Schema, raw: string, what: string, read: ReadFile): unknown {
   const looksJson = raw.startsWith('[') || raw.startsWith('{')
   if (schema.type === 'array') {
-    if (raw.startsWith('[')) return json(raw, what)
+    if (raw.startsWith('[')) return json(raw, what, read)
+    if (raw.startsWith('@')) {
+      const whole = json(raw, what, read)
+      return Array.isArray(whole) ? whole : [whole]
+    }
     if (isScalar(schema.items)) return raw.split(',').map((piece) => scalar(schema.items, piece, what))
-    if (isFlat(schema.items)) return [raw.startsWith('{') ? json(raw, what) : flat(schema.items, raw, what)]
-    return [json(raw, what)]
+    if (isFlat(schema.items)) return [raw.startsWith('{') ? json(raw, what, read) : flat(schema.items, raw, what)]
+    return [json(raw, what, read)]
   }
   if (schema.type === 'object') {
-    if (looksJson) return json(raw, what)
+    if (looksJson || raw.startsWith('@')) return json(raw, what, read)
     if (isFlat(schema)) return flat(schema, raw, what)
-    throw new UsageError(`${what} takes JSON`)
+    throw new UsageError(`${what} takes JSON, or @file with the JSON in it`)
   }
+  if (schema.type === 'string' && (schema.maxLength ?? 0) >= LONG_TEXT) return fromFile(raw, what, read)
   return scalar(schema, raw, what)
 }
 
@@ -131,6 +159,7 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
   const common: CommonFlags = { help: false, data: false }
   const props = schema.properties
   const positional = [...(opts.positional ?? [])]
+  const read = opts.readFile ?? readFromDisk
   const unknown = (flag: string): UsageError => new UsageError(`unknown flag ${flag}`)
 
   for (let i = 0; i < argv.length; i++) {
@@ -146,7 +175,7 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
         put(input, 'meta', props.meta!, Number(slash[2]), 'meta')
         continue
       }
-      put(input, key, props[key]!, value(props[key]!, arg, key), key)
+      put(input, key, props[key]!, value(props[key]!, arg, key, read), key)
       continue
     }
     const eq = arg.indexOf('=')
@@ -176,7 +205,7 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
         put(input, 'meta', props.meta!, Number(slash[2]), '--meta')
         continue
       }
-      put(input, name, prop, value(prop, raw, flag), flag)
+      put(input, name, prop, value(prop, raw, flag, read), flag)
       continue
     }
     switch (name) {
@@ -201,7 +230,7 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
         common.out = next()
         break
       case 'json': {
-        const whole = json(next(), '--json')
+        const whole = json(next(), '--json', read)
         if (whole === null || typeof whole !== 'object' || Array.isArray(whole)) throw new UsageError('--json takes a JSON object: the whole input of the command')
         for (const [key, v] of Object.entries(whole)) {
           if (!(key in props)) throw unknown(`"${key}" in --json`)
@@ -221,10 +250,11 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
 
 function typeText(schema: Schema): string {
   if (schema.type === 'array') return isScalar(schema.items) ? `${typeText(schema.items)},…` : isFlat(schema.items) ? typeText(schema.items) : 'JSON array'
-  if (schema.type === 'object') return isFlat(schema) ? Object.keys(schema.properties).join(',') : 'JSON'
+  if (schema.type === 'object') return isFlat(schema) && Object.keys(schema.properties).length > 0 ? Object.keys(schema.properties).join(',') : 'JSON|@file'
   if (schema.type === 'string' && schema.enum) return schema.enum.join('|')
   if (schema.type === 'boolean') return ''
-  return schema.type === 'string' ? 'text' : 'n'
+  if (schema.type === 'string') return (schema.maxLength ?? 0) >= LONG_TEXT ? 'text|@file' : 'text'
+  return 'n'
 }
 
 /** 一条命令的 --help：它是什么、怎么写、每个参数。只讲这一条命令。 */
@@ -241,9 +271,9 @@ export function helpText(bin: string, name: string, description: string, schema:
   }
   if (opts.bot) lines.push('  --bot <name>  which bot is "you" in this call (default: see the home view)')
   if (opts.picture) lines.push('  --out <file>  where to save the picture (default: a new file in the temp folder; its path is printed)')
-  lines.push('  --data  print the result as JSON data instead of text (not every command has data)')
+  lines.push('  --data  print the result as JSON data instead of text, whole (it can be large: redirect it to a file); not every command has data')
   lines.push('  --max-chars <n>  cut the result at n characters instead of 20000')
-  lines.push('  --json <object>  the whole input as one JSON object, for values the flags cannot express')
+  lines.push('  --json <object|@file>  the whole input as one JSON object, for values the flags cannot express')
   if ('id' in schema.properties && 'meta' in schema.properties) lines.push('', 'An item can be written id/meta in one piece, as results print it: gregtech:gt.metaitem.01/17305')
   return lines.join('\n')
 }
