@@ -40,6 +40,10 @@ GTNH 2.9.0（Minecraft 1.7.10）服务器里的 AI 玩家。它是一个真的�
 
 身体通过本机的一个 TCP 接口（Bridge）接收指令，大脑也是这样用它的。想用自己的程序或 agent 控制身体，看 [docs/PROTOCOL.md](docs/PROTOCOL.md)。`tools/bridge.py` 是一个只用 Python 标准库的最小客户端。
 
+## 让游戏外的 agent 查资料
+
+游戏外的 agent（Claude Code、Codex 这类）也能查同一套东西：大脑目录里带一个只读的 MCP 服务，给的是 bot 自己用的那些查询工具（物品、配方、任务书、指南、结构，和某个 bot 眼前的世界与库存），不能让 bot 做任何事。接法见 [brain/README](brain/README.md#给游戏外的-agent-查mcp)。
+
 ## 参与开发
 
 编译、测试和提 PR 的规矩在 [AGENTS.md](AGENTS.md)。设计文档：[整体架构](docs/ARCHITECTURE.md)、[两条线](docs/TALK_WORK.md)、[大脑规格](docs/BRAIN_SPEC.md)、[通信协议](docs/PROTOCOL.md)、[本地资料](docs/PACKDATA.md)、[我们自己的部署方式](docs/DEPLOY.md)。
