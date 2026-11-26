@@ -29,6 +29,16 @@ const PACKDATA_FILES = {
   carving: 'carving.jsonl',
 }
 
+/** 本地资料导出自哪个整合包（meta.json 里任务书那一项记的包名）。读不到就是不知道。 */
+function packSource(dir: string): string | undefined {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as { quests?: { source?: unknown } }
+    return typeof meta.quests?.source === 'string' ? meta.quests.source : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** agent 照着敲的那一段。路径里有空格才加引号。 */
 function binText(file: string): string {
   return /\s/.test(file) ? `node "${file}"` : `node ${file}`
@@ -64,6 +74,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     status: () => client.status(),
     packdata,
     planner: () => (planner ??= new PlannerWorkspace({ directory: settings.plansDir, packdata, engine: new PlannerEngine() })),
+    packSource: () => packSource(settings.packdataDir),
     packdataParts: () => Object.entries(PACKDATA_FILES).filter(([, file]) => fs.existsSync(path.join(settings.packdataDir, file))).map(([part]) => part),
     ...(settings.bot !== undefined ? { defaultBot: settings.bot } : {}),
     ...(settings.player !== undefined ? { defaultPlayer: settings.player } : {}),

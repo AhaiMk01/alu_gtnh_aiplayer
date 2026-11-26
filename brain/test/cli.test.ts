@@ -11,7 +11,7 @@ import { runCli } from '../src/cli/cli.ts'
 import { localSettings, readLocalEnv } from '../src/cli/local.ts'
 import { LOOKUPS, Lookups } from '../src/cli/lookups.ts'
 import { CHANGING_METHODS, READ_ONLY_METHODS, ReadOnlyBridge } from '../src/cli/read-only.ts'
-import { SKILL_NAME, renderSkill } from '../src/cli/skill.ts'
+import { SKILL_NAME, SOURCES_FILE, renderSkill } from '../src/cli/skill.ts'
 import { cell, field, list, table } from '../src/cli/toon.ts'
 import { VERSION } from '../src/cli/version.ts'
 import { lazyPackData, loadPackData } from '../src/packdata/index.ts'
@@ -526,7 +526,16 @@ describe('命令行', () => {
     assert.ok(first.out.startsWith('skill: '), first.out)
     assert.match(first.out, /written to /)
     assert.equal(fs.readFileSync(file, 'utf8'), printed.out)
+    // 这台服务器以外的资料在哪、怎么读：原样跟着装进去，SKILL.md 里有一句指过去
+    const sources = path.join(s.home, '.claude', 'skills', SKILL_NAME, 'SOURCES.md')
+    assert.equal(fs.readFileSync(sources, 'utf8'), fs.readFileSync(SOURCES_FILE, 'utf8'))
+    assert.match(printed.out, /read `SOURCES\.md` beside this file first/)
+    assert.match(fs.readFileSync(sources, 'utf8'), /^# GTNH sources outside this server\n/)
     assert.match((await s.run('skill', '--agent', 'claude')).out, /already up to date \(no-op\)/)
+    // 少了哪一个再装一次都补上
+    fs.rmSync(sources)
+    assert.match((await s.run('skill', '--agent', 'claude')).out, /written to /)
+    assert.ok(fs.existsSync(sources))
     const elsewhere = path.join(s.home, 'other')
     await s.run('skill', '--install', elsewhere)
     assert.ok(fs.existsSync(path.join(elsewhere, SKILL_NAME, 'SKILL.md')))

@@ -1,6 +1,10 @@
 // 技能文件（SKILL.md）：告诉一个 agent 有这个命令行、什么时候该用、怎么起头。
 // 内容从命令的清单（lookups.ts）生成，不另抄一份；每个参数怎么写不在这里，agent 用到时看 `--help`（那是从工具自己的 schema 来的）。
 // 命令的绝对路径是这台机器上的，所以文件不进 git：`skill --install` 生成到 agent 的技能目录里。
+//
+// 技能目录里还有一份 SOURCES.md（就是这个目录下的 sources.md，原样复制）：这台服务器以外的资料在哪、怎么读——官方维基、
+// 各模组的源码仓库和更新日志、社区攻略。那些不做成命令：它们是网页，agent 用自己的浏览器工具（patchright-cli）去读，
+// 这份文件告诉它去哪、网址怎么写、每个站有什么坑。SKILL.md 里只留一句指过去的话，用到才读。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,6 +12,9 @@ import { LOOKUPS, LOOKUP_GROUPS } from './lookups.ts'
 import type { LookupGroup } from './lookups.ts'
 
 export const SKILL_NAME = 'gtnh'
+
+/** 这台服务器以外的资料在哪、怎么读（装进技能目录时叫 SOURCES.md）。 */
+export const SOURCES_FILE = path.join(import.meta.dirname, 'sources.md')
 
 /** 认得的几个 agent 的技能目录（相对用户的家目录）。别的 agent 用 --install <目录>。 */
 export const AGENT_SKILL_DIRS: Record<string, string> = {
@@ -37,7 +44,7 @@ export function renderSkill(bin: string, manual: string): string {
   return [
     '---',
     `name: ${SKILL_NAME}`,
-    "description: Looks up GregTech New Horizons facts on the user's own server with the gtnh CLI. Use for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, for what is in the user's base right now (a bot's inventory, stored items, machines, blocks), and to calculate a production line (machine counts, flows, power).",
+    "description: Looks up GregTech New Horizons facts on the user's own server with the gtnh CLI. Use for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, for what is in the user's base right now (a bot's inventory, stored items, machines, blocks), to calculate a production line (machine counts, flows, power), and to research how a GTNH mechanic works, what a version changed or how players build something (wiki, changelogs, community guides).",
     '---',
     '',
     '# gtnh',
@@ -73,6 +80,10 @@ export function renderSkill(bin: string, manual: string): string {
     '',
     `The project format, its units and its traps are in ${manual}. It is written for the bots: where it calls production_plan with {action, …}, run the command with the same names as flags.`,
     '',
+    '## Beyond this server',
+    '',
+    'The commands say what this pack contains. For how a mechanic works, what a version changed, or how players build and order things, read `SOURCES.md` beside this file first: the official wiki, the mod repositories and changelogs, and the community sites (Reddit, MC百科, 贴吧, B站), with the address forms that work and how to read each with `patchright-cli`. Numbers found there are checked against these commands before they reach the user.',
+    '',
     '## Reading and writing arguments',
     '',
     '- Items carry the Chinese name the game shows and are written `id/meta`. Pass that form back as it is printed.',
@@ -86,18 +97,26 @@ export function renderSkill(bin: string, manual: string): string {
 
 export type InstallOutcome = { path: string; state: 'written' | 'unchanged' }
 
-/** 写到 <技能目录>/gtnh/SKILL.md。内容一样就不动它。 */
+/** 写到 <技能目录>/gtnh/：SKILL.md 和 SOURCES.md。内容都一样就不动它们。 */
 export function installSkill(skillsDir: string, bin: string, manual: string): InstallOutcome {
-  const file = path.join(skillsDir, SKILL_NAME, 'SKILL.md')
-  const content = renderSkill(bin, manual)
-  let existing: string | undefined
-  try {
-    existing = fs.readFileSync(file, 'utf8')
-  } catch {
-    existing = undefined
+  const dir = path.join(skillsDir, SKILL_NAME)
+  const files: [string, string][] = [
+    ['SKILL.md', renderSkill(bin, manual)],
+    ['SOURCES.md', fs.readFileSync(SOURCES_FILE, 'utf8')],
+  ]
+  let changed = false
+  for (const [name, content] of files) {
+    const file = path.join(dir, name)
+    let existing: string | undefined
+    try {
+      existing = fs.readFileSync(file, 'utf8')
+    } catch {
+      existing = undefined
+    }
+    if (existing === content) continue
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, content)
+    changed = true
   }
-  if (existing === content) return { path: file, state: 'unchanged' }
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, content)
-  return { path: file, state: 'written' }
+  return { path: path.join(dir, 'SKILL.md'), state: changed ? 'written' : 'unchanged' }
 }

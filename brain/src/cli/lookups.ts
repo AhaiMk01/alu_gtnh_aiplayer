@@ -85,6 +85,8 @@ export interface LookupOptions {
   packdata?: PackData
   /** 本地资料里有哪几样（看文件在不在，不去读它们：status 不该为了报这一行把配方册读一遍）。 */
   packdataParts?: () => string[]
+  /** 本地资料是从哪个整合包导出的（packdata 的 meta.json 里记的包名，里面有版本号）。 */
+  packSource?: () => string | undefined
   /**
    * 产线计算器和它存分析的地方。用到才建（它要起一个计算用的线程）。不给的话 production_plan 照实说这里没配置。
    */
@@ -119,6 +121,8 @@ export interface GameState {
   youConfigured: boolean
   /** 本地资料里读得到的那几样。 */
   packdata: string[]
+  /** 本地资料导出自哪个整合包（带版本号）；不知道时没有。外面的攻略是给哪一版写的，拿它来对。 */
+  pack?: string
 }
 
 /** 这次调用里的“you”。 */
@@ -177,13 +181,15 @@ export class Lookups {
 
   async state(): Promise<GameState> {
     const packdata = this.opts.packdataParts?.() ?? []
+    const pack = this.opts.packSource?.()
+    const known = { packdata, ...(pack !== undefined ? { pack } : {}) }
     const youConfigured = this.opts.defaultBot !== undefined
     let info: ServerInfo
     let bots: BotListEntry[]
     try {
       ;[info, bots] = await Promise.all([this.bridge.serverInfo(), this.bots()])
     } catch (e) {
-      return { down: errorText(e), address: this.opts.status().address, players: [], bots: [], youConfigured, packdata }
+      return { down: errorText(e), address: this.opts.status().address, players: [], bots: [], youConfigured, ...known }
     }
     const status = this.opts.status()
     const view = await this.view(undefined)
@@ -196,7 +202,7 @@ export class Lookups {
       bots,
       ...(view.error ? {} : { you: view.name }),
       youConfigured,
-      packdata,
+      ...known,
     }
   }
 

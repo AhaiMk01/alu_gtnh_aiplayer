@@ -1,0 +1,65 @@
+# GTNH sources outside this server
+
+Where to look when the question is how a mechanic works, what a version changed, or how players build something. The `gtnh` commands answer what this server's pack contains; these sources explain it.
+
+## Trust, highest first
+
+1. **This server's data** (`gtnh` commands): exact for the pack version the user runs. `gtnh status` prints it as `pack`. Its in-game guide explains mechanics too, in Chinese, and its `changelog` book is the release notes with a chapter per new system (crops, new multiblocks, AE2 changes): search it first with `gtnh read_guide --query <word>`.
+2. **The official wiki**: maintained by the pack's team, written for the current release.
+3. **Source repositories and changelogs**: the final word on a mechanic, and the only place for exact formulas.
+4. **Community guides**: the best source for how people actually build a line and in what order, and often written for another version.
+
+Every recipe, voltage, amount and structure taken from tiers 2 to 4 is checked with `gtnh find_recipes`, `gtnh find_structure` or `gtnh read_guide` before it reaches the user. A number this server's data does not hold (a crop stat formula, a drop chance) is passed on with its source and the words "not checked here". When a source disagrees with this server's data, the server's data is right for this user; say which version the source was written for.
+
+## Reading a page with a browser
+
+The community sites and the mod wikis refuse plain HTTP clients. Read them through a real browser with `patchright-cli`, in a session of its own, from a scratch folder (it leaves snapshot files in `.patchright-cli/` under the working directory):
+
+```sh
+patchright-cli -s=gtnh open --background "<url>"     # first page: starts the browser without taking focus
+patchright-cli -s=gtnh goto "<url>"                  # every later page
+patchright-cli -s=gtnh wait 4000                     # search pages fill in after they load
+patchright-cli -s=gtnh --raw title                   # tells a real page from a human check
+patchright-cli -s=gtnh --raw eval "document.body.innerText" | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8'))"
+patchright-cli -s=gtnh close                         # when the research is done
+```
+
+Quote every URL. The `eval … | node` line is the page as a reader sees it; `text body` also prints scripts and styles, and `text "<selector>"` waits 30 seconds when the selector matches nothing. Page text runs to tens of thousands of characters: cut it with `head -c 6000` or read one part.
+
+**A human check or a login wall ends that site for this session.** Loading it again makes it worse (Reddit goes from a check to a block). Stop, use the other sources, and tell the user that the site can be opened to them once: `patchright-cli -s=gtnh open "<url>"` shows the window, they pass the check or sign in there, and the `gtnh` session keeps that for later visits.
+
+## The official wiki
+
+`https://wiki.gtnewhorizons.com` (the old `gtnh.miraheze.org` address redirects here). English, about 650 articles. It answers plain `curl`, which is quicker than the browser.
+
+- Search: `https://wiki.gtnewhorizons.com/w/api.php?action=query&list=search&srsearch=<words>&format=json`. Every word must occur, so search one or two words.
+- A page's sections: `https://wiki.gtnewhorizons.com/w/api.php?action=parse&page=<Title>&prop=tocdata&format=json`. Each has an `index`.
+- One section as wikitext, tables included: `https://wiki.gtnewhorizons.com/w/index.php?title=<Title>&action=raw&section=<index>`. Without `&section` it is the whole page, which for the large ones is 60,000 characters and more.
+- Pages worth knowing: `CropsNH` (breeding and propagation, each crop stat, nutrients, tools, "Notable Crops by Power Tier", the crop list, Crop Manager against Industrial Farm), `Industrial Farm`, `Version 2.9.0` and the other `Version <n>` pages, `Changelog`, and pages for the multiblocks and the tiers. A wiki page describes the current release unless it says otherwise.
+
+## Source repositories and changelogs
+
+The pack's mods live in the GitHub organisation `GTNewHorizons`: `GT5-Unofficial` (GregTech and its multiblocks), `CropsNH`, `NewHorizonsCoreMod` (the pack's own recipes and quests), `EnderIO`, `Railcraft`, `Applied-Energistics-2-Unofficial`, `NotEnoughItems`, `StructureLib`, `GuideNH`, and `GT-New-Horizons-Modpack` for the pack itself. Chinese localisation: `Kiwi233/Translation-of-GTNH` and `GTNewHorizons/GTNH-Translations`.
+
+- **Changelogs** are in `GTNewHorizons/DreamAssemblerXXL` under `releases/changelogs/`, one file per pair of versions, named `changelog from <a> to <b>.md`. The folder is listed at `https://github.com/GTNewHorizons/DreamAssemblerXXL/tree/master/releases/changelogs`. A file is a download, not a page: fetch it with `curl -L "https://raw.githubusercontent.com/GTNewHorizons/DreamAssemblerXXL/master/releases/changelogs/changelog%20from%20<a>%20to%20<b>.md"` into a file and search that. A major release's file is over a megabyte. Inside, each mod has a heading `# Updated - <Mod> - <old> --> <new>` followed by its merged pull requests, so search for the mod's heading.
+- **Code**: GitHub's code search shows nothing to a signed-out browser. Use `gh search code --repo GTNewHorizons/<repo> <word>`, or clone the repository and search it. Mechanics are in the Java sources and the config and JSON files beside them; `CropsNH` has no separate documentation.
+- Thaumcraft and Extra Utilities are closed source: their mechanics come from the wikis below.
+
+## Mechanics of the base mods
+
+These describe the original mods. The pack changes recipes and often numbers, so take the mechanism from here and the numbers from this server.
+
+- Feed The Beast wiki, for EnderIO, Railcraft, Extra Utilities and most 1.7.10 mods: `https://ftbwiki.org/<Page_Title>` and `https://ftb.fandom.com/wiki/<Page_Title>`.
+- Thaumcraft 4: `https://thaumcraft-4.fandom.com/wiki/<Page_Title>`.
+- GregTech itself is covered by the official wiki above; older GregTech 5 pages elsewhere describe a mod the pack has since rewritten.
+
+## Community guides and discussion
+
+How each behaved for a signed-out browser when this was written. They change; `title` tells you what you got.
+
+- **B站** reads without signing in. `https://search.bilibili.com/all?keyword=<词>` lists videos, `https://search.bilibili.com/article?keyword=<词>` written columns; wait 4 seconds before reading. A video gives only its title, date and uploader: enough to learn that a guide exists and which version it covers, not what it says.
+- **MC百科** reads without signing in. The pack's page is `https://www.mcmod.cn/modpack/1.html`. Search `https://search.mcmod.cn/s?key=<词>&filter=4` for tutorials (`filter=0` everything, `filter=1` mods, `filter=2` modpacks). It matches the key as one phrase, so search one word (`GTNH`) and read the titles; two words find nothing.
+- **百度贴吧** gtnh吧 (`https://tieba.baidu.com/f?kw=gtnh`, search inside it with `https://tieba.baidu.com/f/search/res?ie=utf-8&kw=gtnh&qw=<词>`) opens for the first visit or two, then shows a slider puzzle (`百度安全验证`).
+- **Reddit** `r/GTNH` (`https://www.reddit.com/r/GTNH/search/?q=<words>&restrict_sr=1`) usually shows "Prove your humanity" and then blocks the network; its `.json` addresses and `old.reddit.com` are closed to signed-out visitors. If the environment has a dedicated Reddit reader (a skill or a command line of its own), use that instead of the browser.
+
+Search the Chinese sites with the Chinese names the game shows (`gtnh find_item` gives them) plus `GTNH` or `格雷科技新视野`. A post that names its pack version is worth more than one that does not. When no community source could be read, say so and answer from tiers 1 to 3: the wiki's tier pages and "Notable … by Power Tier" sections carry much of the same advice.
