@@ -54,7 +54,7 @@ export interface PlannerRecordSummaryView {
   externalInputs: unknown[]
   forcedFlows: unknown[]
   assumptions: unknown[]
-  /** Per machine node: load, integer build count, power. The numbers a plan is asked for first. */
+  /** Per machine node: load, integer build count, power, and `label` (which machine, making what). The numbers a plan is asked for first. */
   machines: unknown[]
   issues: unknown[]
   totalEuT?: unknown
@@ -70,9 +70,30 @@ function object(value: unknown): Record<string, unknown> {
 }
 function array(value: unknown): unknown[] { return Array.isArray(value) ? value : [] }
 
+/**
+ * What each machine node is, for a reader who has the summary and not the drawing: its machine and what its recipe gives.
+ * Read from the calculated project, so for an imported plan the words are that plan's own; they are a label, cut short, one line.
+ */
+function nodeLabels(record: PlannerRecord): Map<string, string> {
+  const project = object(record.preparedProject ?? record.project)
+  const recipes = new Map(array(project.recipes).map((recipe) => [object(recipe).id, object(recipe)]))
+  const labels = new Map<string, string>()
+  for (const raw of array(project.nodes)) {
+    const node = object(raw)
+    const recipe = recipes.get(node.recipeId)
+    if (typeof node.id !== 'string' || !recipe) continue
+    const machine = typeof node.machineHandlerId === 'string' ? node.machineHandlerId : recipe.machineType
+    const gives = array(recipe.outputs).map((output) => object(output).displayName ?? object(output).id).filter((name) => typeof name === 'string')
+    const label = `${typeof machine === 'string' ? machine : 'machine'}${gives.length ? ` making ${gives.slice(0, 3).join(' + ')}${gives.length > 3 ? ' + …' : ''}` : ''}`
+    labels.set(node.id, label.replace(/\s+/g, ' ').slice(0, 120))
+  }
+  return labels
+}
+
 /** Safety-critical facts are repeated in every read, even if the requested page is empty. */
 export function plannerRecordSummary(record: PlannerRecord): PlannerRecordSummaryView {
   const explanation = object(record.explanation)
+  const labels = nodeLabels(record)
   return {
     id: record.id, createdAt: record.createdAt, outcome: record.outcome,
     status: typeof explanation.status === 'string' ? explanation.status : record.outcome,
@@ -80,7 +101,10 @@ export function plannerRecordSummary(record: PlannerRecord): PlannerRecordSummar
     unmetGoals: array(explanation.goals).filter((goal) => object(goal).met !== true),
     shortfalls: array(explanation.shortfalls), externalInputs: array(explanation.externalInputs),
     forcedFlows: array(explanation.forcedFlows), assumptions: array(explanation.assumptions),
-    machines: array(explanation.machines),
+    machines: array(explanation.machines).map((machine) => {
+      const label = labels.get(object(machine).nodeId as string)
+      return label === undefined ? machine : { ...object(machine), label }
+    }),
     issues: array(explanation.issues).length ? array(explanation.issues) : record.issues,
     ...(explanation.totalEuT !== undefined ? { totalEuT: explanation.totalEuT } : {}),
     ...(explanation.averageEuT !== undefined ? { averageEuT: explanation.averageEuT } : {}),

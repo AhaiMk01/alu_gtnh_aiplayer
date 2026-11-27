@@ -495,7 +495,8 @@ test('the summary names each machine node with its build count, and says when a 
   const d = ((await s.run({ action: 'describe', refs: [0] })).data as { recipes: DescribedRecipe[] }).recipes[0]
   const solved = await s.run({ action: 'solve', project: oneRecipeProject(d) })
   // Fixture fact: 56 ticks for one plate at 24 EU/t, 1/s wanted: 2.8 machines, 3 built, 67.2 EU/t.
-  assert.match(solved.content, /\nMachines: 1 node\(s\)\.\n- bender: build 3 \(load 2\.8\) at LV, 67\.2 EU\/t average\n/)
+  // The node id is the drawer's own word; the line also says which machine it is and what it makes.
+  assert.match(solved.content, /\nMachines: 1 node\(s\)\.\n- bender \(bending-machine making Steel Plate\): build 3 \(load 2\.8\) at LV, 67\.2 EU\/t average\n/)
   assert.doesNotMatch(solved.content, /TIER_RAISED/)
 
   // A single-block machine set below what its recipe needs is not invalid to the native calculation: it runs the node
