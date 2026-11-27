@@ -42,7 +42,7 @@ function machineLines(machines: unknown[]): string[] {
     const tier = sections[0]?.power?.tier
     const load = typeof m.fractionalMachines === 'number' ? Math.round(m.fractionalMachines * 1000) / 1000 : m.fractionalMachines
     const euT = typeof m.euT === 'number' ? Math.round(m.euT * 100) / 100 : m.euT
-    return `- ${String(m.nodeId)}: build ${String(m.buildMachines)} (load ${String(load)})${typeof tier === 'string' ? ` at ${tier}` : ''}, ${String(euT)} EU/t average${m.capacityExceeded === true ? ', CAPACITY EXCEEDED' : ''}`
+    return `- ${String(m.nodeId)}${typeof m.label === 'string' ? ` (${m.label})` : ''}: build ${String(m.buildMachines)} (load ${String(load)})${typeof tier === 'string' ? ` at ${tier}` : ''}, ${String(euT)} EU/t average${m.capacityExceeded === true ? ', CAPACITY EXCEEDED' : ''}`
   })
   return [`Machines: ${machines.length} node(s).`, ...shown, ...(machines.length > shown.length ? [`${machines.length - shown.length} further node(s): read section "machines".`] : [])]
 }
