@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Prepare brain runtime dependencies and verify the bundled Claude CLI offline before switching a release.
+set -euo pipefail
+
+dir=${1:?usage: tools/brain-deps <brain_dir> <node>}
+node=${2:?usage: tools/brain-deps <brain_dir> <node>}
+[[ -x $node ]] || { printf 'error: node not found at %s (set AIPLAYER_NODE)\n' "$node" >&2; exit 1; }
+
+cd "$dir"
+export PATH="$(dirname "$node"):$PATH"
+deps=$("$node" -p "Object.keys(require('./package.json').dependencies ?? {}).length")
+if (( deps > 0 )); then
+    npm ci --omit=dev --include=optional --no-audit --no-fund
+fi
+if [[ -f src/llm/claude-workers.ts ]]; then
+    "$node" --input-type=module <<'EOF'
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const pkg = '@anthropic-ai/claude-agent-sdk'
+const entry = createRequire(resolve('package.json')).resolve(pkg)
+const { query } = await import(pathToFileURL(entry).href)
+if (typeof query !== 'function') throw new Error(`${pkg} does not export query`)
+const musl = process.platform === 'linux' && process.report?.getReport?.()?.header?.glibcVersionRuntime === undefined
+const suffixes = process.platform === 'linux'
+  ? (musl ? [`linux-${process.arch}-musl`, `linux-${process.arch}`] : [`linux-${process.arch}`, `linux-${process.arch}-musl`])
+  : [`${process.platform}-${process.arch}`]
+const ext = process.platform === 'win32' ? '.exe' : ''
+const req = createRequire(entry)
+let bin
+for (const suffix of suffixes) {
+  try { bin = req.resolve(`${pkg}-${suffix}/claude${ext}`); break } catch {}
+}
+if (!bin) throw new Error(`Missing native Claude CLI binary for ${process.platform}-${process.arch}`)
+execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 15_000 })
+EOF
+fi

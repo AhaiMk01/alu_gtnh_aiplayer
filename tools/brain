@@ -33,6 +33,12 @@ pid() { systemctl --user show -p MainPID --value "$UNIT" 2>/dev/null || true; }
 deployed() { [[ -f $RUN/VERSION ]] && cat "$RUN/VERSION" || true; }
 describe() { git -C "$ROOT" log -1 --format='%h %s' "$1" 2>/dev/null | cut -c1-110; }
 
+CLEAN=
+cleanup() {
+    [[ -n $CLEAN ]] || return 0
+    rm -rf "$CLEAN"
+}
+
 start() {
     [[ -f $RUN/src/main.ts ]] || die "nothing is deployed yet: tools/brain deploy"
     [[ -x $NODE ]] || die "node not found at $NODE (set AIPLAYER_NODE)"
@@ -76,14 +82,19 @@ stop() {
 deploy() {
     local commit tmp
     commit=$(git -C "$ROOT" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no such commit: ${1:-HEAD}"
+    [[ -x $NODE ]] || die "node not found at $NODE (set AIPLAYER_NODE)"
     mkdir -p "$ROOT/.run"
     tmp=$(mktemp -d "$ROOT/.run/brain.XXXXXX")
+    CLEAN=$tmp; trap cleanup EXIT
     git -C "$ROOT" archive "$commit" brain | tar -x -C "$tmp"
+    [[ -f $tmp/brain/src/main.ts ]] || die "${1:-HEAD} has no brain/src/main.ts"
+    bash "$ROOT/tools/brain-deps" "$tmp/brain" "$NODE"
     printf '%s\n' "$commit" >"$tmp/brain/VERSION"
     stop >/dev/null
     rm -rf "$RUN"
     mv "$tmp/brain" "$RUN"
     rmdir "$tmp"
+    CLEAN=
     start
 }
 
