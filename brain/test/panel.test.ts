@@ -14,7 +14,7 @@ import type { ItemIcons } from '../src/packdata/icons.ts'
 import { ItemTable, StructureBook, TooltipTable, loadPackData } from '../src/packdata/index.ts'
 import type { GuideBook, PackData, TextureAtlas } from '../src/packdata/index.ts'
 import { PanelLive } from '../src/panel/live.ts'
-import { PanelServer } from '../src/panel/server.ts'
+import { PanelServer, type PanelDeps } from '../src/panel/server.ts'
 import { PlannerEngine } from '../src/planner/engine.ts'
 import { NATIVE_PROJECT_EXAMPLE } from '../src/planner/model.ts'
 import { PlannerWorkspace } from '../src/planner/workspace.ts'
@@ -43,7 +43,7 @@ const FULL_KEY = 'sk-live-ABCDEFGHIJKLMNOP-9876'
  * lines：给了就接上真的两条线（agent-harness 的 makeAgent 造的：真的 Lines、两份历史、假的游戏和假的模型），
  * 不给就是只记下收到什么的桩。
  */
-async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { textures?: TextureAtlas; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
+async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { testConnection?: PanelDeps['testConnection']; textures?: TextureAtlas; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
   const tmp = opts.dir ?? (opts.lines ? { dir: opts.lines.dir, cleanup: opts.lines.cleanup } : tmpDir())
   const config = new ConfigStore(tmp.dir, overridesFromEnv(env))
   const game = opts.lines?.game ?? new FakeGame()
@@ -94,10 +94,10 @@ async function setup(t: { after(fn: () => void | Promise<void>): void }, env: No
       },
     },
     reminders: { list: () => [], remove: () => false },
-    testConnection: async (p): Promise<TestConnectionResult> => {
+    testConnection: opts.testConnection ?? (async (p): Promise<TestConnectionResult> => {
       tested.push(p)
       return { ok: true, durationMs: 12, model: p.model, reply: 'pong' }
-    },
+    }),
     listModels: async (p) => {
       asked.push(p)
       return remote.result
@@ -391,6 +391,30 @@ describe('面板：API key 只写不读', () => {
     assert.equal(s.tested[0]!.model, 'gpt-draft')
     // 测试草稿不会改动已保存的配置
     assert.equal(s.config.activeProvider()?.model, 'gpt-x')
+  })
+
+  it('浏览器断开测试连接的请求时，取消正在等待的模型调用', async (t) => {
+    let observed: AbortSignal | undefined
+    const finish = Promise.withResolvers<TestConnectionResult>()
+    const s = await setup(t, {}, { testConnection: (_provider, signal) => {
+      observed = signal
+      return finish.promise
+    } })
+    await s.login()
+    const cancel = new AbortController()
+    const request = fetch(`${s.origin}/api/providers/test`, {
+      method: 'POST', signal: cancel.signal, body: JSON.stringify(PROVIDER),
+      headers: { origin: s.origin, cookie: s.cookie(), 'content-type': 'application/json' },
+    })
+    try {
+      const signal = await waitFor('model probe started', () => observed)
+      assert.equal(signal.aborted, false)
+      cancel.abort()
+      await assert.rejects(request, { name: 'AbortError' })
+      await waitFor('model probe cancelled', () => signal.aborted)
+    } finally {
+      finish.resolve({ ok: false, durationMs: 0 })
+    }
   })
 
   it('像 key 一样敏感的自定义请求头也只显示掩码，原样交回时不会被掩码覆盖', async (t) => {

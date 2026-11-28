@@ -4,6 +4,7 @@ set -euo pipefail
 
 dir=${1:?usage: tools/brain-deps <brain_dir> <node>}
 node=${2:?usage: tools/brain-deps <brain_dir> <node>}
+node=$(realpath -ms -- "$node")
 [[ -x $node ]] || { printf 'error: node not found at %s (set AIPLAYER_NODE)\n' "$node" >&2; exit 1; }
 
 cd "$dir"
