@@ -80,7 +80,7 @@ stop() {
 
 # Puts brain/ as it is at a commit (HEAD when none is given) in place of the running copy, and restarts.
 deploy() {
-    local commit tmp
+    local commit tmp claude
     commit=$(git -C "$ROOT" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no such commit: ${1:-HEAD}"
     [[ -x $NODE ]] || die "node not found at $NODE (set AIPLAYER_NODE)"
     mkdir -p "$ROOT/.run"
@@ -88,7 +88,9 @@ deploy() {
     CLEAN=$tmp; trap cleanup EXIT
     git -C "$ROOT" archive "$commit" brain | tar -x -C "$tmp"
     [[ -f $tmp/brain/src/main.ts ]] || die "${1:-HEAD} has no brain/src/main.ts"
-    bash "$ROOT/tools/brain-deps" "$tmp/brain" "$NODE"
+    # The Claude SDK only when this instance's settings have a Claude subscription (or AIPLAYER_CLAUDE_SDK=yes).
+    claude=$(bash "$ROOT/tools/brain-deps" claude "$tmp/brain" "$NODE" "$DATA/config.json")
+    bash "$ROOT/tools/brain-deps" install "$tmp/brain" "$NODE" "$claude"
     printf '%s\n' "$commit" >"$tmp/brain/VERSION"
     stop >/dev/null
     rm -rf "$RUN"

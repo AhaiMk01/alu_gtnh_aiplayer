@@ -74,7 +74,13 @@ export class ClaudeWorkers {
     prompt: string; images: ImageAttachment[]; schema: Record<string, unknown>; env: NodeJS.ProcessEnv
   }) {
     const { cwd, model, id, lifetime, signal } = opts
-    const { query } = await import('@anthropic-ai/claude-agent-sdk')
+    const { query } = await import('@anthropic-ai/claude-agent-sdk').catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
+          error.message.includes("'@anthropic-ai/claude-agent-sdk'")) {
+        throw new LlmError('bad_request', '当前版本缺少 Claude Agent SDK。请用 AIPLAYER_CLAUDE_SDK=yes 重新部署，或在源码的 brain/ 目录运行 npm ci --omit=dev --include=optional。', { cause: error })
+      }
+      throw error
+    })
     signal.throwIfAborted()
     const cached = id ? this.idle.get(id) : undefined
     if (id && !cached && lifetime === 'process') throw new LlmError('bad_request', 'Claude helper session not found')
