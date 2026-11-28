@@ -4,6 +4,7 @@
 import { anthropicMessages } from './anthropic-messages.ts'
 import { LlmError } from './errors.ts'
 import { openaiChat } from './openai-chat.ts'
+import { subscription } from './subscription.ts'
 import { withRetry } from './retry.ts'
 import type { RetryOptions } from './retry.ts'
 import type { LlmErrorKind } from './errors.ts'
@@ -13,6 +14,8 @@ import { errorText } from '../util.ts'
 export const ADAPTERS = {
   'openai-chat': openaiChat,
   'anthropic-messages': anthropicMessages,
+  'codex-subscription': subscription('codex'),
+  'claude-subscription': subscription('claude'),
 } satisfies Record<string, Adapter>
 
 export type ProviderKind = keyof typeof ADAPTERS
@@ -66,6 +69,7 @@ export async function listRemoteModels(config: ProviderConfig, opts: { fetch?: t
 }
 
 export interface CreateClientOptions {
+  dataDir?: string
   /** 每次成功调用后收到用量，由上层记账。 */
   onUsage?: (record: UsageRecord) => void
   /** 重试参数；传 false 关掉重试（测试连接时用）。 */
@@ -79,8 +83,9 @@ export function createClient(config: ProviderConfig, opts: CreateClientOptions =
     throw new LlmError('bad_request', `unknown provider kind: ${String(config.kind)}`)
   }
   const adapter: Adapter = ADAPTERS[config.kind]
-  const raw = adapter.create(config, opts.fetch ? { fetch: opts.fetch } : {})
+  const raw = adapter.create(config, { fetch: opts.fetch, dataDir: opts.dataDir })
   const metered: LlmClient = {
+    close: () => raw.close?.(),
     async generate(req: GenerateRequest) {
       const started = performance.now()
       const result = await raw.generate(req)

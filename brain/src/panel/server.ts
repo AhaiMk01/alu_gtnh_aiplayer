@@ -239,7 +239,7 @@ export function mergeProvider(input: unknown, existing: StoredProvider | undefin
   } catch (e) {
     throw new HttpError(400, 'bad_request', errorText(e))
   }
-  if (existing && (keepsSecret || keepsHeaderSecret) && !sameHost(existing.baseUrl, clean.baseUrl)) {
+  if (existing && !clean.kind.endsWith('-subscription') && (keepsSecret || keepsHeaderSecret) && !sameHost(existing.baseUrl, clean.baseUrl)) {
     throw new HttpError(400, 'key_required', '服务地址换了主机，请重新填写 API key（和打了码的请求头）')
   }
   return clean

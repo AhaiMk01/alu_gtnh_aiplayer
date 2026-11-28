@@ -164,14 +164,22 @@ function providerForm(provider) {
   let readOptions = () => ({})
   const renderOptions = () => {
     const adapter = adapters.find((a) => a.kind === kind.value)
+    const local = kind.value.endsWith('-subscription')
+    baseUrl.required = !local
+    for (const control of [baseUrl, apiKey, headers]) {
+      control.disabled = local
+      control.parentElement.hidden = local
+    }
+    loginHint.hidden = !local
     baseUrl.placeholder = adapter ? `例如 ${adapter.baseUrlExample}` : ''
     readOptions = optionFields(optionsBox, kind.value, 'provider', kind.value === p.kind ? p.options : undefined)
   }
   kind.addEventListener('change', renderOptions)
-  renderOptions()
+  const loginHint = h('p', { class: 'hint', text: '用运行 brain 的账号登录相应 CLI。模型名填 default 或具体型号。' })
 
   const collect = () => {
     const out = { kind: kind.value, label: label.value.trim(), baseUrl: baseUrl.value.trim(), apiKey: apiKey.value, options: readOptions() } // key 留空 = 不修改
+    if (kind.value.endsWith('-subscription')) return { ...out, baseUrl: '', apiKey: '' }
     const eh = parseJsonField(headers.value, '额外请求头')
     if (eh) out.extraHeaders = eh
     return out
@@ -204,6 +212,7 @@ function providerForm(provider) {
       { class: 'fields' },
       field('接口类型', kind),
       field('显示名', label),
+      loginHint,
       h('div', { class: 'field-wide' }, h('label', { for: 'pf-url', text: '服务地址' }), baseUrl),
       field('API key', apiKey, '只写不读：保存后这里只显示掩码。'),
       first ? first.node : null,
@@ -213,11 +222,13 @@ function providerForm(provider) {
     ...(isNew ? [h('p', { class: 'hint', text: '输出上限、温度、思考相关的参数是跟着模型走的：添加以后在模型上设。' })] : []),
     h('div', { class: 'row' }, saveBtn, cancelBtn),
   )
+  renderOptions()
   return form
 }
 
 /** 一个模型的表单：模型名，和跟着这个模型走的设置。 */
 function modelForm(provider, model, isNew) {
+  const local = provider.kind.endsWith('-subscription')
   const m = model ?? { name: '', label: '', options: {} }
   const form = h('form', { class: 'stack' })
   const name = modelNameField('mf2-name', m.name, () => ({ id: provider.id }))
@@ -263,8 +274,8 @@ function modelForm(provider, model, isNew) {
       { class: 'fields' },
       name.node,
       field('显示名', label, '同一个模型想存两份不同的设置（比如开不开思考）来对比，就靠它区分。'),
-      field('输出上限（token）', maxOut),
-      field('温度', temp),
+      local ? null : field('输出上限（token）', maxOut),
+      local ? null : field('温度', temp),
       field('超时（秒）', timeout, '想得久的模型给长一点。'),
       h(
         'div',
@@ -273,7 +284,7 @@ function modelForm(provider, model, isNew) {
         h('p', { class: 'hint', text: '开着：它要看的图（世界和草稿的简图、你传的图片）会真的发给它。关着：只给它文字说明。图比文字费得多；模型其实不收图的话，“测试连接”会报出来。' }),
       ),
       optionsBox,
-      h(
+      local ? null : h(
         'div',
         { class: 'field-wide' },
         h('label', { for: 'mf2-body', text: '额外请求参数（JSON 对象，浅合并进请求体，可留空）' }),
@@ -432,8 +443,10 @@ function renderModels() {
       { class: 'card' },
       h('div', { class: 'provider-head' }, h('span', { class: 'name', text: p.label }), badge(kindLabel(p.kind)), h('span', { class: 'spacer' }), editBtn, delBtn),
       kv([
-        ['服务地址', h('span', { class: 'mono', text: p.baseUrl })],
-        ['API key', p.apiKeySet ? h('span', { class: 'mono', text: `已设置 ${p.apiKeyMasked}` }) : h('span', { class: 'error', text: '没设置' })],
+        ...(p.kind.endsWith('-subscription') ? [['登录方式', kindLabel(p.kind)]] : [
+          ['服务地址', h('span', { class: 'mono', text: p.baseUrl })],
+          ['API key', p.apiKeySet ? h('span', { class: 'mono', text: `已设置 ${p.apiKeyMasked}` }) : h('span', { class: 'error', text: '没设置' })],
+        ]),
       ]),
       h('div', { class: 'row models-head' }, h('h3', { class: 'spacer', text: `模型（${p.models.length}）` }), addModelBtn),
       p.models.length === 0 && !adding ? h('p', { class: 'muted', text: '这个服务商下面还没有模型。' }) : h('ul', { class: 'plain' }, p.models.map((m) => modelRow(p, m))),
