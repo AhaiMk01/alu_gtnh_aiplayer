@@ -415,7 +415,9 @@ async function main(): Promise<void> {
     reminders,
     runs: runLogs,
     // 测试连接也花 token，一样记账
-    testConnection: (provider) => testConnection(provider, { dataDir, signal: panelRequests.signal, onUsage: (record) => usage.add(record.usage) }),
+    testConnection: (provider, signal) => testConnection(provider, {
+      dataDir, signal: AbortSignal.any([panelRequests.signal, signal]), onUsage: (record) => usage.add(record.usage),
+    }),
     listModels: (provider) => listRemoteModels(provider),
   })
   const want = config.panelAddress()

@@ -126,7 +126,7 @@ class CodexServer {
     lines.once('close', () => this.stop(new Error('Codex app-server 输出流已关闭')))
     this.ready = this.initialize(cwd).catch(error => {
       this.stop(error)
-      throw error
+      throw this.lifetime.signal.reason
     })
   }
 
@@ -135,7 +135,7 @@ class CodexServer {
     this.child.stdin.write(JSON.stringify(frame) + '\n')
   }
 
-  private async request(method: string, params: object) {
+  private async request(method: string, params: object, owner?: AbortController) {
     const id = ++this.nextId
     const result = Promise.withResolvers<unknown>()
     this.pending.set(id, result)
@@ -144,9 +144,10 @@ class CodexServer {
       return await untilAborted(result.promise, AbortSignal.timeout(30_000))
     } catch (error) {
       if (error instanceof DOMException && error.name === 'TimeoutError') {
-        // A late thread/start or turn/start could otherwise keep running without a consumer.
+        // Only the caller exceeded its RPC deadline. Peers can retry the transport loss.
         const timeout = new LlmError('timeout', `Codex RPC ${method} 超时`, { cause: error })
-        this.stop(timeout)
+        owner?.abort(timeout)
+        this.stop(new LlmError('server', `Codex app-server 因 ${method} 超时而关闭`, { cause: timeout }))
         throw timeout
       }
       throw error
@@ -180,7 +181,12 @@ class CodexServer {
   private unload(id: string) {
     clearTimeout(this.idle.get(id))
     this.idle.delete(id)
-    void this.request('thread/unsubscribe', { threadId: id }).catch(() => {})
+    this.sendCleanup('thread/unsubscribe', { threadId: id })
+  }
+
+  private sendCleanup(method: 'thread/unsubscribe' | 'turn/interrupt', params: object) {
+    // Cleanup needs a JSON-RPC id, but no caller waits for its acknowledgement.
+    if (!this.lifetime.signal.aborted) this.send({ id: ++this.nextId, method, params })
   }
 
   discard(id: string) {
@@ -188,7 +194,8 @@ class CodexServer {
   }
 
   async turn(opts: TurnOptions) {
-    const signal = AbortSignal.any([opts.signal, this.lifetime.signal])
+    const owner = new AbortController()
+    const signal = AbortSignal.any([opts.signal, owner.signal, this.lifetime.signal])
     const config = await untilAborted(this.ready, signal)
     signal.throwIfAborted()
     let id = opts.id
@@ -201,14 +208,18 @@ class CodexServer {
       const common = { modelProvider: 'openai', model: opts.model === 'default' ? undefined : opts.model, cwd: opts.cwd,
         sandbox: 'read-only', approvalPolicy: 'never', config }
       const opening = id
-        ? this.request('thread/resume', { ...common, threadId: id, excludeTurns: true })
-        : this.request('thread/start', { ...common, environments: [], ephemeral: opts.lifetime !== 'history' })
+        ? this.request('thread/resume', { ...common, threadId: id, excludeTurns: true }, owner)
+        : this.request('thread/start', { ...common, environments: [], ephemeral: opts.lifetime !== 'history' }, owner)
       const opened = await untilAborted(opening.then(result => {
         if (!isRecord(result) || !isRecord(result.thread) || typeof result.thread.id !== 'string') throw new Error('Codex 未返回会话 ID')
+        if (id && id !== result.thread.id) {
+          const other = result.thread.id
+          if (!this.idle.has(other) && !this.notifications.listenerCount(other)) this.unload(other)
+          throw new Error('Codex 恢复了其他会话')
+        }
         if (signal.aborted) this.unload(result.thread.id)
         return result.thread.id
       }), signal)
-      if (id && id !== opened) throw new Error('Codex 恢复了其他会话')
       id = opened
     }
 
@@ -219,14 +230,14 @@ class CodexServer {
     let completed = false
     let turnId: string | undefined
     const interrupt = () => {
-      if (turnId) void this.request('turn/interrupt', { threadId, turnId }).catch(() => {})
+      if (turnId) this.sendCleanup('turn/interrupt', { threadId, turnId })
     }
     signal.addEventListener('abort', interrupt, { once: true })
     try {
       signal.throwIfAborted()
       const input = [{ type: 'text', text: opts.prompt, text_elements: [] }, ...opts.images.map(i =>
         ({ type: 'image', url: `data:${i.mediaType};base64,${i.data}` }))]
-      const started = this.request('turn/start', { threadId, input, environments: [], outputSchema: opts.schema }).then(result => {
+      const started = this.request('turn/start', { threadId, input, environments: [], outputSchema: opts.schema }, owner).then(result => {
         if (!isRecord(result) || !isRecord(result.turn) || typeof result.turn.id !== 'string') throw new Error('Codex 未返回决策 ID')
         turnId = result.turn.id
         if (signal.aborted) interrupt()
@@ -301,7 +312,7 @@ export class CodexClient {
       }
       return await server.turn(opts)
     } catch (error) {
-      server.lifetime.signal.throwIfAborted()
+      if (!(error instanceof LlmError)) server.lifetime.signal.throwIfAborted()
       throw error
     } finally {
       server.release()
