@@ -6,6 +6,7 @@ import { classifySubscriptionError, LlmError } from './errors.ts'
 interface Worker {
   query: Query
   input: PassThrough
+  idleId?: string
   timer?: NodeJS.Timeout
 }
 
@@ -42,6 +43,8 @@ export function claudeResultError(event: FailedResult, assistantError?: SDKAssis
 export class ClaudeWorkers {
   private readonly idle = new Map<string, Worker>()
   private readonly workers = new Set<Worker>()
+  // Each line owns one client. Helpers share that client but have independent sessions.
+  private lineWorker?: Worker
   private retired = false
 
   discard(id: string) {
@@ -60,6 +63,7 @@ export class ClaudeWorkers {
 
   private stop(worker: Worker) {
     if (!this.workers.delete(worker)) return
+    if (this.lineWorker === worker) this.lineWorker = undefined
     clearTimeout(worker.timer)
     worker.input.end()
     worker.query.close()
@@ -76,11 +80,16 @@ export class ClaudeWorkers {
     if (id && !cached && lifetime === 'process') throw new LlmError('bad_request', 'Claude helper session not found')
     if (id) this.idle.delete(id)
     const input = cached?.input ?? new PassThrough({ objectMode: true })
-    const worker = cached ?? { input, query: query({ prompt: input, options: {
+    const worker: Worker = cached ?? { input, query: query({ prompt: input, options: {
       cwd, env: opts.env, resume: id, model: model === 'default' ? undefined : model,
       persistSession: lifetime === 'history', settingSources: [], strictMcpConfig: true, tools: [], permissionMode: 'dontAsk',
       extraArgs: { 'disable-slash-commands': null }, outputFormat: { type: 'json_schema', schema: opts.schema },
     } }) }
+    worker.idleId = undefined
+    if (lifetime === 'history') {
+      if (this.lineWorker?.idleId) this.discard(this.lineWorker.idleId)
+      this.lineWorker = worker
+    }
     clearTimeout(worker.timer)
     this.workers.add(worker)
     const cancel = () => this.stop(worker)
@@ -118,11 +127,12 @@ export class ClaudeWorkers {
         const reply = { id: event.session_id, value: event.structured_output, usage: {
           inputTokens: u.input_tokens + read + write, outputTokens: u.output_tokens, cacheReadTokens: read, cacheWriteTokens: write,
         } }
-        if (lifetime === 'singleTurn' || this.retired) this.stop(worker)
+        if (lifetime === 'singleTurn' || this.retired || (lifetime === 'history' && this.lineWorker !== worker)) this.stop(worker)
         else {
           const oldest = this.idle.keys().next()
           if (this.idle.size >= 4 && !oldest.done) this.discard(oldest.value)
           this.idle.set(event.session_id, worker)
+          worker.idleId = event.session_id
           worker.timer = setTimeout(() => this.discard(event.session_id), 30 * 60_000).unref()
         }
         return reply
