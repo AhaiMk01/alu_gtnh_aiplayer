@@ -22,6 +22,7 @@ test('overload and temporary transport failures enter backoff, exhausted subscri
     [claudeResultError({ subtype: 'success', result: 'API Error: 529 overloaded' }), 'overloaded'],
     [claudeResultError({ subtype: 'success', result: 'Request failed', api_error_status: 503 }), 'overloaded'],
     [claudeResultError({ subtype: 'error_during_execution', errors: [] }, 'overloaded'), 'overloaded'],
+    [claudeResultError({ subtype: 'error_during_execution', terminal_reason: 'api_error', errors: [] }), 'server'],
     [codexRpcError({ message: 'Unavailable', codexErrorInfo: 'serverOverloaded' }), 'overloaded'],
     [codexRpcError({ message: 'Disconnected', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } } }), 'network'],
     [codexRpcError({ message: 'Throttled', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 429 } } }), 'rate_limit'],
@@ -31,6 +32,7 @@ test('overload and temporary transport failures enter backoff, exhausted subscri
   }
   for (const [error, kind] of [
     [claudeResultError({ subtype: 'success', result: 'Usage limit reached', api_error_status: 429 }), 'rate_limit'],
+    [claudeResultError({ subtype: 'success', terminal_reason: 'api_error', result: 'Invalid model', api_error_status: 400 }), 'bad_request'],
     [codexRpcError({ message: 'No more requests', codexErrorInfo: 'usageLimitExceeded' }), 'rate_limit'],
     [codexRpcError({ message: 'Invalid config', code: -32602 }), 'bad_request'],
   ] as const) {

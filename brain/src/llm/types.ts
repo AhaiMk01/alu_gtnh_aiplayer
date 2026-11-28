@@ -99,6 +99,8 @@ export interface Usage {
 export type StopReason = 'end' | 'tool_use' | 'max_tokens' | 'other'
 
 export interface GenerateResult {
+  /** Release this helper's idle session when the helper finishes or replaces its history. */
+  releaseSession?(): void
   message: AssistantMessage
   stopReason: StopReason
   usage: Usage
