@@ -129,8 +129,8 @@ export class ClaudeWorkers {
       }
     } catch (error) {
       this.stop(worker)
-      if (error instanceof Error && !(error instanceof LlmError) &&
-          /Claude Code process (?:exited|terminated)|Cannot write to terminated process|ProcessTransport is not ready for writing|Failed to write to process stdin|\b(?:EPIPE|ECONNRESET)\b/i.test(error.message)) {
+      if (!signal.aborted && error instanceof Error && !(error instanceof LlmError) &&
+          /Claude Code process (?:exited|terminated)|Query closed before (?:response received|initialize was sent|spawn)|Cannot write to terminated process|ProcessTransport is not ready for writing|Failed to write to process stdin|\b(?:EPIPE|ECONNRESET)\b/i.test(error.message)) {
         throw new LlmError('server', error.message, { cause: error })
       }
       throw error
