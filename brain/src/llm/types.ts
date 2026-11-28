@@ -60,7 +60,8 @@ export type UserPart = TextPart | ToolResultPart | ImagePart
 export type AssistantPart = TextPart | ToolCallPart | OpaquePart
 
 export type UserMessage = { role: 'user'; content: UserPart[] }
-export type AssistantMessage = { role: 'assistant'; content: AssistantPart[] }
+export interface CliSession { id: string; revision: string; hash: string }
+export type AssistantMessage = { role: 'assistant'; content: AssistantPart[]; cliSession?: CliSession }
 export type Message = UserMessage | AssistantMessage
 
 export interface ToolSpec {
@@ -71,6 +72,8 @@ export interface ToolSpec {
 }
 
 export interface GenerateRequest {
+  /** A standalone connection probe or summarization job has no conversation to resume. */
+  singleTurn?: boolean
   system: string
   messages: Message[]
   tools: ToolSpec[]
@@ -103,6 +106,7 @@ export interface GenerateResult {
 }
 
 export interface LlmClient {
+  close?(): void
   generate(req: GenerateRequest): Promise<GenerateResult>
 }
 
@@ -158,6 +162,7 @@ export interface RemoteModel {
 }
 
 export interface AdapterDeps {
+  dataDir?: string
   /** 可替换的 fetch，默认用内置的。 */
   fetch?: typeof fetch
 }

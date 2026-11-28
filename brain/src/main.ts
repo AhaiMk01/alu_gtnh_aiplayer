@@ -205,10 +205,11 @@ async function main(): Promise<void> {
     const provider = config.lineProvider(line)
     const fingerprint = JSON.stringify(provider ?? null)
     if (fingerprint === llms[line].fingerprint) return false
+    llms[line].client?.close?.()
     llms[line].fingerprint = fingerprint
     try {
       // 用量记在同一本账上：每日 token 上限是两条线合计的
-      llms[line].client = provider ? createClient(provider, { onUsage: (record) => usage.add(record.usage) }) : undefined
+      llms[line].client = provider ? createClient(provider, { dataDir, onUsage: (record) => usage.add(record.usage) }) : undefined
     } catch (e) {
       llms[line].client = undefined
       info(`[llm] ${line === 'talk' ? '对话线' : '干活线'}选的服务商配置用不了：${errorText(e)}`)
@@ -223,9 +224,10 @@ async function main(): Promise<void> {
     const provider = config.helperProvider()
     const fingerprint = JSON.stringify(provider ?? null)
     if (fingerprint === helperLlm.fingerprint) return
+    helperLlm.client?.close?.()
     helperLlm.fingerprint = fingerprint
     try {
-      helperLlm.client = provider ? createClient(provider, { onUsage: (record) => usage.add(record.usage) }) : undefined
+      helperLlm.client = provider ? createClient(provider, { dataDir, onUsage: (record) => usage.add(record.usage) }) : undefined
     } catch (e) {
       helperLlm.client = undefined
       info(`[llm] 子思维选的服务商配置用不了（先用对话线的）：${errorText(e)}`)
@@ -450,6 +452,8 @@ async function main(): Promise<void> {
     void (async () => {
       reminders.stop()
       await Promise.all([agent.stop(), planner.close(), firstPerson.close()])
+      for (const line of Object.values(llms)) line.client?.close?.()
+      helperLlm.client?.close?.()
       bridgeClient.stop()
       await panel.close()
       resumeFile.flush()

@@ -412,6 +412,19 @@ describe('面板：API key 只写不读', () => {
     assert.equal((await s.call('PUT', `/api/providers/${id}`, { ...PROVIDER, apiKey: '', baseUrl: 'https://api.example.com/openai/v1' })).status, 200)
   })
 
+  it('Codex 订阅可以不填服务地址和 key，面板测试使用所选模型', async (t) => {
+    const s = await setup(t)
+    await s.login()
+    const created = await s.call('POST', '/api/providers', { kind: 'codex-subscription', model: 'default' })
+    assert.equal(created.status, 200)
+    assert.equal(created.json.provider.apiKeySet, false)
+    const { id, models } = created.json.provider
+    const tested = await s.call('POST', '/api/providers/test', { id, modelId: models[0].id })
+    assert.equal(tested.status, 200)
+    assert.equal(s.tested[0]?.kind, 'codex-subscription')
+    assert.equal(s.tested[0]?.model, 'default')
+  })
+
   it('测试连接用的是已保存的 key，结果里不带 key', async (t) => {
     const s = await setup(t)
     await s.login()
@@ -447,7 +460,7 @@ describe('面板：API key 只写不读', () => {
     assert.equal(afterDelete.json.providers.length, 1)
     assert.equal(s.config.get().activeProviderId, a)
     // 接口类型下拉框的内容来自适配器注册表
-    assert.deepEqual(afterDelete.json.adapters.map((x: { kind: string }) => x.kind), ['openai-chat', 'anthropic-messages'])
+    assert.deepEqual(afterDelete.json.adapters.map((x: { kind: string }) => x.kind), ['openai-chat', 'anthropic-messages', 'codex-subscription', 'claude-subscription'])
   })
 
   it('不合法的服务商配置被拒绝并说明原因', async (t) => {
