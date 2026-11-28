@@ -254,7 +254,7 @@ describe('子思维：只查不改', () => {
 })
 
 describe('子思维：怎么结束', () => {
-  it('到了步数上限：再给它一次不能调工具的机会写交回的话（toolChoice none，消息末尾写明），交回的事件里写着到了上限', async (t) => {
+  it('到了步数上限：再给它一步写交回的话（工具清单照旧发，调了不执行，消息末尾写明），交回的事件里写着到了上限', async (t) => {
     const h = setup(t, { helperSteps: 3 })
     h.helper!.enqueue(
       reply('钢锭在主仓库', [{ name: 'get_status' }]),
@@ -266,7 +266,7 @@ describe('子思维：怎么结束', () => {
     await waitFor('the talk line was woken', () => h.talk.requests.length === 1)
     await h.agent.whenIdle()
     assert.equal(h.helper!.requests.length, 4)
-    assert.deepEqual(h.helper!.requests.map((r) => r.toolChoice), [undefined, undefined, undefined, 'none'])
+    assert.deepEqual(h.helper!.requests[3]!.tools.map((x) => x.name), h.helper!.requests[0]!.tools.map((x) => x.name))
     assert.match(h.helper!.lastUserText(3), /\n\[系统\] 到了 3 步的上限，这一步调不了工具了（调了也不会执行）。这一步写的话会原样交回给对话线：到现在为止查到的、想到的，和还没查完的。$/)
     const seen = h.talk.lastUserText(0)
     assert.match(seen, /你派出去的子思维 h1 到了步数上限（4 步，\d+ 秒）。到了每个子思维 3 步的上限；这段是它在上限时、不能再调工具的那一步写的。它在这一步还要调 1 个工具，没有执行。\n/)
