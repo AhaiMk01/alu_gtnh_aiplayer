@@ -1,12 +1,41 @@
 import { PassThrough } from 'node:stream'
-import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { Query, SDKAssistantMessage, SDKResultError, SDKResultSuccess, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ImageAttachment } from './types.ts'
-import { LlmError } from './errors.ts'
+import { classifySubscriptionError, LlmError } from './errors.ts'
 
 interface Worker {
   query: Query
   input: PassThrough
   timer?: NodeJS.Timeout
+}
+
+type FailedResult = Pick<SDKResultSuccess, 'subtype' | 'terminal_reason' | 'result' | 'api_error_status'>
+  | Pick<SDKResultError, 'subtype' | 'terminal_reason' | 'errors'>
+
+export function claudeResultError(event: FailedResult, assistantError?: SDKAssistantMessage['error']) {
+  const detail = event.subtype === 'success' ? event.result : event.errors.join('\n')
+  const message = detail || event.terminal_reason || event.subtype
+  switch (event.terminal_reason) {
+    case 'blocking_limit':
+    case 'rapid_refill_breaker':
+    case 'prompt_too_long': return new LlmError('context_length', message)
+  }
+  if (assistantError === 'billing_error') {
+    return new LlmError('rate_limit', message, { retryable: false })
+  }
+  const error = classifySubscriptionError(message, event.subtype === 'success' ? event.api_error_status : undefined)
+  if (error.kind !== 'bad_request') return error
+  switch (assistantError) {
+    case 'authentication_failed':
+    case 'oauth_org_not_allowed':
+    case 'account_on_hold':
+    case 'verification_required':
+    case 'cloud_credential_error': return new LlmError('auth', message)
+    case 'overloaded': return new LlmError('overloaded', message)
+    case 'rate_limit': return new LlmError('rate_limit', message)
+    case 'server_error': return new LlmError('server', message)
+    default: return error
+  }
 }
 
 export class ClaudeWorkers {
@@ -62,14 +91,15 @@ export class ClaudeWorkers {
         }))] },
       }
       worker.input.write(message)
+      let assistantError: SDKAssistantMessage['error']
       // A for-await loop would close the Query iterator when returning the first result.
       for (;;) {
         const { value: event, done } = await worker.query.next()
         if (done) throw new LlmError('server', 'Claude 会话在返回结果前退出')
+        if (event.type === 'assistant' && event.parent_tool_use_id === null) assistantError = event.error
         if (event.type !== 'result') continue
         if (event.subtype !== 'success' || event.is_error) {
-          const detail = event.subtype === 'success' ? event.result : event.errors.join('\n')
-          throw new LlmError(/usage limit|quota exceeded|rate limit/i.test(detail) ? 'rate_limit' : 'bad_request', detail || event.subtype, { retryable: false })
+          throw claudeResultError(event, assistantError)
         }
         if (id && event.session_id !== id) throw new LlmError('bad_request', 'Claude 恢复了其他会话')
         if (singleTurn || this.retired) this.stop(worker)

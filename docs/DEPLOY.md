@@ -83,7 +83,7 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
 
 本地配方只在启动时加载。替换packdata后必须重启脑；规划器发现文件身份变了会报 `PACKDATA_RELOAD_REQUIRED`，不能只重新describe就把旧索引认证成新资料。计算模型的固定版本与本服实际机器仍是两层，结果不能代替现场验收。
 
-**Claude 订阅**使用官方 TypeScript Agent SDK。在实际运行的 brain 发布目录（包含 `package-lock.json`）执行 `npm ci --omit=dev`，并使用运行服务的用户登录 Claude。手动安装的依赖需要随每个新发布目录安装；源码部署在 `brain/` 安装即可。
+**Claude 订阅**使用官方 TypeScript Agent SDK。用运行服务的系统账号登录 Claude。`tools/live deploy` 按发布版本的 `package-lock.json` 安装运行依赖，验证 SDK 可以加载后才切换版本。直接从源码运行时，在 `brain/` 执行 `npm ci --omit=dev --include=optional`。
 
 **第一人称看图（`view_area {view:"eyes"}`）是可选运行能力。** 身体需要包含只读 `bot.snapshot`，大脑机器需要Chrome/Chromium及本地 `packdata/textures/atlas.{json,png}`；不需要Minecraft客户端或主人开着网页。可用 `AIPLAYER_VIEW_CHROME=/path/to/chrome` 指定程序，否则探测常见安装位置。缺依赖不影响大脑启动和其他工具，只有该模式报不可用；不会自动安装软件。
 
