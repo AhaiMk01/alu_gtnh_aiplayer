@@ -83,7 +83,9 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
 
 本地配方只在启动时加载。替换packdata后必须重启脑；规划器发现文件身份变了会报 `PACKDATA_RELOAD_REQUIRED`，不能只重新describe就把旧索引认证成新资料。计算模型的固定版本与本服实际机器仍是两层，结果不能代替现场验收。
 
-**Claude 订阅**使用官方 TypeScript Agent SDK。用运行服务的系统账号登录 Claude。`tools/live deploy` 按发布版本的 `package-lock.json` 安装运行依赖，验证 SDK 可以加载后才切换版本。直接从源码运行时，在 `brain/` 执行 `npm ci --omit=dev --include=optional`。
+**订阅模型（Claude / ChatGPT）部署说明：**
+- **Claude 订阅**使用官方 TypeScript Agent SDK。用运行服务的系统账号登录 Claude。`tools/live deploy` 与 `tools/brain deploy` 在目标提交声明运行依赖时，都会按发布版本的 `package-lock.json` 执行 `npm ci --omit=dev --include=optional` 安装生产与可选依赖，并在切换版本前离线校验 SDK 可加载且当前平台自带的原生 `claude` 程序可运行（`--version`，不调用在线服务）；部署不含运行依赖的旧提交时自动跳过。直接从源码运行时，在 `brain/` 执行 `npm ci --omit=dev --include=optional`。
+- **ChatGPT（Codex）订阅**用运行服务的系统账号执行 `codex login` 并选择 ChatGPT 登录。systemd 服务默认 `PATH` 只包含 Node 所在 `bin` 目录和系统目录；若 `codex` 安装在其他目录（如 `~/.local/bin`、`~/.cargo/bin`），在 `service.env` 中设置 `PATH=...` 覆盖（手写 `aiplayer-brain.service` 时在 unit 中添加 `Environment=PATH=...`）。
 
 **第一人称看图（`view_area {view:"eyes"}`）是可选运行能力。** 身体需要包含只读 `bot.snapshot`，大脑机器需要Chrome/Chromium及本地 `packdata/textures/atlas.{json,png}`；不需要Minecraft客户端或主人开着网页。可用 `AIPLAYER_VIEW_CHROME=/path/to/chrome` 指定程序，否则探测常见安装位置。缺依赖不影响大脑启动和其他工具，只有该模式报不可用；不会自动安装软件。
 

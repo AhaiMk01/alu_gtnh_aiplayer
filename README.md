@@ -18,7 +18,7 @@ GTNH（GT New Horizons，Minecraft 1.7.10）服务器里的 AI 玩家：一个�
 
 - 一台 GTNH 2.9.0 的服务器（你有权装 mod、能重启）。别的版本没试过。
 - 跑大脑的机器：Node 24（TypeScript 由 Node 直接执行）。产线计算引擎和 HiGHS WASM 随代码发布，不需另装 npm 运行包、Java sidecar 或游戏客户端；和游戏服务器同一台最省事。
-- 模型可以用 OpenAI 或 Anthropic 兼容 API，也可以用本机的 ChatGPT 或 Claude 订阅。用运行 `brain` 的系统用户登录相应 CLI（`codex login` 选 ChatGPT，或 `claude auth login` 选 Claude 账号）。Claude 后端需在 `brain/` 运行 `npm ci --omit=dev` 安装官方 TypeScript Agent SDK。在面板「设置 → 模型」添加对应的订阅接口，模型名填 `default` 或具体型号，测试连接后分配给对话线或干活线。
+- 模型可以用 OpenAI 或 Anthropic 兼容 API，也可以用本机的 ChatGPT 或 Claude 订阅。用运行 `brain` 的系统用户登录相应 CLI（`codex login` 选 ChatGPT，或 `claude auth login` 选 Claude 账号）。Claude 后端需在 `brain/` 运行 `npm ci --omit=dev --include=optional` 安装官方 TypeScript Agent SDK 及平台原生程序（`tools/live deploy` 和 `tools/brain deploy` 会自动安装并离线验证）。在面板「设置 → 模型」添加对应的订阅接口，模型名填 `default` 或具体型号，测试连接后分配给对话线或干活线。
 - 订阅模式下，对话线、干活线和每个子任务各自续用自己的 CLI 会话。工具返回、新聊天和新的游戏状态都以增量发送。会话 ID 随游戏历史保存，重启后也可续接。清空历史、压缩改写上下文、更换模型，或上次调用中断导致进度无法确认时，会从大脑保存的历史重新建立会话。身体执行已排队动作期间无需调用模型。
 - 一份 GTNH 的客户端整合包：物品、配方、任务书、指南这些资料是从你自己的客户端里导出来的（[docs/PACKDATA.md](docs/PACKDATA.md)），仓库里不带。
 - `tools/` 下的开发脚本是给 Linux 写的（测试服和大脑各是一个 systemd 用户服务）。
