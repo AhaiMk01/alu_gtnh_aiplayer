@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
 import { EventEmitter, on } from 'node:events'
+import { existsSync } from 'node:fs'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isRecord } from '../util.ts'
-import { LlmError } from './errors.ts'
+import { classifySubscriptionError, LlmError } from './errors.ts'
 import type { ImageAttachment, Usage } from './types.ts'
 
 interface TurnOptions {
@@ -19,9 +21,45 @@ interface TurnOptions {
 
 const servers = new Map<string, CodexServer>()
 
-function rpcError(error: unknown) {
+export function codexCommand(env: NodeJS.ProcessEnv, cwd = process.cwd()): [string, ...string[]] {
+  if (process.platform !== 'win32') return ['codex']
+  const pathKey = Object.keys(env).sort().find(key => key.toUpperCase() === 'PATH')
+  for (const entry of (pathKey ? env[pathKey] ?? '' : '').split(delimiter).filter(Boolean)) {
+    const dir = resolve(cwd, entry.replace(/^"(.*)"$/, '$1'))
+    const exe = join(dir, 'codex.exe')
+    if (existsSync(exe)) return [exe]
+    if (!existsSync(join(dir, 'codex.cmd'))) continue
+    const modules = basename(dir).toLowerCase() === '.bin' ? dirname(dir) : join(dir, 'node_modules')
+    const script = join(modules, '@openai', 'codex', 'bin', 'codex.js')
+    if (existsSync(script)) return [process.execPath, script]
+  }
+  return ['codex']
+}
+
+export function codexRpcError(error: unknown) {
   const message = isRecord(error) && typeof error.message === 'string' ? error.message : 'Codex app-server RPC failed'
-  return new LlmError(/usage limit|rate limit|quota exceeded/i.test(message) ? 'rate_limit' : 'bad_request', message, { retryable: false })
+  const info = isRecord(error) ? error.codexErrorInfo : undefined
+  switch (info) {
+    case 'contextWindowExceeded': return new LlmError('context_length', message)
+    case 'sessionBudgetExceeded':
+    case 'usageLimitExceeded':
+    case 'apiKeySpendLimitExceeded':
+    case 'projectSpendLimitExceeded':
+    case 'organizationSpendLimitExceeded': return new LlmError('rate_limit', message, { retryable: false })
+    case 'rateLimitExceeded': return new LlmError('rate_limit', message)
+    case 'serverOverloaded': return new LlmError('overloaded', message)
+    case 'internalServerError': return new LlmError('server', message)
+    case 'unauthorized': return new LlmError('auth', message)
+  }
+  if (isRecord(info)) {
+    for (const key of ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']) {
+      const failure = info[key]
+      if (!isRecord(failure)) continue
+      if (typeof failure.httpStatusCode === 'number') return classifySubscriptionError(message, failure.httpStatusCode)
+      return new LlmError('network', message)
+    }
+  }
+  return classifySubscriptionError(message)
 }
 
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -44,7 +82,8 @@ class CodexServer {
   refs = 0
 
   constructor(cwd: string, env: NodeJS.ProcessEnv) {
-    this.child = spawn('codex', ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec',
+    const [executable, ...prefix] = codexCommand(env, cwd)
+    this.child = spawn(executable, [...prefix, 'app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec',
       '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
       '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'],
     { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -71,7 +110,7 @@ class CodexServer {
           this.send({ id: frame.id, error: { code: -32601, message: 'Game agent only accepts a structured model reply' } })
         } else if (typeof frame.id === 'number') {
           const request = this.pending.get(frame.id)
-          if (frame.error) request?.reject(rpcError(frame.error))
+          if (frame.error) request?.reject(codexRpcError(frame.error))
           else request?.resolve(frame.result)
         } else if (isRecord(frame.params) && typeof frame.params.threadId === 'string' &&
           ['item/completed', 'thread/tokenUsage/updated', 'turn/completed'].includes(String(frame.method))) {
@@ -182,7 +221,7 @@ class CodexServer {
         if (!isRecord(params)) continue
         if (method === 'turn/completed') {
           if (!isRecord(params.turn) || params.turn.id !== turnId) continue
-          if (params.turn.status !== 'completed') throw rpcError(params.turn.error)
+          if (params.turn.status !== 'completed') throw codexRpcError(params.turn.error)
           if (!usage || !answer) throw new Error('Codex 未返回完整回复或用量')
           const value: unknown = JSON.parse(answer)
           completed = true

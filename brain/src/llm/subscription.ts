@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,34 @@ const schema = fileURLToPath(new URL('./cli-reply.schema.json', import.meta.url)
 const replySchema = JSON.parse(readFileSync(schema, 'utf8'))
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 type Cli = 'codex' | 'claude'
+
+export async function pruneSessionCursors(dataDir: string, histories: readonly (readonly { messages: Message[] }[])[]): Promise<void> {
+  const cwd = join(dataDir, 'aiplayer-cli-sessions')
+  const keep = new Set<string>()
+  for (const turns of histories) {
+    const lastTurn = turns.findLast(t => t.messages.some(m => m.role === 'assistant'))
+    const last = lastTurn?.messages.findLast(m => m.role === 'assistant')
+    if (last?.cliSession) keep.add(last.cliSession.revision)
+  }
+  const cutoff = Date.now() - 24 * 60 * 60_000
+  let entries
+  try {
+    entries = await readdir(cwd, { withFileTypes: true })
+  } catch (e) {
+    if (isRecord(e) && e.code === 'ENOENT') return
+    throw e
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !uuid.test(entry.name) || keep.has(entry.name)) continue
+    const path = join(cwd, entry.name)
+    try {
+      const s = await lstat(path)
+      if (s.isFile() && s.size === 0 && s.mtimeMs < cutoff) await unlink(path)
+    } catch (e) {
+      if (!isRecord(e) || e.code !== 'ENOENT') throw e
+    }
+  }
+}
 
 function subscriptionEnv() {
   const env = { ...process.env }
@@ -85,13 +113,17 @@ export function subscription(cli: Cli): Adapter {
     create(config, deps) {
       const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
       const backend = cli === 'claude' ? new ClaudeWorkers() : new CodexClient()
+      const processCursors = new WeakSet<CliSession>()
       return { close: () => backend.close(), async generate(req): Promise<GenerateResult> {
         const timeout = AbortSignal.timeout(Math.max(config.timeoutMs ?? 120_000, req.minTimeoutMs ?? 0))
         const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
         try {
           await mkdir(cwd, { recursive: true, mode: 0o700 })
-          let previous = req.singleTurn ? undefined : continuation(config, req)
-          if (previous) {
+          const singleTurn = req.sessionLifetime === 'singleTurn'
+          let previous = singleTurn ? undefined : continuation(config, req)
+          if (previous && req.sessionLifetime === 'process') {
+            if (!processCursors.delete(previous.cursor)) previous = undefined
+          } else if (previous) {
             // Consume exactly once, before advancing the remote conversation. If a turn
             // failed, raced, or crashed, retry from committed game history on a new thread.
             try {
@@ -103,7 +135,6 @@ export function subscription(cli: Cli): Adapter {
           }
           const runTurn = (id?: string, start = 0) => {
             const input = makeInput(req, start)
-            const singleTurn = req.singleTurn === true
             return backend.turn({ id, cwd, model: config.model, ...input, signal, singleTurn, schema: replySchema, env: subscriptionEnv() })
           }
           let reply: Reply
@@ -117,9 +148,10 @@ export function subscription(cli: Cli): Adapter {
           if (!uuid.test(reply.id) || (previous && previous.cursor.id !== reply.id)) throw new LlmError('bad_request', 'CLI 返回了意外的会话 ID')
           if (!Number.isFinite(reply.usage.inputTokens) || !Number.isFinite(reply.usage.outputTokens)) throw new LlmError('bad_request', 'CLI 用量格式错误')
           const message = parseMessage(reply.value)
-          if (!req.singleTurn) {
+          if (!singleTurn) {
             const cursor: CliSession = { id: reply.id, revision: randomUUID(), hash: historyHash(config, req, [...req.messages, message]) }
-            await writeFile(join(cwd, cursor.revision), '', { flag: 'wx', mode: 0o600 })
+            if (req.sessionLifetime === 'process') processCursors.add(cursor)
+            else await writeFile(join(cwd, cursor.revision), '', { flag: 'wx', mode: 0o600 })
             message.cliSession = cursor
           }
           return { message, model: config.model, usage: reply.usage, stopReason: message.content.some(p => p.type === 'tool_call') ? 'tool_use' : 'end' }

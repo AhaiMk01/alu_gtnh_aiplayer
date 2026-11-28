@@ -72,8 +72,8 @@ export interface ToolSpec {
 }
 
 export interface GenerateRequest {
-  /** A standalone connection probe or summarization job has no conversation to resume. */
-  singleTurn?: boolean
+  /** Defaults to the saved line history. Helpers keep their cursor only for their current run. */
+  sessionLifetime?: 'history' | 'process' | 'singleTurn'
   system: string
   messages: Message[]
   tools: ToolSpec[]

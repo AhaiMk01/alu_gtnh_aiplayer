@@ -147,6 +147,18 @@ deploy() {
     CLEAN=$work; trap cleanup EXIT
     git -C "$ROOT" worktree add -q --detach "$work/src" "$commit"
     [[ -f $work/src/brain/src/main.ts ]] || die "$ref has no brain/src/main.ts"
+    (
+        cd "$work/src/brain"
+        export PATH="$(dirname "$NODE"):$PATH"
+        local dependencies
+        dependencies=$("$NODE" -p "Object.keys(require('./package.json').dependencies ?? {}).length")
+        if (( dependencies > 0 )); then
+            npm ci --omit=dev --include=optional --no-audit --no-fund
+        fi
+        if [[ -f src/llm/claude-workers.ts ]]; then
+            "$NODE" --input-type=module -e "import { query } from '@anthropic-ai/claude-agent-sdk'"
+        fi
+    )
     if [[ $tests == yes ]]; then
         printf 'testing %s ...\n' "$short"
         if ! (cd "$work/src/brain" && PATH="$(dirname "$NODE"):$PATH" "$NODE" --test "test/**/*.test.ts" >"$work/test.log" 2>&1); then
@@ -158,7 +170,7 @@ deploy() {
 
     local dest=$LIVE/releases/$name
     mkdir -p "$dest.part"
-    (cd "$work/src/brain" && tar -c --exclude=./node_modules --exclude=./data --exclude=./packdata --exclude=./test .) | tar -x -C "$dest.part"
+    (cd "$work/src/brain" && tar -c --exclude=./data --exclude=./packdata --exclude=./test .) | tar -x -C "$dest.part"
     {
         printf '%s %s\n' "$(git -C "$ROOT" describe --tags --always "$commit" 2>/dev/null || echo "$short")" "$short"
         git -C "$ROOT" log -1 --format='%cI %s' "$commit"
