@@ -41,7 +41,7 @@ export async function testConnection(
       ...(opts.onUsage ? { onUsage: opts.onUsage } : {}),
     })
     const result = await client.generate({
-      singleTurn: true,
+      sessionLifetime: 'singleTurn',
       system: '',
       messages: [{ role: 'user', content }],
       tools: [],

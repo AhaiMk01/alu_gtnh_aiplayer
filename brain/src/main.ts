@@ -18,6 +18,7 @@ import type { ResumeState } from './bridge/client.ts'
 import { DesignWorkspace } from './design/index.ts'
 import { createClient, listRemoteModels, testConnection } from './llm/index.ts'
 import type { LlmClient } from './llm/index.ts'
+import { pruneSessionCursors } from './llm/subscription.ts'
 import { loadItemIcons } from './packdata/icons.ts'
 import { loadPackData } from './packdata/index.ts'
 import { useLocalNames } from './tools/format.ts'
@@ -433,6 +434,13 @@ async function main(): Promise<void> {
     info('[bridge] 还没配置 bridge 口令文件，暂时不连游戏。在面板的“设置”页填，或用环境变量 AIPLAYER_BRIDGE_TOKEN_FILE 指定')
   }
 
+  const pruneCursors = () => {
+    if (agent.state('talk').turn || agent.state('work').turn) return
+    void pruneSessionCursors(dataDir, [talkHistory.get().turns, history.get().turns])
+      .catch(e => info(`[llm] 清理会话游标失败：${errorText(e)}`))
+  }
+  pruneCursors()
+  const cursorTimer = setInterval(pruneCursors, 60 * 60_000).unref()
   bridgeClient.start()
   reminders.start()
   agent.start()
@@ -442,6 +450,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string): void => {
     if (stopping) return
     stopping = true
+    clearInterval(cursorTimer)
     info(`收到 ${signal}，正在退出`)
     const force = setTimeout(() => process.exit(1), 8000)
     force.unref()
