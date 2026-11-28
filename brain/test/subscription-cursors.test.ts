@@ -20,11 +20,20 @@ test('helper reuses its own session once, including racing continuations, withou
   t.mock.method(ClaudeWorkers.prototype, 'turn', answer)
   const client = subscription('claude').create(provider, { dataDir: dir })
   const messages: Message[] = [{ role: 'user', content: [{ type: 'text', text: 'start' }] }]
+  const released: string[] = []
+  t.mock.method(ClaudeWorkers.prototype, 'discard', (id: string) => released.push(id))
   const generate = () => client.generate({ system: '', tools: [], messages, sessionLifetime: 'process' })
   const first = await generate()
   messages.push(first.message, { role: 'user', content: [{ type: 'text', text: 'continue' }] })
   const next = await Promise.all([generate(), generate()])
   assert.equal(next.filter(r => r.message.cliSession?.id === first.message.cliSession?.id).length, 1)
+  first.releaseSession?.()
+  assert.deepEqual(released, [])
+  for (const result of next) {
+    result.releaseSession?.()
+    result.releaseSession?.()
+  }
+  assert.deepEqual(released.sort(), next.map(r => r.message.cliSession!.id).sort())
   assert.deepEqual(await readdir(join(dir, 'aiplayer-cli-sessions')), [])
 })
 
@@ -42,6 +51,26 @@ test('collect abandoned revision files but preserve both history tips after a lo
   const turn = (revision: string) => ({ messages: [{ role: 'assistant', content: [], cliSession: { id: randomUUID(), revision, hash: '' } }] as Message[] })
   await pruneSessionCursors(dir, [[turn(orphan), turn(talk)], [turn(work)]])
   assert.deepEqual((await readdir(cwd)).sort(), [talk, work, nonempty, fresh, 'notes'].sort())
+})
+
+test('subscription closing requests ask for text and omit mixed-case API overrides', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'subscription-closing-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const key = 'AnThRoPiC_bAsE_uRl'
+  t.mock.method(ClaudeWorkers.prototype, 'turn', async (opts: Parameters<ClaudeWorkers['turn']>[0]) => {
+    assert.ok(Object.keys(opts.env).every(name => name.toUpperCase() !== key.toUpperCase()))
+    assert.match(opts.prompt, /empty calls array/)
+    return answer(opts)
+  })
+  const saved = process.env[key]
+  process.env[key] = 'http://example.invalid'
+  t.after(() => {
+    if (saved === undefined) delete process.env[key]
+    else process.env[key] = saved
+  })
+  const client = subscription('claude').create(provider, { dataDir: dir })
+  const req = { system: '', messages: [], tools: [], toolChoice: 'none' as const }
+  await client.generate(req)
 })
 
 test('a saved line resumes after restart and loses its old marker after a history clear', async t => {

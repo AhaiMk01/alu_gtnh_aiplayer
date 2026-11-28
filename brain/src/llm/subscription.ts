@@ -44,11 +44,11 @@ export async function pruneSessionCursors(dataDir: string, histories: readonly (
   }
 }
 
+const excludedEnv = new Set(['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE'])
+
 function subscriptionEnv() {
-  const env = { ...process.env }
-  for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
-    'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDECODE']) delete env[key]
-  return env
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !excludedEnv.has(key.toUpperCase())))
 }
 
 // Compare the brain's committed history with the exact point recorded by the CLI.
@@ -85,7 +85,8 @@ function makeInput(req: GenerateRequest, start: number) {
   const input = start ? { previousCalls: previous?.content.filter(p => p.type === 'tool_call').map(({ id, name }) => ({ id, name })), history }
     : { system: req.system, tools: req.tools, history }
   const prompt = (start ? 'Continue with these new game messages. ' : 'Act as the Minecraft agent described in system. Continue the supplied history by one assistant step. ') +
-    'Return text and/or game tool calls matching the response schema. arguments is a JSON object encoded as a string. The brain executes the calls.\n' + JSON.stringify(input)
+    ('toolChoice' in req && req.toolChoice === 'none' ? 'Return the final report as text with an empty calls array.\n'
+      : 'Return text and/or game tool calls matching the response schema. arguments is a JSON object encoded as a string. The brain executes the calls.\n') + JSON.stringify(input)
   return { prompt, images }
 }
 
@@ -117,6 +118,8 @@ export function subscription(cli: Cli): Adapter {
       return { close: () => backend.close(), async generate(req): Promise<GenerateResult> {
         const timeout = AbortSignal.timeout(Math.max(config.timeoutMs ?? 120_000, req.minTimeoutMs ?? 0))
         const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
+        let reply: Reply | undefined
+        let consumedId: string | undefined
         try {
           await mkdir(cwd, { recursive: true, mode: 0o700 })
           const singleTurn = req.sessionLifetime === 'singleTurn'
@@ -135,9 +138,9 @@ export function subscription(cli: Cli): Adapter {
           }
           const runTurn = (id?: string, start = 0) => {
             const input = makeInput(req, start)
-            return backend.turn({ id, cwd, model: config.model, ...input, signal, singleTurn, schema: replySchema, env: subscriptionEnv() })
+            return backend.turn({ id, cwd, model: config.model, ...input, signal, lifetime: req.sessionLifetime ?? 'history', schema: replySchema, env: subscriptionEnv() })
           }
-          let reply: Reply
+          consumedId = previous?.cursor.id
           try {
             reply = await runTurn(previous?.cursor.id, previous ? previous.index + 1 : 0)
           } catch (error) {
@@ -145,17 +148,28 @@ export function subscription(cli: Cli): Adapter {
             previous = undefined
             reply = await runTurn()
           }
+          signal.throwIfAborted()
           if (!uuid.test(reply.id) || (previous && previous.cursor.id !== reply.id)) throw new LlmError('bad_request', 'CLI 返回了意外的会话 ID')
           if (!Number.isFinite(reply.usage.inputTokens) || !Number.isFinite(reply.usage.outputTokens)) throw new LlmError('bad_request', 'CLI 用量格式错误')
           const message = parseMessage(reply.value)
+          let releaseSession: (() => void) | undefined
           if (!singleTurn) {
             const cursor: CliSession = { id: reply.id, revision: randomUUID(), hash: historyHash(config, req, [...req.messages, message]) }
-            if (req.sessionLifetime === 'process') processCursors.add(cursor)
-            else await writeFile(join(cwd, cursor.revision), '', { flag: 'wx', mode: 0o600 })
+            if (req.sessionLifetime === 'process') {
+              processCursors.add(cursor)
+              releaseSession = () => {
+                if (processCursors.delete(cursor)) backend.discard(cursor.id, cwd)
+              }
+            } else {
+              await writeFile(join(cwd, cursor.revision), '', { flag: 'wx', mode: 0o600, signal })
+              signal.throwIfAborted()
+            }
             message.cliSession = cursor
           }
-          return { message, model: config.model, usage: reply.usage, stopReason: message.content.some(p => p.type === 'tool_call') ? 'tool_use' : 'end' }
+          return { message, model: config.model, usage: reply.usage, stopReason: message.content.some(p => p.type === 'tool_call') ? 'tool_use' : 'end', ...(releaseSession && { releaseSession }) }
         } catch (error) {
+          const unusedId = reply?.id ?? consumedId
+          if (unusedId) backend.discard(unusedId, cwd)
           if (signal.aborted) throw new LlmError(req.signal?.aborted ? 'aborted' : 'timeout', `${cli} 请求已取消或超时`)
           if (error instanceof LlmError) throw error
           throw new LlmError('bad_request', error instanceof Error ? error.message : String(error))
