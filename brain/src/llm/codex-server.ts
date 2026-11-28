@@ -1,0 +1,248 @@
+import { spawn } from 'node:child_process'
+import { EventEmitter, on } from 'node:events'
+import { createInterface } from 'node:readline'
+import { isRecord } from '../util.ts'
+import { LlmError } from './errors.ts'
+import type { ImageAttachment, Usage } from './types.ts'
+
+interface TurnOptions {
+  cwd: string
+  model: string
+  id?: string
+  singleTurn: boolean
+  signal: AbortSignal
+  prompt: string
+  images: ImageAttachment[]
+  schema: Record<string, unknown>
+  env: NodeJS.ProcessEnv
+}
+
+const servers = new Map<string, CodexServer>()
+
+function rpcError(error: unknown) {
+  const message = isRecord(error) && typeof error.message === 'string' ? error.message : 'Codex app-server RPC failed'
+  return new LlmError(/usage limit|rate limit|quota exceeded/i.test(message) ? 'rate_limit' : 'bad_request', message, { retryable: false })
+}
+
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+class CodexServer {
+  readonly child
+  readonly ready: Promise<Record<string, unknown>>
+  readonly lifetime = new AbortController()
+  private readonly notifications = new EventEmitter()
+  private readonly pending = new Map<number, ReturnType<typeof Promise.withResolvers<unknown>>>()
+  private readonly idle = new Map<string, NodeJS.Timeout>()
+  private nextId = 0
+  refs = 0
+
+  constructor(cwd: string, env: NodeJS.ProcessEnv) {
+    this.child = spawn('codex', ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec',
+      '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
+      '-c', 'web_search="disabled"', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'],
+    { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const stop = (error: Error) => {
+      if (this.lifetime.signal.aborted) return
+      this.lifetime.abort(error)
+      for (const request of this.pending.values()) request.reject(error)
+      this.pending.clear()
+      for (const timer of this.idle.values()) clearTimeout(timer)
+      this.idle.clear()
+      if (servers.get(cwd) === this) servers.delete(cwd)
+      this.child.kill()
+    }
+    this.child.on('error', stop)
+    this.child.stdin.on('error', stop)
+    this.child.stderr.resume()
+    this.child.once('exit', (code, signal) => stop(new Error(`Codex app-server 已退出 (${code ?? signal})`)))
+    const lines = createInterface({ input: this.child.stdout })
+    lines.on('line', line => {
+      try {
+        const frame: unknown = JSON.parse(line)
+        if (!isRecord(frame)) throw new Error('Codex RPC 帧格式错误')
+        if ('id' in frame && typeof frame.method === 'string') {
+          this.send({ id: frame.id, error: { code: -32601, message: 'Game agent only accepts a structured model reply' } })
+        } else if (typeof frame.id === 'number') {
+          const request = this.pending.get(frame.id)
+          if (frame.error) request?.reject(rpcError(frame.error))
+          else request?.resolve(frame.result)
+        } else if (isRecord(frame.params) && typeof frame.params.threadId === 'string' &&
+          ['item/completed', 'thread/tokenUsage/updated', 'turn/completed'].includes(String(frame.method))) {
+          this.notifications.emit(frame.params.threadId, frame.method, frame.params)
+        }
+      } catch (error) {
+        stop(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+    lines.once('close', () => stop(new Error('Codex app-server 输出流已关闭')))
+    this.ready = this.initialize(cwd).catch(error => {
+      stop(error)
+      throw error
+    })
+  }
+
+  private send(frame: object) {
+    this.lifetime.signal.throwIfAborted()
+    this.child.stdin.write(JSON.stringify(frame) + '\n')
+  }
+
+  private async request(method: string, params: object) {
+    const id = ++this.nextId
+    const result = Promise.withResolvers<unknown>()
+    this.pending.set(id, result)
+    try {
+      this.send({ id, method, params })
+      return await untilAborted(result.promise, AbortSignal.timeout(30_000))
+    } finally {
+      this.pending.delete(id)
+    }
+  }
+
+  private async initialize(cwd: string) {
+    await this.request('initialize', { clientInfo: { name: 'aiplayer', version: '1' }, capabilities: { experimentalApi: true } })
+    this.send({ method: 'initialized' })
+    const account = await this.request('account/read', {})
+    if (!isRecord(account) || !isRecord(account.account) || account.account.type !== 'chatgpt') {
+      throw new LlmError('auth', '请用运行 brain 的账号执行 codex login 并选择 ChatGPT 登录')
+    }
+    // app-server reads the account's config. Explicitly disable each configured MCP
+    // connection on game threads, while leaving its on-disk configuration alone.
+    const result = await this.request('config/read', { cwd })
+    if (!isRecord(result) || !isRecord(result.config)) throw new Error('Codex 配置格式错误')
+    const mcp = result.config.mcp_servers
+    return { mcp_servers: Object.fromEntries(Object.keys(isRecord(mcp) ? mcp : {}).map(name => [name, { enabled: false }])) }
+  }
+
+  release() {
+    if (--this.refs === 0) {
+      this.child.stdin.end()
+      this.child.kill()
+    }
+  }
+
+  private unload(id: string) {
+    clearTimeout(this.idle.get(id))
+    this.idle.delete(id)
+    void this.request('thread/unsubscribe', { threadId: id }).catch(() => {})
+  }
+
+  async turn(opts: TurnOptions) {
+    const signal = AbortSignal.any([opts.signal, this.lifetime.signal])
+    const config = await untilAborted(this.ready, signal)
+    signal.throwIfAborted()
+    let id = opts.id
+    const timer = id && this.idle.get(id)
+    if (id && timer) {
+      clearTimeout(timer)
+      this.idle.delete(id)
+    } else {
+      const common = { modelProvider: 'openai', model: opts.model === 'default' ? undefined : opts.model, cwd: opts.cwd,
+        sandbox: 'read-only', approvalPolicy: 'never', config }
+      const opening = id
+        ? this.request('thread/resume', { ...common, threadId: id, excludeTurns: true })
+        : this.request('thread/start', { ...common, environments: [], ephemeral: opts.singleTurn })
+      const opened = await untilAborted(opening.then(result => {
+        if (!isRecord(result) || !isRecord(result.thread) || typeof result.thread.id !== 'string') throw new Error('Codex 未返回会话 ID')
+        if (signal.aborted) this.unload(result.thread.id)
+        return result.thread.id
+      }), signal)
+      if (id && id !== opened) throw new Error('Codex 恢复了其他会话')
+      id = opened
+    }
+
+    const threadId = id
+    const events = on(this.notifications, threadId, { signal })
+    let answer = ''
+    let usage: Usage | undefined
+    let completed = false
+    let turnId: string | undefined
+    const interrupt = () => {
+      if (turnId) void this.request('turn/interrupt', { threadId, turnId }).catch(() => {})
+    }
+    signal.addEventListener('abort', interrupt, { once: true })
+    try {
+      signal.throwIfAborted()
+      const input = [{ type: 'text', text: opts.prompt, text_elements: [] }, ...opts.images.map(i =>
+        ({ type: 'image', url: `data:${i.mediaType};base64,${i.data}` }))]
+      const started = this.request('turn/start', { threadId, input, environments: [], outputSchema: opts.schema }).then(result => {
+        if (!isRecord(result) || !isRecord(result.turn) || typeof result.turn.id !== 'string') throw new Error('Codex 未返回决策 ID')
+        turnId = result.turn.id
+        if (signal.aborted) interrupt()
+      })
+      await untilAborted(started, signal)
+      for await (const [method, payload] of events) {
+        const params: unknown = payload
+        if (!isRecord(params)) continue
+        if (method === 'turn/completed') {
+          if (!isRecord(params.turn) || params.turn.id !== turnId) continue
+          if (params.turn.status !== 'completed') throw rpcError(params.turn.error)
+          if (!usage || !answer) throw new Error('Codex 未返回完整回复或用量')
+          const value: unknown = JSON.parse(answer)
+          completed = true
+          return { id: threadId, value, usage }
+        }
+        if (params.turnId !== turnId) continue
+        if (method === 'item/completed' && isRecord(params.item) && params.item.type === 'agentMessage' && typeof params.item.text === 'string') {
+          answer = params.item.text
+        }
+        if (method === 'thread/tokenUsage/updated' && isRecord(params.tokenUsage)) {
+          const u = params.tokenUsage.last
+          if (isRecord(u) && typeof u.inputTokens === 'number' && typeof u.outputTokens === 'number') {
+            usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens }
+            if (typeof u.cachedInputTokens === 'number') usage.cacheReadTokens = u.cachedInputTokens
+            if (typeof u.cacheWriteInputTokens === 'number') usage.cacheWriteTokens = u.cacheWriteInputTokens
+          }
+        }
+      }
+      throw new Error('Codex 决策流意外结束')
+    } finally {
+      signal.removeEventListener('abort', interrupt)
+      await events.return?.()
+      if (completed && !opts.singleTurn && !signal.aborted) {
+        const oldest = this.idle.keys().next()
+        if (this.idle.size >= 8 && !oldest.done) this.unload(oldest.value)
+        this.idle.set(threadId, setTimeout(() => this.unload(threadId), 30 * 60_000).unref())
+      } else this.unload(threadId)
+    }
+  }
+}
+
+// Model clients are per line. A process serves all lines of the same brain, with
+// separate references for in-flight requests so switching a model can drain them.
+export class CodexClient {
+  private server?: CodexServer
+  private retired = false
+
+  close() {
+    this.retired = true
+    this.server?.release()
+    this.server = undefined
+  }
+
+  async turn(opts: TurnOptions) {
+    opts.signal.throwIfAborted()
+    let server = servers.get(opts.cwd)
+    if (!server || server.refs === 0 || server.lifetime.signal.aborted) {
+      server = new CodexServer(opts.cwd, opts.env)
+      servers.set(opts.cwd, server)
+    }
+    server.refs++
+    try {
+      if (!this.retired && !opts.singleTurn && this.server !== server) {
+        this.server?.release()
+        this.server = server
+        server.refs++
+      }
+      return await server.turn(opts)
+    } finally {
+      server.release()
+    }
+  }
+}
