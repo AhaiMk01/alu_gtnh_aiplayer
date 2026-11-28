@@ -82,7 +82,7 @@ python3 tools/make-packdata.py guide  --client <客户端包.zip> --out brain/pa
 
 1. **游戏连接**：口令文件填服务器目录下 `config/aiplayer/bridge-token.txt` 的完整路径。端口默认 25590，没改过就不用动。
 2. **模型**：添加服务商，填接口类型、服务地址、API key 和模型名，点“测试连接”。再给对话线、干活线各选一个模型。
-   用 ChatGPT 或 Claude 订阅时：先用运行大脑的系统用户登录相应 CLI（`codex login` 选 ChatGPT，或 `claude auth login` 选 Claude 账号），再在这里添加对应的订阅接口，模型名填 `default` 或具体型号，测试连接后分配给对话线或干活线。Claude 后端需先在 `brain/` 运行 `npm ci --omit=dev --include=optional` 安装官方 TypeScript Agent SDK 及平台原生程序（`tools/live deploy` 和 `tools/brain deploy` 会自动安装并离线验证）。
+   用 ChatGPT 或 Claude 订阅时：先用运行大脑的系统用户登录相应 CLI（`codex login` 选 ChatGPT，或 `claude auth login` 选 Claude 账号），再在这里添加对应的订阅接口，模型名填 `default` 或具体型号，测试连接后分配给对话线或干活线。只用 API 或 ChatGPT 订阅时不用 npm。用 Claude 订阅还需要官方 Agent SDK 和平台原生程序：手动启动的，先在 `brain/` 运行 `npm ci --omit=dev --include=optional`（需要 npm 源或本机已有完整缓存）；用部署脚本的，已有 Claude 订阅配置时它会自动安装，首次部署就要用 Claude 可以执行 `AIPLAYER_CLAUDE_SDK=yes tools/live deploy`，见[部署说明](DEPLOY.md)。
 3. **玩家**：在“身份和听谁的”里给它起名字，填主人名单（你们的游戏名）。填了以后，只有主人能指挥它。
 
 然后点面板左上角玩家卡片上的 **上线**，它会出现在出生点。想让它直接出现在你身边，管理员在游戏里执行 `/aiplayer spawn <名字>`。

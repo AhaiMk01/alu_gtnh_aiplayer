@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { registerHooks } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createClient } from '../src/llm/registry.ts'
@@ -10,6 +10,17 @@ import { tmpDir, waitFor } from './helpers.ts'
 
 const config: ProviderConfig = { id: 'p', label: 'p', kind: 'claude-subscription', model: 'default', baseUrl: '', apiKey: '' }
 const req: GenerateRequest = { system: 'remember', tools: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'first' }] }] }
+
+// The SDK is an optional dependency: a deploy without a Claude subscription runs the tests without it.
+function sdkOrSkip(): { skip?: string } {
+  try {
+    createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk')
+    return {}
+  } catch {
+    return { skip: 'the optional Claude Agent SDK is not installed' }
+  }
+}
+const sdk = sdkOrSkip()
 
 function isAlive(pid: number): boolean {
   try {
@@ -45,7 +56,7 @@ function useRealSdkMock(t: test.TestContext) {
   return { cwd, client, retries }
 }
 
-test('Claude retries when subprocess exits code 0 before accountInfo responds', async t => {
+test('Claude retries when subprocess exits code 0 before accountInfo responds', sdk, async t => {
   const { cwd, client, retries } = useRealSdkMock(t)
   writeFileSync(join(cwd, 'fault'), 'init-exit0')
   const reply = await client.generate(req)
@@ -53,7 +64,7 @@ test('Claude retries when subprocess exits code 0 before accountInfo responds', 
   assert.ok(reply.message.cliSession?.id)
 })
 
-test('Claude recovers from mid-turn crash on a continuing session with full committed history', async t => {
+test('Claude recovers from mid-turn crash on a continuing session with full committed history', sdk, async t => {
   const { cwd, client, retries } = useRealSdkMock(t)
   const first = await client.generate(req)
   writeFileSync(join(cwd, 'fault'), 'turn-crash')
@@ -69,7 +80,7 @@ test('Claude recovers from mid-turn crash on a continuing session with full comm
 })
 
 for (const fault of ['idle-exit0', 'idle-exit1'] as const) {
-  test(`Claude recovers when idle subprocess exits between turns (${fault})`, async t => {
+  test(`Claude recovers when idle subprocess exits between turns (${fault})`, sdk, async t => {
     const { cwd, client, retries } = useRealSdkMock(t)
     writeFileSync(join(cwd, 'fault'), fault)
     const first = await client.generate(req)
@@ -86,7 +97,7 @@ for (const fault of ['idle-exit0', 'idle-exit1'] as const) {
 }
 
 for (const fault of ['hang-init', 'hang-turn'] as const) {
-  test(`Claude cancels blocked ${fault} without retrying and terminates the child process`, async t => {
+  test(`Claude cancels blocked ${fault} without retrying and terminates the child process`, sdk, async t => {
     const { cwd, client, retries } = useRealSdkMock(t)
     writeFileSync(join(cwd, 'fault'), fault)
     const cancel = new AbortController()
