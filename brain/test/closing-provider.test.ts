@@ -27,7 +27,9 @@ for (const api of ['openai', 'anthropic'] as const) {
       if (line === 'work') h.agent.handleEvent(told('Check the status.'))
       else h.agent.helpers.access().start('Check the status.')
       await waitFor('closing request reached provider', () => server.requests.length > 0)
-      assert.equal(server.requests[0]!.body.tool_choice, undefined)
+      const { tools, tool_choice } = server.requests[0]!.body
+      assert.ok(Array.isArray(tools) && tools.length > 0, 'closing request must carry the tool list')
+      assert.equal(tool_choice, undefined)
       await waitFor('closing report reached talk line', () => h.talk.requests.some((_, index) => h.talk.lastUserText(index).includes('Closing report received.')))
       assert.equal(model.requests.length, 2)
     })
