@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 export const queries: { id: string; closed: boolean; cwd: string; persistSession: boolean }[] = []
 export const stream = {
-  beforeResult: () => {},
+  beforeResult: (): void | Promise<void> => {},
   value: (): unknown => ({ text: 'ok', calls: [] }),
 }
 
@@ -13,7 +13,7 @@ export function query({ options }: { options: { cwd: string; persistSession: boo
   return {
     accountInfo: async () => ({ apiProvider: 'firstParty', subscriptionType: 'pro' }),
     next: async () => {
-      stream.beforeResult()
+      await stream.beforeResult()
       return { done: false, value: { type: 'result', subtype: 'success', session_id: state.id,
         structured_output: stream.value(), usage: { input_tokens: 1, output_tokens: 1 } } }
     },
