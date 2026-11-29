@@ -18,6 +18,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       const second = params.cursor === 'page-two'
       return send({ id, result: {
         data: [{ id: 'catalog-row', model: second ? 'beta' : 'alpha', displayName: second ? 'Beta' : 'Alpha',
+          serviceTiers: second ? [{ id: 'priority', name: 'Fast' }] : [],
           supportedReasoningEfforts: [{ reasoningEffort: second ? 'ultra' : 'high' }] }],
         nextCursor: second ? null : 'page-two',
       } })
@@ -34,7 +35,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       return
     case 'turn/start': {
       const { threadId, input } = params
-      appendFileSync('requests.jsonl', JSON.stringify({ threadId, effort: params.effort, prompt: input[0].text }) + '\n')
+      appendFileSync('requests.jsonl', JSON.stringify({ threadId, effort: params.effort, tier: params.serviceTierForTurn, threadTier: params.serviceTier, prompt: input[0].text }) + '\n')
       const fault = existsSync('fault') ? readFileSync('fault', 'utf8') : ''
       if (fault) unlinkSync('fault')
       if (fault === 'timeout') return

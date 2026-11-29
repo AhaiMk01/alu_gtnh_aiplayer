@@ -161,6 +161,7 @@ export interface RemoteModel {
   /** 模型名：发请求时填的就是它。 */
   id: string
   effortLevels?: string[]
+  supportsFast?: boolean
   /** 接口给的显示名，可能没有。 */
   label?: string
 }

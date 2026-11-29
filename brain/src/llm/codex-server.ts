@@ -11,6 +11,7 @@ interface TurnOptions {
   cwd: string
   model: string
   effort?: string
+  fastMode?: boolean
   id?: string
   lifetime: NonNullable<GenerateRequest['sessionLifetime']>
   signal: AbortSignal
@@ -190,6 +191,9 @@ class CodexServer {
           if (row.hidden) continue
           models.push({
             id: row.model, label: typeof row.displayName === 'string' ? row.displayName : undefined,
+            supportsFast: Array.isArray(row.serviceTiers)
+              ? row.serviceTiers.some(tier => isRecord(tier) && tier.id === 'priority')
+              : Array.isArray(row.additionalSpeedTiers) && row.additionalSpeedTiers.includes('fast'),
             effortLevels: Array.isArray(row.supportedReasoningEfforts) ? row.supportedReasoningEfforts.flatMap(
               entry => isRecord(entry) && typeof entry.reasoningEffort === 'string' ? [entry.reasoningEffort] : [],
             ) : undefined,
@@ -272,7 +276,10 @@ class CodexServer {
       signal.throwIfAborted()
       const input = [{ type: 'text', text: opts.prompt, text_elements: [] }, ...opts.images.map(i =>
         ({ type: 'image', url: `data:${i.mediaType};base64,${i.data}` }))]
-      const started = this.request('turn/start', { threadId, input, effort: opts.effort, environments: [], outputSchema: opts.schema }, owner).then(result => {
+      const started = this.request('turn/start', {
+        threadId, input, effort: opts.effort, serviceTierForTurn: opts.fastMode ? 'priority' : undefined,
+        environments: [], outputSchema: opts.schema,
+      }, owner).then(result => {
         if (!isRecord(result) || !isRecord(result.turn) || typeof result.turn.id !== 'string') throw new Error('Codex 未返回决策 ID')
         turnId = result.turn.id
         if (signal.aborted) interrupt()

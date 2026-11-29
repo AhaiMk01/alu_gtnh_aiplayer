@@ -34,8 +34,8 @@ function setup(t: TestContext) {
     for (const client of clients) client.close?.()
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
-  const open = (retries: string[] = [], effort?: string) => {
-    const client = createClient({ id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: 'default', options: { effort } },
+  const open = (retries: string[] = [], effort?: string, fastMode?: boolean) => {
+    const client = createClient({ id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: 'default', options: { effort, fastMode } },
       { dataDir: dir, retry: { sleep: async () => {}, onRetry: ({ error }) => retries.push(error.kind) } })
     clients.push(client)
     return client
@@ -52,10 +52,27 @@ test('Codex panel lists every catalog page with model IDs and per-model effort, 
   const h = setup(t)
   const config = { id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: '' } as const
   assert.deepEqual(await listRemoteModels(config, { dataDir: h.dir }), { ok: true, models: [
-    { id: 'alpha', label: 'Alpha', effortLevels: ['high'] },
-    { id: 'beta', label: 'Beta', effortLevels: ['ultra'] },
+    { id: 'alpha', label: 'Alpha', supportsFast: false, effortLevels: ['high'] },
+    { id: 'beta', label: 'Beta', supportsFast: true, effortLevels: ['ultra'] },
   ] })
   assert.equal(existsSync(join(h.cwd, 'requests.jsonl')), false)
+})
+
+test('Fast applies only to the requested turns while the same thread keeps its effort', async t => {
+  const h = setup(t)
+  const normal = h.open([], 'high')
+  const fast = h.open([], 'high', true)
+  const messages = [...req.messages]
+  const ids = []
+  for (const client of [normal, fast, fast, normal]) {
+    const { message } = await client.generate({ ...req, messages })
+    ids.push(message.cliSession?.id)
+    messages.push(message, ...req.messages)
+  }
+  assert.equal(new Set(ids).size, 1)
+  const turns = readFileSync(join(h.cwd, 'requests.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(turns.map(turn => turn.tier), [undefined, 'priority', 'priority', undefined])
+  assert.ok(turns.every(turn => turn.effort === 'high' && turn.threadTier === undefined))
 })
 
 test('Codex sends the selected effort on each turn and restores defaults without losing game history', async t => {
