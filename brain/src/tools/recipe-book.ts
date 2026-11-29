@@ -15,6 +15,7 @@ import type { ItemTooltip, TooltipHit, TooltipTable } from '../packdata/tooltips
 import { CHISEL_WAY, chiselData, chiselDetail, chiselMatches, chiselSummary, isChiselWay } from './chisel.ts'
 import { formatPos, itemKey, nameOf } from './format.ts'
 import { guideNote } from './guide.ts'
+import { SLOTS_COMPARED, comparable, compareKinds } from './kinds.ts'
 import { fail } from './types.ts'
 import type { ToolContext, ToolResult } from './types.ts'
 import { gtFluidUnitNote } from './unit-notes.ts'
@@ -105,6 +106,9 @@ export function namer(items: ItemTable | undefined): Namer {
 // GregTech 把登记在同一个“材料件”矿辞名下的物品当成同一种东西（玄钢锭有 EnderIO 的和 GregTech 的两个 id，
 // 机器配方写的是其中一个，放哪个都行；高炉出的也是其中一个）。只有这些前缀的矿辞名是这样。
 const UNIFIED_ORE = /^(ingot|ingotHot|plate|plateDouble|plateDense|dust|dustSmall|dustTiny|gem|nugget|block|stick|stickLong|bolt|screw|ring|gear|gearGt|gearGtSmall|foil|rotor|spring|springSmall|round|wireFine|lens)[A-Z]/
+
+/** 这个矿辞名是不是“材料件”的（同名下的东西 GregTech 当成同一样）。 */
+export const isUnifiedOre = (ore: string): boolean => UNIFIED_ORE.test(ore)
 
 /** 这个物品的“材料件”矿辞名（有的话）：同名下的别的物品和它可以互换。 */
 export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
@@ -1079,8 +1083,9 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     const have = await carriedNow(ctx, items)
     const lines = await Promise.all(paged.shown.map(async (r) => `${chosen.length > 1 ? `[${r.handler.name}] ` : ''}${recipeLine(r, nm, { ...wanted, ...(have ? { have } : {}) })}${await overclockNote(ctx, r, input)}`))
     const range = list.length > paged.shown.length ? `recipes ${paged.first}–${paged.first + paged.shown.length - 1} of ${list.length} (page ${paged.page} of ${paged.pages})` : `${list.length} recipe(s)`
+    const kinds = await kindsNotes(ctx, paged.shown)
     return {
-      content: [`${label}${scope}: ${range}${merged}.${twinNote}`, ...lines, ...(paged.shown.some((r) => r.fake) ? [FAKE_FACT] : []), paged.shown.every((r) => r.handler.key === VENDING_HANDLER) ? 'These are vending exchanges, not craft_item/process_items recipes.' : 'Use a recipe by its # number: craft_item (hand crafting) or process_items (machine).'].join('\n'),
+      content: [`${label}${scope}: ${range}${merged}.${twinNote}`, ...lines, ...(paged.shown.some((r) => r.fake) ? [FAKE_FACT] : []), ...kinds, paged.shown.every((r) => r.handler.key === VENDING_HANDLER) ? 'These are vending exchanges, not craft_item/process_items recipes.' : 'Use a recipe by its # number: craft_item (hand crafting) or process_items (machine).'].join('\n'),
       keepWhole: true,
     }
   }
@@ -1097,6 +1102,7 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
   if (around.error) lines.push(`(Which machines and crafting tables are around you could not be checked: ${around.error}.)`)
   else if (around.machinesTotal > around.machines.length) lines.push(`(Only ${around.machines.length} of about ${around.machinesTotal} machines within ${MACHINES_REACH} blocks were checked.)`)
   let anyFake = false
+  const listedRecipes: Recipe[] = []
   judged.slice(0, WAYS_SHOWN).forEach((w, n) => {
     const count = w.recipes.length
     lines.push(`${n + 1}. ${w.handler.name}${wayLabel(w.handler, ways) === w.handler.name ? '' : ` (way "${w.handler.key}")`} — ${count} recipe(s); ${w.avail.text}`)
@@ -1104,6 +1110,7 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     // 这种方式附近有机器时，逐条看这条配方它做不做得了（同一台高炉，炉温够做这条不够做那条）
     const candidates = wayKind(w.handler) === 'machine' && !around.error ? around.machines.filter((m) => runsWay(m, w.handler)) : []
     for (const r of shown) {
+      listedRecipes.push(r)
       if (r.fake) anyFake = true
       const blocked = candidates.length > 0 && w.avail.rank === 0 ? candidates.map((m) => machineProblems(m, r)) : []
       const cannot = blocked.length > 0 && blocked.every((p) => p.length > 0) ? ` [NOT on the machine(s) here: ${blocked[0]!.join(', ')}]` : ''
@@ -1121,10 +1128,32 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     lines.push(`${Math.min(judged.length, WAYS_SHOWN) + 1}. ${first}`, ...rest)
   }
   if (anyFake) lines.push(FAKE_FACT)
+  lines.push(...(await kindsNotes(ctx, listedRecipes)))
   lines.push(
     '"CAN RUN NOW" states only this: a machine of that kind stands in the base, has power, is not switched off, and its tier (voltage, coil heat) covers the least demanding of those recipes. "CAN TRY" is a machine whose state cannot be read. Neither says anything about the ingredients (find_in_storage) or about which way is better; a fluid a recipe needs is stated in brackets after it, from what the machine\'s tanks or input hatches hold now. For supported crafting or machine recipes, use the # number with craft_item or process_items; other pages may require different player actions.',
   )
   return { content: lines.join('\n'), ...carveData, keepWhole: true }
+}
+
+/** 列出来的配方里，能放几种不同东西的格（任意 HV 电路），各种的现状并排摆出来；最多比 SLOTS_COMPARED 格。 */
+async function kindsNotes(ctx: ToolContext, recipes: readonly Recipe[]): Promise<string[]> {
+  const out: string[] = []
+  const tried = new Set<string>()
+  let compared = 0
+  for (const r of recipes) {
+    for (const s of mergedSlots(r.in)) {
+      if (compared >= SLOTS_COMPARED || !comparable(s)) continue
+      const key = slotKey(s)
+      if (tried.has(key)) continue
+      tried.add(key)
+      const lines = await compareKinds(ctx, s, Math.max(1, s.n))
+      if (lines.length > 0) {
+        compared++
+        out.push(...lines)
+      }
+    }
+  }
+  return out
 }
 
 /** 一条配方的数据形式，给程序用（find_uses 的 data.recipes）。count 为 0 的原料是要放进去但不消耗的（编程电路、模具）。 */

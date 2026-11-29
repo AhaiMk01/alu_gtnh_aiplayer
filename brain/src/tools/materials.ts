@@ -23,6 +23,7 @@ import type { AttachedBlock, MachineInfo, StockQuery } from '../bridge/protocol.
 import type { MachineMethod, Method, PartMethod, ReadyMethod, SameMethod, ThingMethod } from '../store/methods.ts'
 import { CHISEL_COST } from './chisel.ts'
 import { formatPos, itemKey } from './format.ts'
+import { SLOTS_COMPARED, comparable, compareKinds } from './kinds.ts'
 import { MaterialTree, TREE_MAX_THINGS, isRecycling } from './material-tree.ts'
 import type { Choose, Options, TreeResult, TreeThing } from './material-tree.ts'
 import { comesFrom, handlersOf, methodSource, oresOfThing, partMethodFor, readyMethodFor, recipeText, resolveMark, sameIngredients } from './methods.ts'
@@ -175,7 +176,7 @@ interface Place {
   by?: string
 }
 
-interface Held {
+export interface Held {
   /** 拿得到的：箱子、抽屉里的（接着管道的、机器里的不算），加上身上的。 */
   free: number
   places: Place[]
@@ -185,8 +186,8 @@ interface Held {
   automatedPlaces: (Place & { by: string })[]
 }
 
-interface Storage {
-  held: Map<TreeThing<Note>, Held>
+interface Storage<N = Note> {
+  held: Map<TreeThing<N>, Held>
   /** 看了多少个容器。 */
   containers: number
   /** 容器太多、没扫完（哪些接着管道可能认不全）。 */
@@ -198,7 +199,7 @@ const posKey = (p: { x: number; y: number; z: number }): string => `${p.x},${p.y
 const attachedNames = (attached: readonly AttachedBlock[]): string => attached.map((a) => a.name ?? a.kind ?? 'a pipe').join(', ')
 
 /** 一样东西怎么问身体：矿辞名、id/meta、不分 meta；“几种里任一种”的一种一种问（最多 ANY_QUERIES_MAX 种）。流体不问。 */
-function queriesOf(thing: TreeThing<Note>): StockQuery[] {
+function queriesOf(thing: TreeThing<unknown>): StockQuery[] {
   if (thing.fluid) return []
   if (thing.key.startsWith('ore:')) return [{ ore: thing.key.slice(4) }]
   const slot = thing.slot!
@@ -210,7 +211,7 @@ function queriesOf(thing: TreeThing<Note>): StockQuery[] {
  * 看整个基地的库存里这些东西各有多少、在哪。机器（和它的总线、仓）里的不算库存；接着管道、漏斗的容器里的另记。
  * 问不到（没连上、不在线）时返回原因。
  */
-async function lookIntoStorage(ctx: ToolContext, things: readonly TreeThing<Note>[], around: Surroundings, countAutomated = false): Promise<Storage | { error: string }> {
+export async function lookIntoStorage<N = Note>(ctx: ToolContext, things: readonly TreeThing<N>[], around: Surroundings, countAutomated = false): Promise<Storage<N> | { error: string }> {
   try {
     const me = await whereItStands(ctx)
     if (!me) return { error: `offline: ${ctx.botName} is not in the game world` }
@@ -230,8 +231,8 @@ async function lookIntoStorage(ctx: ToolContext, things: readonly TreeThing<Note
       flags.set(posKey(c), { ...(machine ? { machine: true as const } : {}), ...(c.attached && c.attached.length > 0 ? { attached: c.attached } : {}) })
     }
     const have = carried(status.inventory ?? [], ctx.packdata?.items)
-    const held = new Map<TreeThing<Note>, Held>()
-    const wanted: { thing: TreeThing<Note>; query: StockQuery }[] = []
+    const held = new Map<TreeThing<N>, Held>()
+    const wanted: { thing: TreeThing<N>; query: StockQuery }[] = []
     for (const thing of things) {
       if (thing.fluid) continue
       held.set(thing, { free: 0, places: [], carried: thing.slot ? have.ofSlot(thing.slot, true) : 0, automated: 0, automatedPlaces: [] })
@@ -488,6 +489,14 @@ export const totalMaterials: Tool = {
       return out
     }
     const undecidedWays = new Map(undecided.map((t) => [t, waysOf(t)]))
+    // 没定的里头能放几种不同东西的（任意 HV 电路）：各种在基地里的现状并排摆出来，最多比几样
+    const kindsOf = new Map<TreeThing<Note>, string[]>()
+    for (const t of undecided) {
+      if (kindsOf.size >= SLOTS_COMPARED) break
+      if (!t.slot || !comparable(t.slot)) continue
+      const lines = await compareKinds(ctx, t.slot, short(t))
+      if (lines.length > 0) kindsOf.set(t, lines)
+    }
 
     const totalsWith = (listMax: number): string[] => {
       const listed = <T>(things: readonly T[], each: (t: T) => string, sep = ', '): string => `${things.slice(0, listMax).map(each).join(sep)}${things.length > listMax ? `${sep}… and ${things.length - listMax} more (all of them are in data)` : ''}`
@@ -500,6 +509,7 @@ export const totalMaterials: Tool = {
           const ways = undecidedWays.get(t)!
           for (const w of ways.slice(0, UNDECIDED_WAYS)) out.push(`   - ${w.way.name} #${w.recipe.ref}: ${recipeText(w.recipe, nm)}${w.more > 0 ? ` (+${w.more} more of this way)` : ''} — ${w.state}`)
           if (ways.length > UNDECIDED_WAYS) out.push(`   - … and ${ways.length - UNDECIDED_WAYS} more way(s): ${ways.slice(UNDECIDED_WAYS).map((w) => w.way.name).join(', ')} (find_recipes shows them)`)
+          for (const line of kindsOf.get(t) ?? []) out.push(`   ${line}`)
         }
         const rest = undecided.slice(Math.min(UNDECIDED_SHOWN, listMax))
         if (rest.length > 0) out.push(`… and ${rest.length} more not decided: ${listed(rest, (t) => amount(t, short(t)))}`)
@@ -662,6 +672,7 @@ export const totalMaterials: Tool = {
           ...heldData(t),
           ...(t.keptOnly ? { notUsedUp: true } : {}),
           ways: undecidedWays.get(t)!.map((w) => ({ way: w.way.name, recipe: w.recipe.ref, text: recipeText(w.recipe, nm), more: w.more, state: w.state })),
+          ...(kindsOf.has(t) ? { kinds: kindsOf.get(t) } : {}),
         })),
         missing: missing.map((t) => ({ ...thingData(t, nm), count: short(t), needed: t.needed, why: why(t), ...heldData(t) })),
         // 先做的在前；jobs 是同一批活儿照“哪一批、哪种做法”排的

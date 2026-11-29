@@ -48,6 +48,9 @@ export const P = {
   demoIngot: (n: number) => ({ id: 'demo:ingot', meta: n }),
   /** 一条长链上的第 n 节。 */
   link: (n: number) => ({ id: 'demo:link', meta: n }),
+  /** 矿辞名 circuitBasic 下三种不同的电路板（不是材料件：做法各不相同），和一样要“任何 circuitBasic”的电路底座。 */
+  circuit: (n: number) => ({ id: 'demo:circuit', meta: n }),
+  board: { id: 'demo:board', meta: 0 },
 }
 
 const DEMO = ['铜', '锡', '青铜', '钢质', '金', '银', '铅', '镍', '锌', '钴', '钛', '钨钢']
@@ -100,6 +103,8 @@ export const ITEMS = [
   { id: 'avaritiaddons:CompressedChest', meta: 0, name: '压缩箱子', en: 'Compressed Chest' },
   ...DEMO.map((zh, n) => ({ ...P.demoIngot(n), name: `${zh}锭`, en: `Ingot ${n}`, ores: [`ingotDemo${n}`] })),
   ...Array.from({ length: LINKS }, (_, n) => ({ ...P.link(n), name: `链节${n}`, en: `Link ${n}` })),
+  ...['甲', '乙', '丙'].map((zh, n) => ({ ...P.circuit(n), name: `电路板${zh}`, en: `Circuit ${n}`, ores: ['circuitBasic'] })),
+  { ...P.board, name: '电路底座', en: 'Circuit Base' },
 ]
 
 const SHAPED = 'codechicken.nei.recipe.ShapedRecipeHandler'
@@ -159,6 +164,9 @@ export const R = {
   castTitanPlate: 50,
   furnacePin: 51,
   aePattern: 52,
+  /** 53–55：电路板甲、乙、丙各一条配方；56：电路底座 = 任何 circuitBasic + 钢锭。 */
+  circuit: (n: number) => 53 + n,
+  board: 56,
 }
 
 export const RECIPES: Record<string, unknown>[] = [
@@ -217,6 +225,12 @@ export const RECIPES: Record<string, unknown>[] = [
   { h: 'codechicken.nei.recipe.FurnaceRecipeHandler', in: [item(P.steelIngot, 1)], out: [item(P.pin, 8)] },
   // 52：样板只有“AE 合成”那一页做得出
   { h: 'appeng.NEIAEShapedRecipeHandler', in: [item(P.steelPlate, 1)], out: [item(P.pattern, 1)] },
+  // 53–55：电路板。甲 = 搅拌机 2 钢板（仓库里没有钢板）；乙 = 卷板机 1 钢螺丝（仓库里有）；丙 = 压模机 2 钛板（基地里没有钛）
+  { h: 'gt.recipe.mixer', in: [item(P.steelPlate, 2), circuit(3)], out: [item(P.circuit(0), 1)], eut: 16, ticks: 100 },
+  { h: 'gt.recipe.metalbender', in: [item(P.steelScrew, 1), circuit(4)], out: [item(P.circuit(1), 1)], eut: 24, ticks: 100 },
+  { h: 'gt.recipe.extruder', in: [item(P.titanPlate, 2)], out: [item(P.circuit(2), 1)], eut: 64, ticks: 100 },
+  // 56：电路底座 = 任何 circuitBasic + 钢锭
+  { h: SHAPED, in: [ore('circuitBasic', [P.circuit(0), P.circuit(1), P.circuit(2)], 0), item(P.steelIngot, 1, 1)], out: [item(P.board, 1)] },
 ]
 
 export function writePlanFixture(dir: string): void {
