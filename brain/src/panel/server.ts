@@ -128,7 +128,7 @@ export interface PanelDeps {
   runs?: RunLogStore
   testConnection(config: ProviderConfig, signal: AbortSignal): Promise<TestConnectionResult>
   /** 问一家接口它有哪些模型（config.model 用不上）。 */
-  listModels(config: ProviderConfig): Promise<RemoteModelsResult>
+  listModels(config: ProviderConfig, signal: AbortSignal): Promise<RemoteModelsResult>
   /** 静态文件目录，默认 panel/public。 */
   publicDir?: string
   now?(): number
@@ -479,7 +479,9 @@ export class PanelServer {
       this.changePassword(req, res, body)
       return
     }
-    if (route === '/providers/test' && method === 'POST') return this.testProvider(body, res)
+    if (method === 'POST' && (route === '/providers/test' || route === '/providers/remote-models')) {
+      return this.probeProvider(route, body, res)
+    }
     const result = await this.dispatch(method, route, body, url)
     this.json(res, 200, result)
   }
@@ -630,8 +632,6 @@ export class PanelServer {
         return this.providers()
       case 'POST /providers':
         return this.createProvider(body)
-      case 'POST /providers/remote-models':
-        return this.remoteModels(body)
       case 'POST /models/use':
         return this.useModel(body)
       case 'GET /bot':
@@ -1042,25 +1042,24 @@ export class PanelServer {
   }
 
   /** 测试连接：可以测还没保存的草稿。测哪个模型：modelId 指已保存的一个，否则就是请求里带的模型名和设置。 */
-  private async testProvider(body: Record<string, unknown>, res: http.ServerResponse): Promise<void> {
+  private async probeProvider(route: '/providers/test' | '/providers/remote-models', body: Record<string, unknown>, res: http.ServerResponse): Promise<void> {
     if (res.destroyed) return
     const provider = this.providerFor(body)
-    const model = typeof body.modelId === 'string' ? this.findModel(provider, body.modelId) : this.modelFrom(body, provider, 'draft')
     const probe = new AbortController()
     const disconnect = () => probe.abort()
     res.once('close', disconnect)
     try {
-      const result = await this.deps.testConnection(resolveModel(provider, model), probe.signal)
+      let result
+      if (route === '/providers/remote-models') {
+        result = await this.deps.listModels(resolveModel(provider, { id: 'draft', name: '', label: '' }), probe.signal)
+      } else {
+        const model = typeof body.modelId === 'string' ? this.findModel(provider, body.modelId) : this.modelFrom(body, provider, 'draft')
+        result = await this.deps.testConnection(resolveModel(provider, model), probe.signal)
+      }
       if (!res.destroyed) this.json(res, 200, result)
     } finally {
       res.off('close', disconnect)
     }
-  }
-
-  /** 问接口它有哪些模型，给填模型名时挑。拉不到（接口没有这个功能、key 不对、网络不通）不是错误：结果里说明原因，照样可以手填。 */
-  private async remoteModels(body: Record<string, unknown>): Promise<unknown> {
-    const provider = this.providerFor(body)
-    return this.deps.listModels({ ...resolveModel(provider, { id: 'draft', name: '', label: '' }) })
   }
 
   // ── AI 玩家 ──

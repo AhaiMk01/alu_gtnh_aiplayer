@@ -40,6 +40,43 @@ export function claudeResultError(event: FailedResult, assistantError?: SDKAssis
   }
 }
 
+function loadSdk() {
+  return import('@anthropic-ai/claude-agent-sdk').catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
+        error.message.includes("'@anthropic-ai/claude-agent-sdk'")) {
+      throw new LlmError('bad_request', '当前版本缺少 Claude Agent SDK。请用 AIPLAYER_CLAUDE_SDK=yes 重新部署，或在源码的 brain/ 目录运行 npm ci --omit=dev --include=optional。', { cause: error })
+    }
+    throw error
+  })
+}
+
+async function requireSubscription(session: Query) {
+  const account = await session.accountInfo()
+  if (!account || account.apiProvider !== 'firstParty' || !account.subscriptionType || account.apiKeySource) {
+    throw new LlmError('auth', '请用运行 brain 的账号登录 Claude 订阅')
+  }
+}
+
+export async function listClaudeModels(cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  const { query } = await loadSdk()
+  signal.throwIfAborted()
+  const input = new PassThrough({ objectMode: true })
+  const session = query({ prompt: input, options: {
+    cwd, env, persistSession: false, settingSources: [], strictMcpConfig: true, tools: [], permissionMode: 'dontAsk',
+  } })
+  const cancel = () => session.close()
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    await requireSubscription(session)
+    const models = await session.supportedModels()
+    return models.map(({ value, displayName }) => ({ id: value, label: displayName }))
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    input.end()
+    session.close()
+  }
+}
+
 export class ClaudeWorkers {
   private readonly idle = new Map<string, Worker>()
   private readonly workers = new Set<Worker>()
@@ -74,13 +111,7 @@ export class ClaudeWorkers {
     prompt: string; images: ImageAttachment[]; schema: Record<string, unknown>; env: NodeJS.ProcessEnv
   }) {
     const { cwd, model, id, lifetime, signal } = opts
-    const { query } = await import('@anthropic-ai/claude-agent-sdk').catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
-          error.message.includes("'@anthropic-ai/claude-agent-sdk'")) {
-        throw new LlmError('bad_request', '当前版本缺少 Claude Agent SDK。请用 AIPLAYER_CLAUDE_SDK=yes 重新部署，或在源码的 brain/ 目录运行 npm ci --omit=dev --include=optional。', { cause: error })
-      }
-      throw error
-    })
+    const { query } = await loadSdk()
     signal.throwIfAborted()
     const cached = id ? this.idle.get(id) : undefined
     if (id && !cached && lifetime === 'process') throw new LlmError('bad_request', 'Claude helper session not found')
@@ -101,12 +132,7 @@ export class ClaudeWorkers {
     const cancel = () => this.stop(worker)
     signal.addEventListener('abort', cancel, { once: true })
     try {
-      if (!cached) {
-        const account = await worker.query.accountInfo()
-        if (!account || account.apiProvider !== 'firstParty' || !account.subscriptionType || account.apiKeySource) {
-          throw new LlmError('auth', '请用运行 brain 的账号登录 Claude 订阅')
-        }
-      }
+      if (!cached) await requireSubscription(worker.query)
       signal.throwIfAborted()
       const message: SDKUserMessage = {
         type: 'user', session_id: id ?? '', parent_tool_use_id: null,

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isRecord } from '../util.ts'
 import { CodexClient } from './codex-server.ts'
-import { ClaudeWorkers } from './claude-workers.ts'
+import { ClaudeWorkers, listClaudeModels } from './claude-workers.ts'
 import { LlmError } from './errors.ts'
 import { withoutImages } from './messages.ts'
 import type { Adapter, AssistantMessage, CliSession, GenerateRequest, GenerateResult, ImageAttachment, Message, ProviderConfig, Usage } from './types.ts'
@@ -107,9 +107,23 @@ function parseMessage(value: unknown): AssistantMessage {
   return message
 }
 
+const listModels: NonNullable<Adapter['listModels']> = async (config, deps) => {
+  const timeout = AbortSignal.timeout(config.timeoutMs ?? 30_000)
+  const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout
+  const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
+  try {
+    await mkdir(cwd, { recursive: true, mode: 0o700 })
+    return await listClaudeModels(cwd, subscriptionEnv(), signal)
+  } catch (error) {
+    if (signal.aborted) throw new LlmError(deps.signal?.aborted ? 'aborted' : 'timeout', '读取 Claude 订阅模型列表已取消或超时')
+    throw error
+  }
+}
+
 export function subscription(cli: Cli): Adapter {
   return {
     label: cli === 'claude' ? 'Claude Code（Claude 订阅）' : 'Codex（ChatGPT 订阅）', baseUrlExample: '', options: [],
+    ...(cli === 'claude' && { listModels }),
     create(config, deps) {
       const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
       const backend = cli === 'claude' ? new ClaudeWorkers() : new CodexClient()
