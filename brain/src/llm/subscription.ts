@@ -127,7 +127,10 @@ export function subscription(cli: Cli): Adapter {
     options: [{
       key: 'effort', label: '思考强度', type: 'enum', default: 'default', values: ['default', ...(cli === 'claude' ? claudeEfforts : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])],
       description: 'default 使用订阅客户端的默认强度。拉取模型后可查看该型号支持的档位。',
-    }],
+    }, ...(cli === 'codex' ? [{
+      key: 'fastMode', label: 'Fast 模式', type: 'boolean' as const, default: false,
+      description: '开启后使用优先处理，订阅用量消耗更快。关闭时沿用 Codex 客户端的速度设置。',
+    }] : [])],
     listModels: (config, deps) => listSubscriptionModels(cli, config, deps),
     create(config, deps) {
       const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
@@ -160,7 +163,7 @@ export function subscription(cli: Cli): Adapter {
           }
           const runTurn = (id?: string, start = 0) => {
             const input = makeInput(req, start)
-            return backend.turn({ id, cwd, effort, model: config.model, ...input, signal, lifetime: req.sessionLifetime ?? 'history', schema: replySchema, env: subscriptionEnv() })
+            return backend.turn({ id, cwd, effort, fastMode: cli === 'codex' && config.options?.fastMode === true, model: config.model, ...input, signal, lifetime: req.sessionLifetime ?? 'history', schema: replySchema, env: subscriptionEnv() })
           }
           consumedId = previous?.cursor.id
           try {

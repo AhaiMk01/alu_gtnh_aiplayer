@@ -92,6 +92,7 @@ async function useModel(line, providerId, modelId, control, what) {
 function optionFields(box, kind, scope, currentOptions, modelName) {
   const adapter = providerState.adapters.find((a) => a.kind === kind)
   const readers = new Map()
+  const modelListeners = []
   put(box, 
     ...(adapter?.options ?? [])
       .filter((opt) => (opt.scope ?? 'model') === scope)
@@ -99,8 +100,14 @@ function optionFields(box, kind, scope, currentOptions, modelName) {
         const value = currentOptions && opt.key in currentOptions ? currentOptions[opt.key] : opt.default
         if (opt.type === 'boolean') {
           const input = h('input', { type: 'checkbox', checked: value === true })
+          if (modelName && opt.key === 'fastMode') {
+            modelListeners.push((model) => {
+              input.disabled = model?.supportsFast === false
+              if (input.disabled) input.checked = false
+            })
+          }
           readers.set(opt.key, () => input.checked)
-          return h('div', null, h('label', { class: 'check' }, input, ` ${opt.key}`), h('p', { class: 'hint', text: opt.description }))
+          return h('div', null, h('label', { class: 'check' }, input, ` ${opt.label ?? opt.key}`), h('p', { class: 'hint', text: opt.description }))
         }
         const input = h('select', { id: `option-${scope}-${opt.key}` }, (opt.values ?? []).map((v) => h('option', { value: v, text: v, selected: v === value })))
         readers.set(opt.key, () => input.value)
@@ -113,18 +120,19 @@ function optionFields(box, kind, scope, currentOptions, modelName) {
             addLevel(value)
             input.value = value
           }
-          modelName.onModelChange = (model) => {
+          modelListeners.push((model) => {
             const levels = model?.effortLevels
             levels?.forEach(addLevel)
             for (const option of input.options) {
               option.disabled = levels != null && option.value !== opt.default && !levels.includes(option.value)
             }
             if (input.selectedOptions[0]?.disabled) input.value = opt.default
-          }
+          })
         }
         return field(opt.label ?? opt.key, input, opt.description)
       }),
   )
+  if (modelName) modelName.onModelChange = (model) => modelListeners.forEach(update => update(model))
   return () => Object.fromEntries([...readers.entries()].map(([key, read]) => [key, read()]))
 }
 
@@ -366,6 +374,7 @@ function modelSummary(m) {
   const parts = []
   if (m.label && m.label !== m.name) parts.push(m.name)
   if (m.vision) parts.push('能看图')
+  if (m.options?.fastMode === true) parts.push('Fast')
   if (m.maxOutputTokens) parts.push(`输出上限 ${num(m.maxOutputTokens)}`)
   if (m.temperature !== undefined) parts.push(`温度 ${m.temperature}`)
   if (m.extraBody) parts.push(`额外参数 ${Object.keys(m.extraBody).join('、')}`)
