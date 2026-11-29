@@ -143,6 +143,7 @@ export interface UsageRecord {
 
 /** 面板用来渲染“适配器开关”的说明。 */
 export interface AdapterOptionInfo {
+  label?: string
   key: string
   description: string
   type: 'boolean' | 'enum'
@@ -159,6 +160,7 @@ export interface AdapterOptionInfo {
 export interface RemoteModel {
   /** 模型名：发请求时填的就是它。 */
   id: string
+  effortLevels?: string[]
   /** 接口给的显示名，可能没有。 */
   label?: string
 }
