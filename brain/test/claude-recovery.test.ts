@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises'
 import { createRequire, registerHooks } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createClient } from '../src/llm/registry.ts'
+import { createClient, listRemoteModels } from '../src/llm/registry.ts'
 import type { GenerateRequest, ProviderConfig } from '../src/llm/types.ts'
 import { tmpDir, waitFor } from './helpers.ts'
 
@@ -55,6 +55,14 @@ function useRealSdkMock(t: test.TestContext) {
   })
   return { dir, cwd, client, retries }
 }
+
+test('Claude subscription lists selectable models without sending a turn', sdk, async t => {
+  const { dir, cwd } = useRealSdkMock(t)
+  assert.deepEqual(await listRemoteModels(config, { dataDir: dir }), {
+    ok: true, models: [{ id: 'sonnet', label: 'Claude Sonnet' }],
+  })
+  assert.equal(existsSync(join(cwd, 'turns.jsonl')), false)
+})
 
 test('a new Claude client resumes the saved session in a new CLI process', sdk, async t => {
   const { dir, cwd, client } = useRealSdkMock(t)

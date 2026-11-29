@@ -8,7 +8,7 @@ import { subscription } from './subscription.ts'
 import { withRetry } from './retry.ts'
 import type { RetryOptions } from './retry.ts'
 import type { LlmErrorKind } from './errors.ts'
-import type { Adapter, AdapterOptionInfo, GenerateRequest, LlmClient, ProviderConfig, RemoteModel, UsageRecord } from './types.ts'
+import type { Adapter, AdapterDeps, AdapterOptionInfo, GenerateRequest, LlmClient, ProviderConfig, RemoteModel, UsageRecord } from './types.ts'
 import { errorText } from '../util.ts'
 
 export const ADAPTERS = {
@@ -50,12 +50,12 @@ export interface RemoteModelsResult {
  * 问一家接口它有哪些模型，给面板填模型名时挑。不重试；拉不到不算故障——照样可以手填模型名。
  * config.model 用不上，可以是空的。
  */
-export async function listRemoteModels(config: ProviderConfig, opts: { fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<RemoteModelsResult> {
+export async function listRemoteModels(config: ProviderConfig, opts: AdapterDeps & { signal?: AbortSignal } = {}): Promise<RemoteModelsResult> {
   if (!isProviderKind(config.kind)) return { ok: false, error: { kind: 'bad_request', message: `unknown provider kind: ${String(config.kind)}` } }
   const adapter: Adapter = ADAPTERS[config.kind]
   if (!adapter.listModels) return { ok: false, error: { kind: 'unsupported', message: 'this kind of interface has no way to list its models' } }
   try {
-    const models = await adapter.listModels(config, { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.signal ? { signal: opts.signal } : {}) })
+    const models = await adapter.listModels(config, opts)
     const unique = [...new Map(models.map((m) => [m.id, m])).values()].sort((a, b) => a.id.localeCompare(b.id))
     return { ok: true, models: unique }
   } catch (e) {
