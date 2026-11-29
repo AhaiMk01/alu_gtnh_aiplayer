@@ -1,5 +1,5 @@
 import { PassThrough } from 'node:stream'
-import type { Query, SDKAssistantMessage, SDKResultError, SDKResultSuccess, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { EffortLevel, Query, SDKAssistantMessage, SDKResultError, SDKResultSuccess, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { GenerateRequest, ImageAttachment } from './types.ts'
 import { classifySubscriptionError, LlmError } from './errors.ts'
 
@@ -69,7 +69,9 @@ export async function listClaudeModels(cwd: string, env: NodeJS.ProcessEnv, sign
   try {
     await requireSubscription(session)
     const models = await session.supportedModels()
-    return models.map(({ value, displayName }) => ({ id: value, label: displayName }))
+    return models.map(({ value, displayName, supportsEffort, supportedEffortLevels }) => ({
+      id: value, label: displayName, effortLevels: supportsEffort === false ? [] : (supportedEffortLevels ?? (supportsEffort ? undefined : [])),
+    }))
   } finally {
     signal.removeEventListener('abort', cancel)
     input.end()
@@ -77,7 +79,17 @@ export async function listClaudeModels(cwd: string, env: NodeJS.ProcessEnv, sign
   }
 }
 
+export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly EffortLevel[]
+
 export class ClaudeWorkers {
+  private readonly effort?: EffortLevel
+
+  constructor(effort: unknown) {
+    if (effort === undefined || effort === 'default') return
+    this.effort = claudeEfforts.find(level => level === effort)
+    if (!this.effort) throw new LlmError('bad_request', '无效的 Claude 思考强度')
+  }
+
   private readonly idle = new Map<string, Worker>()
   private readonly workers = new Set<Worker>()
   // Each line owns one client. Helpers share that client but have independent sessions.
@@ -119,6 +131,7 @@ export class ClaudeWorkers {
     const input = cached?.input ?? new PassThrough({ objectMode: true })
     const worker: Worker = cached ?? { input, query: query({ prompt: input, options: {
       cwd, env: opts.env, resume: id, model: model === 'default' ? undefined : model,
+      ...(this.effort && { effort: this.effort }),
       persistSession: lifetime === 'history', settingSources: [], strictMcpConfig: true, tools: [], permissionMode: 'dontAsk',
       extraArgs: { 'disable-slash-commands': null }, outputFormat: { type: 'json_schema', schema: opts.schema },
     } }) }
