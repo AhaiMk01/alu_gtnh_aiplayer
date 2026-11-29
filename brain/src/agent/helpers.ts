@@ -90,6 +90,7 @@ export interface HelpersDeps {
 interface Running {
   record: HelperRecord
   abort: AbortController
+  releaseSession?: () => void
   /** 被谁停的（给人看的一句）；没被停是 undefined。 */
   stopping?: string
   /** 大脑要停：它没想完，不交回，留给下次启动告诉对话线。 */
@@ -296,7 +297,7 @@ export class Helpers {
       // 走到这里是程序自己的毛病：记下来，照样交回（它想到的不能悄悄丢）
       r.log.add({ kind: 'error', text: `子思维 ${id} 内部出错：${e instanceof Error ? (e.stack ?? e.message) : String(e)}` })
       if (this.running.get(id) === r && r.record.status === 'running') this.finish(r, 'failed', this.lastText(r), `程序内部出错：${errorText(e)}。${this.lastText(r) ? '下面是它出错前最后写的话。' : ''}`)
-    })
+    }).finally(() => r.releaseSession?.())
     return `Helper ${id} is thinking about it now (at most ${record.maxSteps} steps). There is nothing to wait for: when it ends, what it wrote last comes to you whole, as an event that wakes you. ${this.running.size} of ${HELPERS_MAX} helpers are thinking now.`
   }
 
@@ -442,6 +443,8 @@ export class Helpers {
     }
     try {
       const result = await llm.generate(req)
+      r.releaseSession?.()
+      r.releaseSession = result.releaseSession
       const asked = result.message.content.filter((p) => p.type === 'tool_call').length
       settle({
         state: 'done',

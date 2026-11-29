@@ -129,7 +129,7 @@ export interface PanelDeps {
   reminders: { list(): Reminder[]; remove(id: string): boolean }
   /** 它写的程序（例程、run_program）每次运行的明细。没提供时 /api/runs 是空的。 */
   runs?: RunLogStore
-  testConnection(config: ProviderConfig): Promise<TestConnectionResult>
+  testConnection(config: ProviderConfig, signal: AbortSignal): Promise<TestConnectionResult>
   /** 问一家接口它有哪些模型（config.model 用不上）。 */
   listModels(config: ProviderConfig): Promise<RemoteModelsResult>
   /** 静态文件目录，默认 panel/public。 */
@@ -487,6 +487,7 @@ export class PanelServer {
       this.changePassword(req, res, body)
       return
     }
+    if (route === '/providers/test' && method === 'POST') return this.testProvider(body, res)
     const result = await this.dispatch(method, route, body, url)
     this.json(res, 200, result)
   }
@@ -651,8 +652,6 @@ export class PanelServer {
         return this.providers()
       case 'POST /providers':
         return this.createProvider(body)
-      case 'POST /providers/test':
-        return this.testProvider(body)
       case 'POST /providers/remote-models':
         return this.remoteModels(body)
       case 'POST /models/use':
@@ -1065,10 +1064,19 @@ export class PanelServer {
   }
 
   /** 测试连接：可以测还没保存的草稿。测哪个模型：modelId 指已保存的一个，否则就是请求里带的模型名和设置。 */
-  private async testProvider(body: Record<string, unknown>): Promise<unknown> {
+  private async testProvider(body: Record<string, unknown>, res: http.ServerResponse): Promise<void> {
+    if (res.destroyed) return
     const provider = this.providerFor(body)
     const model = typeof body.modelId === 'string' ? this.findModel(provider, body.modelId) : this.modelFrom(body, provider, 'draft')
-    return this.deps.testConnection(resolveModel(provider, model))
+    const probe = new AbortController()
+    const disconnect = () => probe.abort()
+    res.once('close', disconnect)
+    try {
+      const result = await this.deps.testConnection(resolveModel(provider, model), probe.signal)
+      if (!res.destroyed) this.json(res, 200, result)
+    } finally {
+      res.off('close', disconnect)
+    }
   }
 
   /** 问接口它有哪些模型，给填模型名时挑。拉不到（接口没有这个功能、key 不对、网络不通）不是错误：结果里说明原因，照样可以手填。 */

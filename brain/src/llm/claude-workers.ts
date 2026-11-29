@@ -1,11 +1,12 @@
 import { PassThrough } from 'node:stream'
 import type { Query, SDKAssistantMessage, SDKResultError, SDKResultSuccess, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { ImageAttachment } from './types.ts'
+import type { GenerateRequest, ImageAttachment } from './types.ts'
 import { classifySubscriptionError, LlmError } from './errors.ts'
 
 interface Worker {
   query: Query
   input: PassThrough
+  idleId?: string
   timer?: NodeJS.Timeout
 }
 
@@ -34,14 +35,24 @@ export function claudeResultError(event: FailedResult, assistantError?: SDKAssis
     case 'overloaded': return new LlmError('overloaded', message)
     case 'rate_limit': return new LlmError('rate_limit', message)
     case 'server_error': return new LlmError('server', message)
-    default: return error
+    default: return !assistantError && event.terminal_reason === 'api_error' && error.status === undefined
+      ? new LlmError('server', message) : error
   }
 }
 
 export class ClaudeWorkers {
   private readonly idle = new Map<string, Worker>()
   private readonly workers = new Set<Worker>()
+  // Each line owns one client. Helpers share that client but have independent sessions.
+  private lineWorker?: Worker
   private retired = false
+
+  discard(id: string) {
+    const worker = this.idle.get(id)
+    if (!worker) return
+    this.idle.delete(id)
+    this.stop(worker)
+  }
 
   close() {
     // The agent may still be finishing a turn using its old model after a settings change.
@@ -52,26 +63,39 @@ export class ClaudeWorkers {
 
   private stop(worker: Worker) {
     if (!this.workers.delete(worker)) return
+    if (this.lineWorker === worker) this.lineWorker = undefined
     clearTimeout(worker.timer)
     worker.input.end()
     worker.query.close()
   }
 
   async turn(opts: {
-    cwd: string; model: string; id?: string; singleTurn: boolean; signal: AbortSignal
+    cwd: string; model: string; id?: string; lifetime: NonNullable<GenerateRequest['sessionLifetime']>; signal: AbortSignal
     prompt: string; images: ImageAttachment[]; schema: Record<string, unknown>; env: NodeJS.ProcessEnv
   }) {
-    const { cwd, model, id, singleTurn, signal } = opts
-    const { query } = await import('@anthropic-ai/claude-agent-sdk')
+    const { cwd, model, id, lifetime, signal } = opts
+    const { query } = await import('@anthropic-ai/claude-agent-sdk').catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
+          error.message.includes("'@anthropic-ai/claude-agent-sdk'")) {
+        throw new LlmError('bad_request', '当前版本缺少 Claude Agent SDK。请用 AIPLAYER_CLAUDE_SDK=yes 重新部署，或在源码的 brain/ 目录运行 npm ci --omit=dev --include=optional。', { cause: error })
+      }
+      throw error
+    })
     signal.throwIfAborted()
     const cached = id ? this.idle.get(id) : undefined
+    if (id && !cached && lifetime === 'process') throw new LlmError('bad_request', 'Claude helper session not found')
     if (id) this.idle.delete(id)
     const input = cached?.input ?? new PassThrough({ objectMode: true })
-    const worker = cached ?? { input, query: query({ prompt: input, options: {
+    const worker: Worker = cached ?? { input, query: query({ prompt: input, options: {
       cwd, env: opts.env, resume: id, model: model === 'default' ? undefined : model,
-      persistSession: !singleTurn, settingSources: [], strictMcpConfig: true, tools: [], permissionMode: 'dontAsk',
+      persistSession: lifetime === 'history', settingSources: [], strictMcpConfig: true, tools: [], permissionMode: 'dontAsk',
       extraArgs: { 'disable-slash-commands': null }, outputFormat: { type: 'json_schema', schema: opts.schema },
     } }) }
+    worker.idleId = undefined
+    if (lifetime === 'history') {
+      if (this.lineWorker?.idleId) this.discard(this.lineWorker.idleId)
+      this.lineWorker = worker
+    }
     clearTimeout(worker.timer)
     this.workers.add(worker)
     const cancel = () => this.stop(worker)
@@ -79,7 +103,7 @@ export class ClaudeWorkers {
     try {
       if (!cached) {
         const account = await worker.query.accountInfo()
-        if (account.apiProvider !== 'firstParty' || !account.subscriptionType || account.apiKeySource) {
+        if (!account || account.apiProvider !== 'firstParty' || !account.subscriptionType || account.apiKeySource) {
           throw new LlmError('auth', '请用运行 brain 的账号登录 Claude 订阅')
         }
       }
@@ -95,6 +119,7 @@ export class ClaudeWorkers {
       // A for-await loop would close the Query iterator when returning the first result.
       for (;;) {
         const { value: event, done } = await worker.query.next()
+        signal.throwIfAborted()
         if (done) throw new LlmError('server', 'Claude 会话在返回结果前退出')
         if (event.type === 'assistant' && event.parent_tool_use_id === null) assistantError = event.error
         if (event.type !== 'result') continue
@@ -102,29 +127,28 @@ export class ClaudeWorkers {
           throw claudeResultError(event, assistantError)
         }
         if (id && event.session_id !== id) throw new LlmError('bad_request', 'Claude 恢复了其他会话')
-        if (singleTurn || this.retired) this.stop(worker)
-        else {
-          // Bound idle children left by finished helpers and rewritten game histories.
-          const oldest = this.idle.keys().next()
-          if (this.idle.size >= 4 && !oldest.done) {
-            this.stop(this.idle.get(oldest.value)!)
-            this.idle.delete(oldest.value)
-          }
-          this.idle.set(event.session_id, worker)
-          worker.timer = setTimeout(() => {
-            this.idle.delete(event.session_id)
-            this.stop(worker)
-          }, 30 * 60_000).unref()
-        }
         const u = event.usage
         const read = u.cache_read_input_tokens ?? 0
         const write = u.cache_creation_input_tokens ?? 0
-        return { id: event.session_id, value: event.structured_output, usage: {
+        const reply = { id: event.session_id, value: event.structured_output, usage: {
           inputTokens: u.input_tokens + read + write, outputTokens: u.output_tokens, cacheReadTokens: read, cacheWriteTokens: write,
         } }
+        if (lifetime === 'singleTurn' || this.retired || (lifetime === 'history' && this.lineWorker !== worker)) this.stop(worker)
+        else {
+          const oldest = this.idle.keys().next()
+          if (this.idle.size >= 4 && !oldest.done) this.discard(oldest.value)
+          this.idle.set(event.session_id, worker)
+          worker.idleId = event.session_id
+          worker.timer = setTimeout(() => this.discard(event.session_id), 30 * 60_000).unref()
+        }
+        return reply
       }
     } catch (error) {
       this.stop(worker)
+      if (!signal.aborted && error instanceof Error && !(error instanceof LlmError) &&
+          /Claude Code process (?:exited|terminated)|Query closed before (?:response received|initialize was sent|spawn)|Cannot write to terminated process|ProcessTransport is not ready for writing|Failed to write to process stdin|\b(?:EPIPE|ECONNRESET)\b/i.test(error.message)) {
+        throw new LlmError('server', error.message, { cause: error })
+      }
       throw error
     } finally {
       signal.removeEventListener('abort', cancel)

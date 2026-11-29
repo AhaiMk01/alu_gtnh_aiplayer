@@ -69,7 +69,7 @@ describe('OpenAI 兼容适配器', () => {
     assert.equal(sent.body.max_tokens, 777)
     assert.equal(sent.body.temperature, 0.3)
     assert.equal(sent.body.top_p, 0.9)
-    // 有的上游只认 auto，别的值整个请求 400：从不发这个字段
+    // 有的上游只认 auto，别的值整个请求 400：默认不设置这个字段
     assert.equal(sent.body.tool_choice, undefined)
     assert.deepEqual(sent.body.tools[0], {
       type: 'function',

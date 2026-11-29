@@ -391,6 +391,7 @@ async function main(): Promise<void> {
   })
 
   // ── 面板 ──
+  const panelRequests = new AbortController()
   const panel = new PanelServer({
     comeBack: (reason) => presence?.comeBack(reason) ?? Promise.resolve(),
     config,
@@ -418,7 +419,9 @@ async function main(): Promise<void> {
     reminders,
     runs: runLogs,
     // 测试连接也花 token，一样记账
-    testConnection: (provider) => testConnection(provider, { onUsage: (record) => usage.add(record.usage) }),
+    testConnection: (provider, signal) => testConnection(provider, {
+      dataDir, signal: AbortSignal.any([panelRequests.signal, signal]), onUsage: (record) => usage.add(record.usage),
+    }),
     listModels: (provider) => listRemoteModels(provider),
   })
   const want = config.panelAddress()
@@ -454,6 +457,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string): void => {
     if (stopping) return
     stopping = true
+    panelRequests.abort()
     clearInterval(cursorTimer)
     info(`收到 ${signal}，正在退出`)
     const force = setTimeout(() => process.exit(1), 8000)
