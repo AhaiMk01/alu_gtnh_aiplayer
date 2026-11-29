@@ -628,6 +628,19 @@ describe('面板：一个服务商下面的多个模型', () => {
     assert.equal((await s.call('DELETE', `/api/providers/${providerId}/models/${firstId}`, {})).status, 404)
   })
 
+  it('Claude 订阅在创建和编辑模型后保留思考强度，测试连接使用保存的值', async t => {
+    const s = await setup(t)
+    await s.login()
+    const created = await s.call('POST', '/api/providers', { kind: 'claude-subscription', model: 'sonnet', options: { effort: 'high' } })
+    assert.equal(created.status, 200)
+    const p = created.json.provider
+    assert.equal(p.models[0].options.effort, 'high')
+    const changed = await s.call('PUT', `/api/providers/${p.id}/models/${p.models[0].id}`, { name: 'sonnet', options: { effort: 'low' } })
+    assert.equal(changed.status, 200)
+    await s.call('POST', '/api/providers/test', { id: p.id, modelId: p.models[0].id })
+    assert.equal(s.tested.at(-1)?.options?.effort, 'low')
+  })
+
   it('从接口拉模型列表：用已保存的 key 去问，拉到了给出列表；拉不到把原因给人看（照样可以手填）；正在填的草稿也能拉', async (t) => {
     const s = await setup(t)
     await s.login()

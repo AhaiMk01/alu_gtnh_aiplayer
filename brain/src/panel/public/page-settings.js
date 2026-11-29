@@ -89,7 +89,7 @@ async function useModel(line, providerId, modelId, control, what) {
 }
 
 /** 适配器的开关画成表单项。scope 是 provider 或 model：只画跟着它走的那些。返回一个读出当前值的函数。 */
-function optionFields(box, kind, scope, currentOptions) {
+function optionFields(box, kind, scope, currentOptions, modelName) {
   const adapter = providerState.adapters.find((a) => a.kind === kind)
   const readers = new Map()
   put(box, 
@@ -102,9 +102,18 @@ function optionFields(box, kind, scope, currentOptions) {
           readers.set(opt.key, () => input.checked)
           return h('div', null, h('label', { class: 'check' }, input, ` ${opt.key}`), h('p', { class: 'hint', text: opt.description }))
         }
-        const input = h('select', null, (opt.values ?? []).map((v) => h('option', { value: v, text: v, selected: v === value })))
+        const input = h('select', { id: `option-${scope}-${opt.key}` }, (opt.values ?? []).map((v) => h('option', { value: v, text: v, selected: v === value })))
         readers.set(opt.key, () => input.value)
-        return h('div', null, h('label', { text: opt.key }), input, h('p', { class: 'hint', text: opt.description }))
+        if (modelName && opt.key === 'effort') {
+          modelName.onModelChange = (model) => {
+            const levels = model?.effortLevels
+            for (const option of input.options) {
+              option.disabled = levels != null && option.value !== opt.default && !levels.includes(option.value)
+            }
+            if (input.selectedOptions[0]?.disabled) input.value = opt.default
+          }
+        }
+        return field(opt.label ?? opt.key, input, opt.description)
       }),
   )
   return () => Object.fromEntries([...readers.entries()].map(([key, read]) => [key, read()]))
@@ -118,6 +127,16 @@ function modelNameField(id, value, providerDraft) {
   const input = h('input', { id, type: 'text', value: value ?? '', placeholder: '模型名，照服务商文档填，或者从接口拉取', spellcheck: false, autocomplete: 'off' })
   const list = h('select', { hidden: true, 'aria-label': '从列表选择模型' })
   let models = []
+  let revision = 0
+  const control = { input, onModelChange: null, reset() {
+    revision++
+    models = []
+    list.hidden = true
+    note.className = 'hint'
+    note.textContent = '发给接口的模型名。'
+    notifyModel()
+  } }
+  const notifyModel = () => control.onModelChange?.(models.find((m) => m.id === input.value.trim()))
   function showChoices(filter = '') {
     const query = filter.trim().toLowerCase()
     const matches = models.filter((m) => m.id.toLowerCase().includes(query) || m.label?.toLowerCase().includes(query))
@@ -125,15 +144,18 @@ function modelNameField(id, value, providerDraft) {
       matches.map((m) => h('option', { value: m.id, text: m.label && m.label !== m.id ? `${m.label}（${m.id}）` : m.id })))
     list.disabled = matches.length === 0
   }
-  input.addEventListener('input', () => { if (models.length) showChoices(input.value) })
+  input.addEventListener('input', () => {
+    if (models.length) showChoices(input.value)
+    notifyModel()
+  })
   list.addEventListener('change', () => {
     input.value = list.value
+    notifyModel()
   })
   const note = h('p', { class: 'hint', text: '发给接口的模型名。' })
   const fetchBtn = button('从接口拉取', { class: 'small' }, async () => {
-    models = []
-    list.hidden = true
-    note.className = 'hint'
+    control.reset()
+    const requested = revision
     note.textContent = '正在问接口有哪些模型…'
     let draft
     try {
@@ -144,10 +166,12 @@ function modelNameField(id, value, providerDraft) {
       return
     }
     const res = await act(fetchBtn, () => api('POST', '/providers/remote-models', draft))
+    if (requested !== revision) return
     if (!res) {
       note.textContent = '发给接口的模型名。'
     } else if (res.ok) {
       models = res.models
+      notifyModel()
       if (models.length) {
         showChoices()
         list.hidden = false
@@ -158,7 +182,8 @@ function modelNameField(id, value, providerDraft) {
       note.textContent = `没拉到（${res.error.kind}${res.error.status ? `，HTTP ${res.error.status}` : ''}）：${res.error.message}。手填模型名也行。`
     }
   })
-  return { input, node: h('div', null, h('label', { for: id, text: '模型名' }), h('div', { class: 'row nowrap' }, h('div', { class: 'fill' }, input), fetchBtn), list, note) }
+  control.node = h('div', null, h('label', { for: id, text: '模型名' }), h('div', { class: 'row nowrap' }, h('div', { class: 'fill' }, input), fetchBtn), list, note)
+  return control
 }
 
 function testResultBox(res) {
@@ -179,6 +204,8 @@ function providerForm(provider) {
   const apiKey = h('input', { id: 'pf-key', type: 'password', autocomplete: 'off', placeholder: p.apiKeySet ? `已设置（${p.apiKeyMasked}），留空表示不修改` : '还没设置' })
   const headers = h('textarea', { id: 'pf-headers', class: 'mono', rows: 2, placeholder: '{"anthropic-beta": "…"}', value: p.extraHeaders ? JSON.stringify(p.extraHeaders, null, 2) : '' })
   const optionsBox = h('div', { class: 'fields field-wide' })
+  const firstOptions = h('div', { class: 'fields field-wide', hidden: true })
+  let readFirstOptions = () => ({})
   let readOptions = () => ({})
   const renderOptions = () => {
     const adapter = adapters.find((a) => a.kind === kind.value)
@@ -190,6 +217,12 @@ function providerForm(provider) {
     }
     loginHint.hidden = !local
     baseUrl.placeholder = adapter ? `例如 ${adapter.baseUrlExample}` : ''
+    if (first) {
+      firstOptions.hidden = kind.value !== 'claude-subscription'
+      first.onModelChange = null
+      first.reset()
+      readFirstOptions = firstOptions.hidden ? () => ({}) : optionFields(firstOptions, kind.value, 'model', {}, first)
+    }
     readOptions = optionFields(optionsBox, kind.value, 'provider', kind.value === p.kind ? p.options : undefined)
   }
   kind.addEventListener('change', renderOptions)
@@ -216,7 +249,10 @@ function providerForm(provider) {
       saveBtn,
       () => {
         const body = collect()
-        if (first && first.input.value.trim()) body.model = first.input.value.trim()
+        if (first && first.input.value.trim()) {
+          body.model = first.input.value.trim()
+          Object.assign(body.options, readFirstOptions())
+        }
         return isNew ? api('POST', '/providers', body) : api('PUT', `/providers/${provider.id}`, body)
       },
       '已保存',
@@ -233,7 +269,7 @@ function providerForm(provider) {
       loginHint,
       h('div', { class: 'field-wide' }, h('label', { for: 'pf-url', text: '服务地址' }), baseUrl),
       field('API key', apiKey, '只写不读：保存后这里只显示掩码。'),
-      first ? first.node : null,
+      first ? [first.node, firstOptions] : null,
       optionsBox,
       h('div', { class: 'field-wide' }, h('label', { for: 'pf-headers', text: '额外请求头（JSON 对象，可留空）' }), headers),
     ),
@@ -257,7 +293,7 @@ function modelForm(provider, model, isNew) {
   const timeout = h('input', { id: 'mf2-timeout', type: 'number', min: 1, value: m.timeoutMs ? Math.round(m.timeoutMs / 1000) : '', placeholder: '默认 120' })
   const extraBody = h('textarea', { id: 'mf2-body', class: 'mono', rows: 3, placeholder: '{"reasoning_effort": "low"}', value: m.extraBody ? JSON.stringify(m.extraBody, null, 2) : '' })
   const optionsBox = h('div', { class: 'fields field-wide' })
-  const readOptions = optionFields(optionsBox, provider.kind, 'model', m.options)
+  const readOptions = optionFields(optionsBox, provider.kind, 'model', m.options, name)
   const vision = h('input', { id: 'mf2-vision', type: 'checkbox', checked: m.vision === true })
 
   const collect = () => {

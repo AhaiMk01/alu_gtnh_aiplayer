@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, write
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-const { values } = parseArgs({ options: { resume: { type: 'string' } }, strict: false, allowPositionals: true })
+const { values } = parseArgs({ options: { resume: { type: 'string' }, effort: { type: 'string' } }, strict: false, allowPositionals: true })
 const sessionId = values.resume ?? randomUUID()
 
 function send(frame) {
@@ -41,7 +41,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         request_id: msg.request_id,
         response: {
           account: { apiProvider: 'firstParty', subscriptionType: 'pro' },
-          models: [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Sonnet' }],
+          models: [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Sonnet', supportedEffortLevels: ['low', 'high'] }],
         },
       },
     })
@@ -49,7 +49,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
   if (msg.type !== 'user') return
   const prompt = msg.message?.content?.[0]?.text ?? ''
-  appendFileSync('turns.jsonl', JSON.stringify({ pid: process.pid, sessionId, prompt }) + '\n')
+  appendFileSync('turns.jsonl', JSON.stringify({ pid: process.pid, sessionId, prompt, effort: values.effort }) + '\n')
   const fault = takeFault(['turn-crash', 'hang-turn', 'idle-exit0', 'idle-exit1'])
   if (fault === 'turn-crash') process.exit(1)
   if (fault === 'hang-turn') {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isRecord } from '../util.ts'
 import { CodexClient } from './codex-server.ts'
-import { ClaudeWorkers, listClaudeModels } from './claude-workers.ts'
+import { claudeEfforts, ClaudeWorkers, listClaudeModels } from './claude-workers.ts'
 import { LlmError } from './errors.ts'
 import { withoutImages } from './messages.ts'
 import type { Adapter, AssistantMessage, CliSession, GenerateRequest, GenerateResult, ImageAttachment, Message, ProviderConfig, Usage } from './types.ts'
@@ -122,11 +122,15 @@ const listModels: NonNullable<Adapter['listModels']> = async (config, deps) => {
 
 export function subscription(cli: Cli): Adapter {
   return {
-    label: cli === 'claude' ? 'Claude Code（Claude 订阅）' : 'Codex（ChatGPT 订阅）', baseUrlExample: '', options: [],
+    label: cli === 'claude' ? 'Claude Code（Claude 订阅）' : 'Codex（ChatGPT 订阅）', baseUrlExample: '',
+    options: cli === 'claude' ? [{
+      key: 'effort', label: '思考强度', type: 'enum', default: 'default', values: ['default', ...claudeEfforts],
+      description: 'default 使用 Claude 默认强度。拉取模型后可查看该型号支持的档位。',
+    }] : [],
     ...(cli === 'claude' && { listModels }),
     create(config, deps) {
       const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
-      const backend = cli === 'claude' ? new ClaudeWorkers() : new CodexClient()
+      const backend = cli === 'claude' ? new ClaudeWorkers(config.options?.effort) : new CodexClient()
       const processCursors = new WeakSet<CliSession>()
       return { close: () => backend.close(), async generate(req): Promise<GenerateResult> {
         const timeout = AbortSignal.timeout(Math.max(config.timeoutMs ?? 120_000, req.minTimeoutMs ?? 0))

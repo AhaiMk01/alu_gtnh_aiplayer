@@ -59,9 +59,24 @@ function useRealSdkMock(t: test.TestContext) {
 test('Claude subscription lists selectable models without sending a turn', sdk, async t => {
   const { dir, cwd } = useRealSdkMock(t)
   assert.deepEqual(await listRemoteModels(config, { dataDir: dir }), {
-    ok: true, models: [{ id: 'sonnet', label: 'Claude Sonnet' }],
+    ok: true, models: [{ id: 'sonnet', label: 'Claude Sonnet', effortLevels: ['low', 'high'] }],
   })
   assert.equal(existsSync(join(cwd, 'turns.jsonl')), false)
+})
+
+test('a saved effort reaches the Claude CLI on a resumed session', sdk, async t => {
+  const { dir, cwd, client } = useRealSdkMock(t)
+  const first = await client.generate(req)
+  client.close?.()
+  const next = createClient({ ...config, options: { effort: 'high' } }, { dataDir: dir })
+  try {
+    const reply = await next.generate({ ...req, messages: [...req.messages, first.message, ...req.messages] })
+    assert.equal(reply.message.cliSession?.id, first.message.cliSession?.id)
+    const turns = readFileSync(join(cwd, 'turns.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(turns.map(turn => turn.effort), [undefined, 'high'])
+  } finally {
+    next.close?.()
+  }
 })
 
 test('a new Claude client resumes the saved session in a new CLI process', sdk, async t => {
