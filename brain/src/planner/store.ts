@@ -212,24 +212,20 @@ export function recordSummary(record: PlannerRecord): PlannerRecordSummary {
   }
 }
 
-/**
- * Flush the directory so the new link survives a crash. Windows cannot fsync a directory handle (EPERM) and has no
- * equivalent call; NTFS journals the directory entry itself.
- */
-async function syncDirectory(directory: string): Promise<void> {
-  if (process.platform === 'win32') return
-  const handle = await open(directory, 'r')
-  try { await handle.sync() } finally { await handle.close() }
-}
-
-/**
- * Open a record for reading, refusing a symbolic link. O_NOFOLLOW does it in the open call where the platform has
- * the flag. Windows does not define it, so the directory entry is checked first.
- */
-async function openWithoutFollowing(file: string): Promise<FileHandle> {
+async function openRecord(file: string): Promise<FileHandle> {
   if (typeof constants.O_NOFOLLOW === 'number') return open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
-  if ((await lstat(file)).isSymbolicLink()) throw new Error('the record is a symbolic link')
-  return open(file, constants.O_RDONLY)
+  // Without O_NOFOLLOW, verify that open returned the regular file we inspected.
+  const entry = await lstat(file, { bigint: true })
+  if (!entry.isFile()) throw new Error('the record is not a regular file')
+  const handle = await open(file, 'r')
+  try {
+    const opened = await handle.stat({ bigint: true })
+    if (opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error('the record changed while opening')
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
 }
 
 /** Append-only files: publish a fully fsynced inode with link(), which never replaces an old record. */
@@ -258,7 +254,11 @@ export class PlannerStore {
         await file.close()
       }
       await link(temporary, target)
-      await syncDirectory(this.directory)
+      // Windows supports syncing the record file, but rejects fsync on the directory handle.
+      if (process.platform !== 'win32') {
+        const directory = await open(this.directory, 'r')
+        try { await directory.sync() } finally { await directory.close() }
+      }
     } finally {
       await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
     }
@@ -269,7 +269,7 @@ export class PlannerStore {
     assertPlannerId(id)
     let file
     try {
-      file = await openWithoutFollowing(path.join(this.directory, `${id}.json`))
+      file = await openRecord(path.join(this.directory, `${id}.json`))
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new PlannerStoreError('not_found', `No planner record ${id}. Use list to find saved analyses.`)
       throw new PlannerStoreError('unreadable_record', `Could not open planner record ${id}: ${(error as Error).message}`)
