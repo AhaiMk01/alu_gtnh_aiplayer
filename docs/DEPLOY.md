@@ -86,7 +86,8 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
 **订阅模型（Claude / ChatGPT）部署说明：**
 - **只用 API 或 Codex** 时，两个部署脚本默认跳过 npm。部署测试照常运行，需要真实 Claude SDK 的测试会跳过。
 - **Claude 订阅** 需要官方 Agent SDK 和当前平台的原生程序。先用运行服务的系统账号登录 Claude。部署脚本从目标实例的 `config.json` 读取接口列表，配置了 `claude-subscription` 就安装 SDK。正式服读取 `$AIPLAYER_LIVE_ROOT/data/config.json`，测试服读取 `brain/data/testserver/config.json`。
-- **首次启用或移除 Claude** 时，可用 `AIPLAYER_CLAUDE_SDK=yes tools/live deploy` 提前安装，或用 `AIPLAYER_CLAUDE_SDK=no tools/live deploy` 省略 SDK。默认值为 `auto`，也可以在 `tools/local.env` 设置。同一提交可重新部署以添加或移除 SDK。`tools/brain deploy` 支持相同设置。
+- **首次启用 Claude** 时，可用 `AIPLAYER_CLAUDE_SDK=yes tools/live deploy` 提前安装。在面板保存 Claude 接口前，再次以默认的 `auto` 部署会移除 SDK 并重启大脑，即使部署的是同一提交。要在此期间保留 SDK，可以在 `tools/local.env` 设置 `AIPLAYER_CLAUDE_SDK=yes`。
+- **临时覆盖部署设置** 时，在命令前指定 `AIPLAYER_CLAUDE_SDK=yes`、`no` 或 `auto` 即可覆盖 `tools/local.env` 的值。例如，`AIPLAYER_CLAUDE_SDK=no tools/live deploy` 会省略 SDK。`tools/brain deploy` 遵循相同的优先级。
 - 安装使用发布版本的锁文件，需要 npm 源或包含该平台依赖的本机缓存。切换前，脚本加载 SDK 并离线执行原生程序的 `claude --version`。安装或校验失败会中止发布。回滚时使用旧发布目录里的依赖。
 - 从源码运行 Claude 时，在 `brain/` 执行 `npm ci --omit=dev --include=optional`。部署旧提交时，脚本仍按该提交声明的必需依赖安装。
 - **ChatGPT（Codex）订阅**用运行服务的系统账号执行 `codex login` 并选择 ChatGPT 登录。systemd 服务默认 `PATH` 只包含 Node 所在 `bin` 目录和系统目录；若 `codex` 安装在其他目录（如 `~/.local/bin`、`~/.cargo/bin`），在 `service.env` 中设置 `PATH=...` 覆盖（手写 `aiplayer-brain.service` 时在 unit 中添加 `Environment=PATH=...`）。

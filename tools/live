@@ -32,7 +32,9 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+sdk_override=${AIPLAYER_CLAUDE_SDK:-}
 [[ -f $ROOT/tools/local.env ]] && { set -a; source "$ROOT/tools/local.env"; set +a; }
+[[ -z $sdk_override ]] || export AIPLAYER_CLAUDE_SDK="$sdk_override"
 LIVE=${AIPLAYER_LIVE_ROOT:-}
 SERVER=${AIPLAYER_LIVE_SERVER:-}
 BRIDGE_PORT=${AIPLAYER_LIVE_BRIDGE_PORT:-25590}
