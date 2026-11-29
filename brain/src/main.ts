@@ -418,7 +418,7 @@ async function main(): Promise<void> {
     testConnection: (provider, signal) => testConnection(provider, {
       dataDir, signal: AbortSignal.any([panelRequests.signal, signal]), onUsage: (record) => usage.add(record.usage),
     }),
-    listModels: (provider) => listRemoteModels(provider),
+    listModels: (provider, signal) => listRemoteModels(provider, { dataDir, signal: AbortSignal.any([panelRequests.signal, signal]) }),
   })
   const want = config.panelAddress()
   const bound = await panel.listen(want.host, want.port)

@@ -39,7 +39,10 @@ createInterface({ input: process.stdin }).on('line', line => {
       response: {
         subtype: 'success',
         request_id: msg.request_id,
-        response: { account: { apiProvider: 'firstParty', subscriptionType: 'pro' } },
+        response: {
+          account: { apiProvider: 'firstParty', subscriptionType: 'pro' },
+          models: [{ value: 'sonnet', displayName: 'Claude Sonnet', description: 'Sonnet' }],
+        },
       },
     })
     return
