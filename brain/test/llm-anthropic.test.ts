@@ -38,7 +38,7 @@ describe('Anthropic 兼容适配器', () => {
 
   it('发到 /v1/messages，带版本头和 x-api-key；system 和最后一个工具带缓存标记', async () => {
     llm.enqueue({ text: 'hi' })
-    await client({ extraBody: { top_k: 5 } }).generate(request([user('hello')], { toolChoice: 'required' }))
+    await client({ extraBody: { top_k: 5 } }).generate(request([user('hello')]))
     const sent = llm.requests[0]!
     assert.equal(sent.path, '/v1/messages')
     assert.equal(sent.headers['anthropic-version'], '2023-06-01')
@@ -52,7 +52,8 @@ describe('Anthropic 兼容适配器', () => {
       { name: 'say', description: 'Say something', input_schema: TOOLS[0]!.inputSchema },
       { name: 'go_to', description: 'Walk', input_schema: TOOLS[1]!.inputSchema, cache_control: { type: 'ephemeral' } },
     ])
-    assert.deepEqual(sent.body.tool_choice, { type: 'any' })
+    // 有的上游只认 auto，别的值整个请求 400：默认不设置这个字段
+    assert.equal(sent.body.tool_choice, undefined)
     assert.deepEqual(sent.body.messages, [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }])
   })
 

@@ -1133,7 +1133,6 @@ describe('一轮到了步数上限：再给一步收尾', () => {
 
     // 3 步加 1 步收尾。收尾那一步照旧发整份工具清单、不强制它调什么：说不说、跟谁说由它定，哪些会执行写在消息末尾
     assert.equal(h.talk.requests.length, 4)
-    assert.deepEqual(h.talk.requests.map((r) => r.toolChoice), [undefined, undefined, undefined, undefined])
     assert.deepEqual(h.talk.requests[3]!.tools.map((x) => x.name), h.talk.requests[0]!.tools.map((x) => x.name))
     const seen = h.talk.lastUserText(3)
     assert.ok(
@@ -1191,7 +1190,7 @@ describe('一轮到了步数上限：再给一步收尾', () => {
     assert.deepEqual(modelCalls(h, 'talk').map(([step, final]) => [step, final]), [[1, false], [2, false], [3, true], [1, false], [2, false]])
   })
 
-  it('干活线（开了个任务、又查了两步就到了上限）：收尾那一步不能调工具（toolChoice none）；它写的话连同“被截断了”“还在等任务”由程序报给对话线；它收尾的时候对话线的状态里写着这是收尾的一步', async (t) => {
+  it('干活线（开了个任务、又查了两步就到了上限）：收尾那一步照旧发整份工具清单，它调的工具不执行；它写的话连同“被截断了”“还在等任务”由程序报给对话线；它收尾的时候对话线的状态里写着这是收尾的一步', async (t) => {
     const h = makeAgent({ settings: { maxSteps: 3 } })
     t.after(h.cleanup)
     h.llm.enqueue(
@@ -1210,7 +1209,7 @@ describe('一轮到了步数上限：再给一步收尾', () => {
     await h.agent.whenIdle()
 
     assert.equal(h.llm.requests.length, 4)
-    assert.deepEqual(h.llm.requests.map((r) => r.toolChoice), [undefined, undefined, undefined, 'none'])
+    assert.deepEqual(h.llm.requests[3]!.tools.map((x) => x.name), h.llm.requests[0]!.tools.map((x) => x.name))
     assert.ok(
       h.llm.lastUserText(3).endsWith('[系统] 这一轮到了每轮 3 步的上限。再给你一步收尾，这一步之后这一轮就结束了，没做完的要等下次被叫醒才能接着做。这一步调不了工具（调了也不会执行）；写的字和一轮结束时留下的话一样，送给对话线。'),
       h.llm.lastUserText(3),

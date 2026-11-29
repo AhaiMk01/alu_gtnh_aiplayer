@@ -58,7 +58,7 @@ describe('OpenAI 兼容适配器', () => {
       },
     ]
     await client({ maxOutputTokens: 777, temperature: 0.3, extraBody: { top_p: 0.9 }, extraHeaders: { 'x-extra': 'yes' } }).generate(
-      request(history, { toolChoice: 'auto' }),
+      request(history),
     )
 
     const sent = llm.requests[0]!
@@ -69,7 +69,8 @@ describe('OpenAI 兼容适配器', () => {
     assert.equal(sent.body.max_tokens, 777)
     assert.equal(sent.body.temperature, 0.3)
     assert.equal(sent.body.top_p, 0.9)
-    assert.equal(sent.body.tool_choice, 'auto')
+    // 有的上游只认 auto，别的值整个请求 400：默认不设置这个字段
+    assert.equal(sent.body.tool_choice, undefined)
     assert.deepEqual(sent.body.tools[0], {
       type: 'function',
       function: { name: 'say', description: 'Say something', parameters: TOOLS[0]!.inputSchema },

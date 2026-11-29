@@ -343,7 +343,7 @@ export class Helpers {
       }
       let result: GenerateResult
       try {
-        result = await this.callModel(r, llm, { system, messages: keepLatestImages(messages, LIVE_IMAGES_MAX), tools, signal, sessionLifetime: 'process', ...(final ? { toolChoice: 'none' as const } : {}) }, rec.steps + 1, final)
+        result = await this.callModel(r, llm, { system, messages: keepLatestImages(messages, LIVE_IMAGES_MAX), tools, signal, sessionLifetime: 'process' }, rec.steps + 1, final)
       } catch (e) {
         if (signal.aborted) return this.finish(r, 'stopped', lastText)
         if (final) return this.finish(r, 'limit', lastText, `到了每个子思维 ${rec.maxSteps} 步的上限；让它写交回的话的那一次模型调用出错了（${llmErrorText(e)}）。${lastText ? '下面是它之前最后写的话。' : ''}`)

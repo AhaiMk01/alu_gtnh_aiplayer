@@ -129,7 +129,6 @@ export function buildOpenAiBody(config: ProviderConfig, req: GenerateRequest): R
       type: 'function',
       function: { name: t.name, description: t.description, parameters: t.inputSchema },
     }))
-    if (req.toolChoice) body.tool_choice = req.toolChoice
   }
   const asked = req.maxOutputTokens ?? config.maxOutputTokens
   const maxTokens = req.minOutputTokens !== undefined ? Math.max(asked ?? 0, req.minOutputTokens) : asked

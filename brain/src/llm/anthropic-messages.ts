@@ -129,9 +129,6 @@ export function buildAnthropicBody(config: ProviderConfig, req: GenerateRequest)
     }))
     if (options.promptCaching) tools[tools.length - 1]!.cache_control = CACHE_CONTROL
     body.tools = tools
-    if (req.toolChoice === 'auto') body.tool_choice = { type: 'auto' }
-    else if (req.toolChoice === 'required') body.tool_choice = { type: 'any' }
-    else if (req.toolChoice === 'none') body.tool_choice = { type: 'none' }
   }
   const temperature = req.temperature ?? config.temperature
   if (temperature !== undefined) body.temperature = temperature
