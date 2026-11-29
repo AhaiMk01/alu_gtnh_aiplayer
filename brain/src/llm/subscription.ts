@@ -85,8 +85,7 @@ function makeInput(req: GenerateRequest, start: number) {
   const input = start ? { previousCalls: previous?.content.filter(p => p.type === 'tool_call').map(({ id, name }) => ({ id, name })), history }
     : { system: req.system, tools: req.tools, history }
   const prompt = (start ? 'Continue with these new game messages. ' : 'Act as the Minecraft agent described in system. Continue the supplied history by one assistant step. ') +
-    ('toolChoice' in req && req.toolChoice === 'none' ? 'Return the final report as text with an empty calls array.\n'
-      : 'Return text and/or game tool calls matching the response schema. arguments is a JSON object encoded as a string. The brain executes the calls.\n') + JSON.stringify(input)
+    'Return text and/or game tool calls matching the response schema. Use an empty calls array for a text-only reply. arguments is a JSON object encoded as a string. The brain executes the calls.\n' + JSON.stringify(input)
   return { prompt, images }
 }
 
