@@ -105,8 +105,17 @@ function optionFields(box, kind, scope, currentOptions, modelName) {
         const input = h('select', { id: `option-${scope}-${opt.key}` }, (opt.values ?? []).map((v) => h('option', { value: v, text: v, selected: v === value })))
         readers.set(opt.key, () => input.value)
         if (modelName && opt.key === 'effort') {
+          // Catalogs can add effort levels independently of panel releases.
+          const addLevel = (level) => {
+            if (level && ![...input.options].some(option => option.value === level)) input.add(new Option(level, level))
+          }
+          if (typeof value === 'string') {
+            addLevel(value)
+            input.value = value
+          }
           modelName.onModelChange = (model) => {
             const levels = model?.effortLevels
+            levels?.forEach(addLevel)
             for (const option of input.options) {
               option.disabled = levels != null && option.value !== opt.default && !levels.includes(option.value)
             }
@@ -218,7 +227,7 @@ function providerForm(provider) {
     loginHint.hidden = !local
     baseUrl.placeholder = adapter ? `例如 ${adapter.baseUrlExample}` : ''
     if (first) {
-      firstOptions.hidden = kind.value !== 'claude-subscription'
+      firstOptions.hidden = !local
       first.onModelChange = null
       first.reset()
       readFirstOptions = firstOptions.hidden ? () => ({}) : optionFields(firstOptions, kind.value, 'model', {}, first)
