@@ -477,6 +477,7 @@ function renderModels() {
       helperUses ? badge('子思维在用', 'ok') : null,
       h('div', { class: 'grow' }, h('span', { class: 'mono', text: modelLabel(m) }), modelSummary(m) ? h('span', { class: 'muted', text: `  ${modelSummary(m)}` }) : null),
       useBtns,
+      helper ? button('子思维用这个', { class: 'small', disabled: helperUses }, (btn) => useModel(helper, p.id, m.id, btn, what)) : null,
       testBtn,
       editBtn,
       copyBtn,
