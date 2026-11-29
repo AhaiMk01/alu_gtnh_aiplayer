@@ -26,6 +26,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import alu.aiplayer.act.DeepStorage;
 import alu.aiplayer.act.Drawers;
 import alu.aiplayer.act.ItemFilter;
 import alu.aiplayer.act.Machines;
@@ -714,6 +715,18 @@ public final class WorldQueries {
                             }
                         }
                     }
+                } else if (DeepStorage.is(te)) {
+                    // A barrel's slots show only the stack in its output slot; it says itself how much it holds.
+                    ItemStack s = DeepStorage.stored(te);
+                    if (s != null) {
+                        for (int i = 0; i < n; i++) {
+                            if (wanted.get(i)
+                                .matches(s)) {
+                                found[i] += s.stackSize;
+                                tallyKind(kinds.get(i), s, s.stackSize);
+                            }
+                        }
+                    }
                 } else {
                     IInventory inv = (IInventory) te;
                     int size = inv.getSizeInventory();
@@ -808,6 +821,7 @@ public final class WorldQueries {
                 String machine = Machines.name(te);
                 c.addProperty("container", machine != null ? machine : blockName(te.getBlockType(), te.getBlockMetadata()));
                 if (Drawers.is(te)) c.addProperty("kind", "drawers");
+                else if (DeepStorage.is(te)) c.addProperty("kind", "deep_storage");
                 if (pl.length > 3 && pl[3] instanceof MeNetworks.View) {
                     // In the ME network that terminal belongs to: taken through the terminal, by its position.
                     MeNetworks.View v = (MeNetworks.View) pl[3];
@@ -992,6 +1006,20 @@ public final class WorldQueries {
                     merged.put(key, item);
                 }
                 item.addProperty("count", already + d.count);
+            }
+        } else if (DeepStorage.is(te)) {
+            // A barrel: one kind of item in bulk, its slots showing only the stack in the output slot.
+            c.addProperty("kind", "deep_storage");
+            size = 1;
+            int capacity = DeepStorage.capacity(te);
+            if (capacity >= 0) c.addProperty("capacity", capacity);
+            ItemStack s = DeepStorage.stored(te);
+            if (s != null) {
+                used = 1;
+                JsonObject item = Names.describe(s);
+                item.remove("durability");
+                item.addProperty("count", s.stackSize);
+                merged.put(Names.itemId(s.getItem()) + "@" + Names.meta(s), item);
             }
         } else try {
             size = inv.getSizeInventory();

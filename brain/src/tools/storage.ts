@@ -306,7 +306,7 @@ export const listStock: Tool = {
     if (shown.length === 0) return fail(`There is no page ${page}: ${list.length} item(s)${filter ? ` ${filter}` : ''}, ${pages(list.length, STOCK_LINES_PER_PAGE)} page(s).`)
     const lines = shown.map((l) => {
       const places = [...l.places].sort((a, b) => b.count - a.count)
-      const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.kind === 'drawers' ? ' drawers' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
+      const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.kind === 'drawers' ? ' drawers' : p.kind === 'deep_storage' ? ' barrel' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
       const name = nameOf(l)
       return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}`
     })
