@@ -60,7 +60,7 @@ export type UserPart = TextPart | ToolResultPart | ImagePart
 export type AssistantPart = TextPart | ToolCallPart | OpaquePart
 
 export type UserMessage = { role: 'user'; content: UserPart[] }
-export interface CliSession { id: string; revision: string; hash: string }
+export interface CliSession { id: string; revision: string; hash: string; codexEffortSet?: true }
 export type AssistantMessage = { role: 'assistant'; content: AssistantPart[]; cliSession?: CliSession }
 export type Message = UserMessage | AssistantMessage
 

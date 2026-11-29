@@ -9,7 +9,7 @@ import { CodexClient } from './codex-server.ts'
 import { claudeEfforts, ClaudeWorkers, listClaudeModels } from './claude-workers.ts'
 import { LlmError } from './errors.ts'
 import { withoutImages } from './messages.ts'
-import type { Adapter, AssistantMessage, CliSession, GenerateRequest, GenerateResult, ImageAttachment, Message, ProviderConfig, Usage } from './types.ts'
+import type { Adapter, AdapterDeps, AssistantMessage, CliSession, GenerateRequest, GenerateResult, ImageAttachment, Message, ProviderConfig, Usage } from './types.ts'
 
 const schema = fileURLToPath(new URL('./cli-reply.schema.json', import.meta.url))
 const replySchema = JSON.parse(readFileSync(schema, 'utf8'))
@@ -107,15 +107,16 @@ function parseMessage(value: unknown): AssistantMessage {
   return message
 }
 
-const listModels: NonNullable<Adapter['listModels']> = async (config, deps) => {
+async function listSubscriptionModels(cli: Cli, config: ProviderConfig, deps: AdapterDeps & { signal?: AbortSignal }) {
   const timeout = AbortSignal.timeout(config.timeoutMs ?? 30_000)
   const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout
   const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
   try {
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    return await listClaudeModels(cwd, subscriptionEnv(), signal)
+    const list = cli === 'claude' ? listClaudeModels : CodexClient.listModels
+    return await list(cwd, subscriptionEnv(), signal)
   } catch (error) {
-    if (signal.aborted) throw new LlmError(deps.signal?.aborted ? 'aborted' : 'timeout', '读取 Claude 订阅模型列表已取消或超时')
+    if (signal.aborted) throw new LlmError(deps.signal?.aborted ? 'aborted' : 'timeout', `读取 ${cli} 订阅模型列表已取消或超时`)
     throw error
   }
 }
@@ -123,13 +124,15 @@ const listModels: NonNullable<Adapter['listModels']> = async (config, deps) => {
 export function subscription(cli: Cli): Adapter {
   return {
     label: cli === 'claude' ? 'Claude Code（Claude 订阅）' : 'Codex（ChatGPT 订阅）', baseUrlExample: '',
-    options: cli === 'claude' ? [{
-      key: 'effort', label: '思考强度', type: 'enum', default: 'default', values: ['default', ...claudeEfforts],
-      description: 'default 使用 Claude 默认强度。拉取模型后可查看该型号支持的档位。',
-    }] : [],
-    ...(cli === 'claude' && { listModels }),
+    options: [{
+      key: 'effort', label: '思考强度', type: 'enum', default: 'default', values: ['default', ...(cli === 'claude' ? claudeEfforts : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])],
+      description: 'default 使用订阅客户端的默认强度。拉取模型后可查看该型号支持的档位。',
+    }],
+    listModels: (config, deps) => listSubscriptionModels(cli, config, deps),
     create(config, deps) {
       const cwd = join(deps.dataDir ?? tmpdir(), 'aiplayer-cli-sessions')
+      const effort = cli === 'codex' && config.options?.effort !== 'default' ? config.options?.effort : undefined
+      if (effort !== undefined && (typeof effort !== 'string' || !effort.trim())) throw new LlmError('bad_request', '无效的 Codex 思考强度')
       const backend = cli === 'claude' ? new ClaudeWorkers(config.options?.effort) : new CodexClient()
       const processCursors = new WeakSet<CliSession>()
       return { close: () => backend.close(), async generate(req): Promise<GenerateResult> {
@@ -141,6 +144,8 @@ export function subscription(cli: Cli): Adapter {
           await mkdir(cwd, { recursive: true, mode: 0o700 })
           const singleTurn = req.sessionLifetime === 'singleTurn'
           let previous = singleTurn ? undefined : continuation(config, req)
+          // Codex retains turn/start effort on the thread. Restore CLI defaults on a fresh thread with the committed history.
+          if (previous?.cursor.codexEffortSet && !effort) previous = undefined
           if (previous && req.sessionLifetime === 'process') {
             if (!processCursors.delete(previous.cursor)) previous = undefined
           } else if (previous) {
@@ -155,7 +160,7 @@ export function subscription(cli: Cli): Adapter {
           }
           const runTurn = (id?: string, start = 0) => {
             const input = makeInput(req, start)
-            return backend.turn({ id, cwd, model: config.model, ...input, signal, lifetime: req.sessionLifetime ?? 'history', schema: replySchema, env: subscriptionEnv() })
+            return backend.turn({ id, cwd, effort, model: config.model, ...input, signal, lifetime: req.sessionLifetime ?? 'history', schema: replySchema, env: subscriptionEnv() })
           }
           consumedId = previous?.cursor.id
           try {
@@ -172,6 +177,7 @@ export function subscription(cli: Cli): Adapter {
           let releaseSession: (() => void) | undefined
           if (!singleTurn) {
             const cursor: CliSession = { id: reply.id, revision: randomUUID(), hash: historyHash(config, req, [...req.messages, message]) }
+            if (effort) cursor.codexEffortSet = true
             if (req.sessionLifetime === 'process') {
               processCursors.add(cursor)
               releaseSession = () => {
