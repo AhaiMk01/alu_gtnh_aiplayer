@@ -1,0 +1,98 @@
+// 配方里“任何 xxx”一格能放几种不同东西时（任意 HV 电路），find_recipes 和 total_materials 把各种在基地里的现状并排摆出来：
+// 库存有多少；没有的话，它自己的配方现在能不能开工、还缺什么。不判断哪种“容易”，只按这些事实排先后。
+// 反馈：做 HV 机器时“2 任意 HV 电路”，它只看到“比如某某”，挑了要七样料、还得先做电容的处理器集群，没比过别的几种。
+// 配方册是 fixture-plan.ts 的小样本：电路板甲（搅拌机，2 钢板，仓库里没有钢板）、乙（卷板机，1 钢螺丝，仓库里有）、
+// 丙（压模机，2 钛板，基地里没有钛）；电路底座 = 任何 circuitBasic + 钢锭。
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { BridgeApi } from '../src/bridge/api.ts'
+import { loadPackData } from '../src/packdata/index.ts'
+import { ManualStore } from '../src/store/manuals.ts'
+import { MemoryStore } from '../src/store/memory.ts'
+import { MethodStore } from '../src/store/methods.ts'
+import { useLocalNames } from '../src/tools/format.ts'
+import { LINE_TOOLS, runTool } from '../src/tools/index.ts'
+import type { ToolContext } from '../src/tools/types.ts'
+import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
+import { P, R, chest, installBase, stack, writePlanFixture } from './fixture-plan.ts'
+import type { Box } from './fixture-plan.ts'
+import { tmpDir } from './helpers.ts'
+
+function setup(t: { after(fn: () => void): void }, boxes: Box[]) {
+  const tmp = tmpDir()
+  t.after(tmp.cleanup)
+  writePlanFixture(tmp.dir)
+  const packdata = loadPackData(tmp.dir)
+  t.after(() => packdata.recipes?.close())
+  useLocalNames(packdata.items)
+  t.after(() => useLocalNames(undefined))
+  const game = new FakeGame()
+  installBase(game, { boxes })
+  const methods = new MethodStore(tmp.dir)
+  const ctx = (): ToolContext => ({
+    botName: 'Alu',
+    line: 'work',
+    bridge: new BridgeApi(game),
+    memory: new MemoryStore(tmp.dir, () => 300),
+    manuals: new ManualStore(DEFAULT_MANUALS_DIR, `${tmp.dir}/manuals`),
+    packdata,
+    methods,
+    reminders: { add: (dueAt) => ({ id: 'r1', dueAt }) },
+    hooks: {},
+    now: () => 1_800_000_000_000,
+    maxResultChars: () => 20_000,
+  })
+  return async (name: string, input: unknown) => {
+    const res = await runTool(LINE_TOOLS.work, ctx(), name, input)
+    return { ok: res.isError !== true, text: res.content, lines: res.content.split('\n'), data: res.data as any }
+  }
+}
+
+const HEAD = (need: number) =>
+  `"any circuitBasic" — 3 different kinds fit. Each, for ${need}, from what is in the base now; one step down: the kind's own recipes, what they still lack. Nothing is ranked by difficulty; listed with enough in storage first, then by whether a recipe can start and how much it lacks. Weigh these before picking one; the "e.g." kind is only an example:`
+const B = `- 电路板乙 [demo:circuit/1]: none in storage; #${R.circuit(1)} 卷板机 — CAN RUN NOW on 基础卷板机 at (16,64,-8) LV; every item ingredient is in storage`
+
+describe('任何 xxx 的几种并排摆出来', () => {
+  it('find_recipes：要“任何 circuitBasic”的配方后面，三种电路板各自库存多少、自己的配方能不能开工、缺什么', async (t) => {
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])])
+    const res = await run('find_recipes', { ...P.board })
+    assert.equal(res.ok, true)
+    const at = res.lines.indexOf(HEAD(1))
+    assert.notEqual(at, -1, res.text)
+    assert.deepEqual(res.lines.slice(at + 1, at + 4), [
+      // 乙：钢螺丝仓库里有、卷板机在：排最前
+      B,
+      // 甲、丙：机器都在，各缺一样（钢板没有；钛板没有）
+      `- 电路板甲 [demo:circuit]: none in storage; #${R.circuit(0)} 搅拌机 — CAN RUN NOW on 基础搅拌机 at (20,64,-8) LV; lacks 2× 钢板 [gregtech:gt.metaitem.01/17305] (none in storage)`,
+      `- 电路板丙 [demo:circuit/2]: none in storage; #${R.circuit(2)} 压模机 — CAN RUN NOW on 进阶压模机 at (18,64,-8) MV; lacks 2× 钛板 [gregtech:gt.metaitem.01/17028] (none in storage)`,
+    ])
+  })
+
+  it('库存里够的那种排最前，只写有多少；只看具体配方（way）时也摆', async (t) => {
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3), stack(P.circuit(2), 5)])])
+    const res = await run('find_recipes', { ...P.board, way: '有序合成' })
+    const at = res.lines.indexOf(HEAD(1))
+    assert.notEqual(at, -1, res.text)
+    assert.deepEqual(res.lines.slice(at + 1, at + 3), ['- 电路板丙 [demo:circuit/2]: 5 in storage (enough)', B])
+  })
+
+  it('同一个材料件矿辞名下的（不同 mod 的钢锭）和工具格不比', async (t) => {
+    const run = setup(t, [chest([stack(P.steelIngot, 20)])])
+    // 钢板的手工配方要“任何 ingotSteel”和一把锤
+    const res = await run('find_recipes', { ...P.steelPlate })
+    assert.equal(res.ok, true)
+    assert.doesNotMatch(res.text, /different kinds fit/)
+  })
+
+  it('total_materials：没定做法的“任何 circuitBasic”下面同样摆出三种的现状，data 里也有', async (t) => {
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])])
+    const res = await run('total_materials', { ...P.board, count: 2 })
+    assert.equal(res.ok, true)
+    const at = res.lines.indexOf(`   ${HEAD(2)}`)
+    assert.notEqual(at, -1, res.text)
+    assert.equal(res.lines[at + 1], `   ${B.replace('卷板机 —', '卷板机 ×2 —')}`)
+    const undecided = res.data.undecided.find((u: any) => u.ore === 'circuitBasic')
+    assert.equal(undecided.kinds[0], HEAD(2))
+  })
+})

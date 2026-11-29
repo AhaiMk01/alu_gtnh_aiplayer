@@ -1,0 +1,161 @@
+// 配方里一格写着“任何 xxx”、能放好几种不同的东西时（任意 HV 电路：高级电路板、处理器集群、纳米处理器……），
+// 把这几种在这个基地里现在的情况并排摆出来：库存里有多少；没有的话，做它的配方（往下一层）现在能不能开工、还缺哪几样。
+//
+// 不判断哪种“容易”：只摆从现在的库存和机器出发、看得见的事实，挑哪种由模型定。
+// 排的先后也只按这些事实：库存够的在前，然后是能开工、缺得少的。
+// 同一个材料件矿辞名下的东西（不同 mod 的钢锭）本来就当同一样东西，不在这里比；工具格也不比。
+
+import { ANY_META } from '../packdata/index.ts'
+import type { Recipe, RecipeSlot } from '../packdata/index.ts'
+import { lookIntoStorage } from './materials.ts'
+import type { Held } from './materials.ts'
+import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
+import type { TreeThing } from './material-tree.ts'
+import { availability, circuitOf, isTool, isUnifiedOre, lookAround, mergedSlots, namer, quantity, signature, slotName, wayKind } from './recipe-book.ts'
+import type { ToolContext } from './types.ts'
+
+/** 最多比这么多种；每种最多读这么多条配方、摆这么多条。 */
+const KINDS_MAX = 8
+const RECIPES_READ = 40
+const RECIPES_SHOWN = 2
+/** 一条配方缺的东西最多写出这么多样，其余只写个数。 */
+const SHORT_SHOWN = 4
+/** 一次查询最多比这么多格。 */
+export const SLOTS_COMPARED = 2
+
+/** 这一格值不值得比：几种不同的东西都放得进去。 */
+export function comparable(slot: RecipeSlot): boolean {
+  if (slot.kind === 'item' || isTool(slot)) return false
+  if (slot.kind === 'ore' && isUnifiedOre(slot.ore)) return false
+  return true
+}
+
+/** 一格能放的那几种：配方里列出来的在前，再加物品表里登记在那个矿辞名下的。 */
+function kindsOf(ctx: ToolContext, slot: Exclude<RecipeSlot, { kind: 'item' }>): { id: string; meta: number }[] {
+  const out = new Map<string, { id: string; meta: number }>()
+  for (const [id, meta] of slot.any) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
+  if (slot.kind === 'ore') for (const item of ctx.packdata?.items?.withOre(slot.ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
+  return [...out.values()]
+}
+
+/** 查库存用的“一样东西”：只要 key 和 slot（lookIntoStorage 只看这两样）。 */
+function probe(key: string, slot: RecipeSlot): TreeThing {
+  return { key, slot, members: [], level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
+}
+
+interface Option {
+  recipe: Recipe
+  rounds: number
+  rank: number
+  state: string
+  short: string[]
+  shortCount: number
+  fluids: string[]
+}
+
+interface Kind {
+  id: string
+  meta: number
+  stock: number
+  options: Option[]
+  more: number
+}
+
+/**
+ * 比一格里的那几种。need：要几个。返回几行文字（不值得比、比不了时返回空）。
+ * 要问身体（机器、库存）；问不到时照样摆配方，库存一栏写“不知道”。
+ */
+export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: number): Promise<string[]> {
+  const book = ctx.packdata?.recipes
+  const items = ctx.packdata?.items
+  if (!book || !comparable(slot) || slot.kind === 'item') return []
+  const all = kindsOf(ctx, slot)
+  if (all.length < 2) return []
+  const kinds = all.slice(0, KINDS_MAX)
+  const nm = namer(items)
+
+  // 每种的配方：自己操作得了的页、真出这种东西、不拿它自己当原料；一模一样的只算一条
+  const recipesOf = new Map<string, Recipe[]>()
+  const moreOf = new Map<string, number>()
+  for (const k of kinds) {
+    const seen = new Set<string>()
+    const list: Recipe[] = []
+    for (const ref of book.makesOf(k.id, k.meta).slice(0, RECIPES_READ)) {
+      const r = book.get(ref)
+      if (!r || isRecycling(r.handler) || wayKind(r.handler) === 'other') continue
+      if (!r.out.some((o) => o.chance === undefined && o.id === k.id && o.meta === k.meta)) continue
+      if (r.in.some((s) => serves(s, k, items))) continue
+      const sig = signature(r)
+      if (seen.has(sig)) continue
+      seen.add(sig)
+      list.push(r)
+    }
+    recipesOf.set(`${k.id}/${k.meta}`, list)
+    moreOf.set(`${k.id}/${k.meta}`, Math.max(0, book.makesOf(k.id, k.meta).length - RECIPES_READ))
+  }
+
+  // 一次把要看的都查了：每一种本身，和它们配方里的原料
+  const probes = new Map<string, TreeThing>()
+  const add = (s: RecipeSlot): TreeThing => {
+    const key = thingKeyOfSlot(s, items)
+    let p = probes.get(key)
+    if (!p) probes.set(key, (p = probe(key, s)))
+    return p
+  }
+  const kindProbe = new Map<string, TreeThing>()
+  for (const k of kinds) kindProbe.set(`${k.id}/${k.meta}`, add({ kind: 'item', id: k.id, meta: k.meta, n: 1 }))
+  for (const list of recipesOf.values()) for (const r of list) for (const s of r.in) if (circuitOf(s) === undefined) add(s)
+  const around = await lookAround(ctx)
+  const storage = around.error ? undefined : await lookIntoStorage(ctx, [...probes.values()], around)
+  const held: Map<TreeThing, Held> | undefined = storage && !('error' in storage) ? storage.held : undefined
+  const free = (p: TreeThing): number | undefined => (held ? (held.get(p)?.free ?? 0) : undefined)
+
+  const judged: Kind[] = kinds.map((k) => {
+    const key = `${k.id}/${k.meta}`
+    const options = recipesOf.get(key)!.map((r): Option => {
+      const made = r.out.filter((o) => o.chance === undefined && o.id === k.id && o.meta === k.meta).reduce((n, o) => n + o.n, 0)
+      const rounds = Math.ceil(need / Math.max(1, made))
+      const a = availability(r.handler, [r], around)
+      const short: string[] = []
+      let shortCount = 0
+      for (const s of mergedSlots(r.in)) {
+        if (circuitOf(s) !== undefined) continue
+        const kept = s.n === 0 || isTool(s)
+        const want = kept ? 1 : s.n * rounds
+        const have = free(add(s))
+        if (have !== undefined && have >= want) continue
+        shortCount++
+        short.push(`${quantity(want)}× ${slotName(s, nm, true)}${kept ? ' (not used up)' : ''} (${have === undefined ? 'storage unknown' : have > 0 ? `${quantity(have)} in storage` : 'none in storage'})`)
+      }
+      // 流体：机器罐里有多少这里不看（find_recipes 那条配方后面写着），只说要多少
+      const fluids = r.fin.map((f) => `${quantity(f.mb * rounds)} mB ${f.name}`)
+      return { recipe: r, rounds, rank: a.rank, state: a.text, short, shortCount, fluids }
+    })
+    // 一种里的几条配方：能开工的、缺得少的在前
+    options.sort((a, b) => a.rank - b.rank || a.shortCount - b.shortCount)
+    return { ...k, stock: free(kindProbe.get(key)!) ?? 0, options, more: moreOf.get(key)! }
+  })
+  const best = (k: Kind): [number, number] => (k.options[0] ? [k.options[0].rank, k.options[0].shortCount] : [9, 99])
+  judged.sort((a, b) => Number(b.stock >= need) - Number(a.stock >= need) || best(a)[0] - best(b)[0] || best(a)[1] - best(b)[1] || b.stock - a.stock)
+
+  const what = slot.kind === 'ore' ? `any ${slot.ore}` : slotName(slot, nm, false)
+  const lines = [
+    `"${what}" — ${all.length} different kinds fit${all.length > kinds.length ? ` (the first ${kinds.length} are compared)` : ''}. Each, for ${quantity(need)}, from what is in the base now${held ? '' : ' (storage could not be looked into)'}; one step down: the kind's own recipes, what they still lack. Nothing is ranked by difficulty; listed with enough in storage first, then by whether a recipe can start and how much it lacks. Weigh these before picking one; the "e.g." kind is only an example:`,
+  ]
+  for (const k of judged) {
+    const label = nm.label(k.id, k.meta)
+    const stock = held ? (k.stock > 0 ? `${quantity(k.stock)} in storage${k.stock >= need ? ' (enough)' : ''}` : 'none in storage') : 'storage unknown'
+    if (held && k.stock >= need) {
+      lines.push(`- ${label}: ${stock}`)
+      continue
+    }
+    if (k.options.length === 0) {
+      lines.push(`- ${label}: ${stock}; no recipe it can run makes it`)
+      continue
+    }
+    const shown = k.options.slice(0, RECIPES_SHOWN).map((o) => `#${o.recipe.ref} ${o.recipe.handler.name}${o.rounds > 1 ? ` ×${o.rounds}` : ''} — ${o.state}; ${o.short.length === 0 ? `every item ingredient is ${held ? 'in storage' : 'listed'}` : `lacks ${o.short.slice(0, SHORT_SHOWN).join(', ')}${o.short.length > SHORT_SHOWN ? ` and ${o.short.length - SHORT_SHOWN} more` : ''}`}${o.fluids.length > 0 ? `; takes fluid ${o.fluids.join(', ')}` : ''}`)
+    const rest = k.options.length - shown.length + k.more
+    lines.push(`- ${label}: ${stock}; ${shown.join(' | or ')}${rest > 0 ? ` (+${rest} more recipe(s))` : ''}`)
+  }
+  return lines
+}
