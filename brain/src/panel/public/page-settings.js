@@ -115,10 +115,24 @@ function optionFields(box, kind, scope, currentOptions) {
  * providerDraft() 给出问哪一家：已保存的给 { id }，正在填的给整份草稿。
  */
 function modelNameField(id, value, providerDraft) {
-  const list = h('datalist', { id: `${id}-list` })
-  const input = h('input', { id, type: 'text', value: value ?? '', placeholder: '模型名，照服务商文档填，或者从接口拉取', spellcheck: false, autocomplete: 'off', list: list.id })
+  const input = h('input', { id, type: 'text', value: value ?? '', placeholder: '模型名，照服务商文档填，或者从接口拉取', spellcheck: false, autocomplete: 'off' })
+  const list = h('select', { hidden: true, 'aria-label': '从列表选择模型' })
+  let models = []
+  function showChoices(filter = '') {
+    const query = filter.trim().toLowerCase()
+    const matches = models.filter((m) => m.id.toLowerCase().includes(query) || m.label?.toLowerCase().includes(query))
+    put(list, h('option', { value: '', disabled: true, selected: true, text: matches.length ? `选择模型（${matches.length}）` : '没有匹配的模型' }),
+      matches.map((m) => h('option', { value: m.id, text: m.label && m.label !== m.id ? `${m.label}（${m.id}）` : m.id })))
+    list.disabled = matches.length === 0
+  }
+  input.addEventListener('input', () => { if (models.length) showChoices(input.value) })
+  list.addEventListener('change', () => {
+    input.value = list.value
+  })
   const note = h('p', { class: 'hint', text: '发给接口的模型名。' })
   const fetchBtn = button('从接口拉取', { class: 'small' }, async () => {
+    models = []
+    list.hidden = true
     note.className = 'hint'
     note.textContent = '正在问接口有哪些模型…'
     let draft
@@ -133,8 +147,12 @@ function modelNameField(id, value, providerDraft) {
     if (!res) {
       note.textContent = '发给接口的模型名。'
     } else if (res.ok) {
-      put(list, ...res.models.map((m) => h('option', { value: m.id, label: m.label ?? '' })))
-      note.textContent = res.models.length > 0 ? `接口说有 ${res.models.length} 个模型：点输入框挑一个，或者打几个字筛。` : '接口回了一个空的列表，手填吧。'
+      models = res.models
+      if (models.length) {
+        showChoices()
+        list.hidden = false
+      }
+      note.textContent = models.length ? '从下拉列表选择模型，或在模型名里输入关键词筛选。' : '接口回了一个空的列表，手填吧。'
     } else {
       note.className = 'error'
       note.textContent = `没拉到（${res.error.kind}${res.error.status ? `，HTTP ${res.error.status}` : ''}）：${res.error.message}。手填模型名也行。`
