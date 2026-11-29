@@ -53,8 +53,28 @@ function useRealSdkMock(t: test.TestContext) {
     client.close?.()
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
-  return { cwd, client, retries }
+  return { dir, cwd, client, retries }
 }
+
+test('a new Claude client resumes the saved session in a new CLI process', sdk, async t => {
+  const { dir, cwd, client } = useRealSdkMock(t)
+  const first = await client.generate(req)
+  const id = first.message.cliSession?.id
+  assert.ok(id)
+  client.close?.()
+
+  const restarted = createClient(config, { dataDir: dir })
+  try {
+    const next = await restarted.generate({ ...req, messages: [...req.messages, first.message, ...req.messages] })
+    assert.equal(next.message.cliSession?.id, id)
+  } finally {
+    restarted.close?.()
+  }
+  const turns = readFileSync(join(cwd, 'turns.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(turns.length, 2)
+  assert.notEqual(turns[0].pid, turns[1].pid)
+  assert.match(turns[1].prompt, /Continue with these new game messages/)
+})
 
 test('Claude retries when subprocess exits code 0 before accountInfo responds', sdk, async t => {
   const { cwd, client, retries } = useRealSdkMock(t)

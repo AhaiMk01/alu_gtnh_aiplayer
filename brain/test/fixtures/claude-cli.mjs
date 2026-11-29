@@ -2,9 +2,10 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { parseArgs } from 'node:util'
 
-const resumeAt = process.argv.indexOf('--resume')
-const sessionId = resumeAt >= 0 ? process.argv[resumeAt + 1] : randomUUID()
+const { values } = parseArgs({ options: { resume: { type: 'string' } }, strict: false, allowPositionals: true })
+const sessionId = values.resume ?? randomUUID()
 
 function send(frame) {
   process.stdout.write(JSON.stringify(frame) + '\n')

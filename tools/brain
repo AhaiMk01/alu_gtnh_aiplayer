@@ -16,7 +16,9 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 # A second checkout (a git worktree) next to the first one sets its own ports, unit name and pack data in its
 # tools/local.env (not in git); see tools/testserver.
+sdk_override=${AIPLAYER_CLAUDE_SDK:-}
 [[ -f $ROOT/tools/local.env ]] && { set -a; source "$ROOT/tools/local.env"; set +a; }
+[[ -z $sdk_override ]] || export AIPLAYER_CLAUDE_SDK="$sdk_override"
 UNIT=${AIPLAYER_BRAIN_UNIT:-aiplayer-brain-test}
 RUN="$ROOT/.run/brain"
 DATA="$ROOT/brain/data/testserver"
