@@ -5,11 +5,12 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isRecord } from '../util.ts'
 import { classifySubscriptionError, LlmError } from './errors.ts'
-import type { GenerateRequest, ImageAttachment, Usage } from './types.ts'
+import type { GenerateRequest, ImageAttachment, RemoteModel, Usage } from './types.ts'
 
 interface TurnOptions {
   cwd: string
   model: string
+  effort?: string
   id?: string
   lifetime: NonNullable<GenerateRequest['sessionLifetime']>
   signal: AbortSignal
@@ -171,6 +172,40 @@ class CodexServer {
     return { mcp_servers: Object.fromEntries(Object.keys(isRecord(mcp) ? mcp : {}).map(name => [name, { enabled: false }])) }
   }
 
+  static async listModels(cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+    signal.throwIfAborted()
+    // A panel disconnect or RPC timeout must not interrupt game turns.
+    const server = new CodexServer(cwd, env)
+    const models: RemoteModel[] = []
+    const seen = new Set<string>()
+    let cursor: string | undefined
+    try {
+      await untilAborted(server.ready, signal)
+      do {
+        signal.throwIfAborted()
+        const page = await untilAborted(server.request('model/list', { cursor, includeHidden: false }), signal)
+        if (!isRecord(page) || !Array.isArray(page.data)) throw new LlmError('server', 'Codex 模型列表格式错误')
+        for (const row of page.data) {
+          if (!isRecord(row) || typeof row.model !== 'string' || !row.model) throw new LlmError('server', 'Codex 未返回模型名')
+          if (row.hidden) continue
+          models.push({
+            id: row.model, label: typeof row.displayName === 'string' ? row.displayName : undefined,
+            effortLevels: Array.isArray(row.supportedReasoningEfforts) ? row.supportedReasoningEfforts.flatMap(
+              entry => isRecord(entry) && typeof entry.reasoningEffort === 'string' ? [entry.reasoningEffort] : [],
+            ) : undefined,
+          })
+        }
+        if (page.nextCursor == null) break
+        if (typeof page.nextCursor !== 'string' || !page.nextCursor || seen.has(page.nextCursor)) throw new LlmError('server', 'Codex 模型列表分页异常')
+        cursor = page.nextCursor
+        seen.add(cursor)
+      } while (true)
+      return models
+    } finally {
+      server.stop(new LlmError('aborted', 'Codex 模型列表查询已结束'))
+    }
+  }
+
   release() {
     if (--this.refs === 0) {
       this.child.stdin.end()
@@ -237,7 +272,7 @@ class CodexServer {
       signal.throwIfAborted()
       const input = [{ type: 'text', text: opts.prompt, text_elements: [] }, ...opts.images.map(i =>
         ({ type: 'image', url: `data:${i.mediaType};base64,${i.data}` }))]
-      const started = this.request('turn/start', { threadId, input, environments: [], outputSchema: opts.schema }, owner).then(result => {
+      const started = this.request('turn/start', { threadId, input, effort: opts.effort, environments: [], outputSchema: opts.schema }, owner).then(result => {
         if (!isRecord(result) || !isRecord(result.turn) || typeof result.turn.id !== 'string') throw new Error('Codex 未返回决策 ID')
         turnId = result.turn.id
         if (signal.aborted) interrupt()
@@ -283,6 +318,7 @@ class CodexServer {
 // Model clients are per line. A process serves all lines of the same brain, with
 // separate references for in-flight requests so switching a model can drain them.
 export class CodexClient {
+  static listModels = CodexServer.listModels
   private server?: CodexServer
   private retired = false
 

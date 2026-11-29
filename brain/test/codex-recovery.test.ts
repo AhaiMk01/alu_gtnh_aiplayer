@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFile
 import { rm } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { createClient } from '../src/llm/registry.ts'
+import { createClient, listRemoteModels } from '../src/llm/registry.ts'
 import type { GenerateRequest, LlmClient } from '../src/llm/types.ts'
 import { tmpDir, waitFor } from './helpers.ts'
 
@@ -34,19 +34,45 @@ function setup(t: TestContext) {
     for (const client of clients) client.close?.()
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
-  const open = (retries: string[] = []) => {
-    const client = createClient({ id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: 'default' },
+  const open = (retries: string[] = [], effort?: string) => {
+    const client = createClient({ id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: 'default', options: { effort } },
       { dataDir: dir, retry: { sleep: async () => {}, onRetry: ({ error }) => retries.push(error.kind) } })
     clients.push(client)
     return client
   }
   const faultFile = join(cwd, 'fault')
   return {
-    cwd, open,
+    dir, cwd, open,
     fault: (fault: string) => writeFileSync(faultFile, fault),
     received: () => waitFor('fixture received the turn', () => !existsSync(faultFile)),
   }
 }
+
+test('Codex panel lists every catalog page with model IDs and per-model effort, without a turn', async t => {
+  const h = setup(t)
+  const config = { id: 'p', kind: 'codex-subscription', label: 'p', baseUrl: '', apiKey: '', model: '' } as const
+  assert.deepEqual(await listRemoteModels(config, { dataDir: h.dir }), { ok: true, models: [
+    { id: 'alpha', label: 'Alpha', effortLevels: ['high'] },
+    { id: 'beta', label: 'Beta', effortLevels: ['ultra'] },
+  ] })
+  assert.equal(existsSync(join(h.cwd, 'requests.jsonl')), false)
+})
+
+test('Codex sends the selected effort on each turn and restores defaults without losing game history', async t => {
+  const h = setup(t)
+  const high = h.open([], 'high')
+  const first = await high.generate(req)
+  const second = await high.generate({ ...req, messages: [...req.messages, first.message, ...req.messages] })
+  const prior = [...req.messages, first.message, ...req.messages, second.message, ...req.messages]
+  const third = await h.open([], 'ultra').generate({ ...req, messages: prior })
+  const reset = await h.open([], 'default').generate({ ...req, messages: [...prior, third.message, ...req.messages] })
+  assert.equal(second.message.cliSession?.id, first.message.cliSession?.id)
+  assert.equal(third.message.cliSession?.id, second.message.cliSession?.id)
+  assert.notEqual(reset.message.cliSession?.id, third.message.cliSession?.id)
+  const turns = readFileSync(join(h.cwd, 'requests.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(turns.map(turn => turn.effort), ['high', 'high', 'ultra', undefined])
+  assert.match(turns[3].prompt, /"role":"assistant"/)
+})
 
 for (const fault of ['exit', 'stream-exit', 'timeout']) {
   test(`Codex recovers from RPC ${fault} by retrying with the committed history`, async t => {
