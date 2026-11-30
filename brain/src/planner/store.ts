@@ -1,5 +1,6 @@
 import { constants } from 'node:fs'
-import { link, mkdir, open, readdir, unlink } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, unlink } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -211,6 +212,22 @@ export function recordSummary(record: PlannerRecord): PlannerRecordSummary {
   }
 }
 
+async function openRecord(file: string): Promise<FileHandle> {
+  if (typeof constants.O_NOFOLLOW === 'number') return open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  // Without O_NOFOLLOW, verify that open returned the regular file we inspected.
+  const entry = await lstat(file, { bigint: true })
+  if (!entry.isFile()) throw new Error('the record is not a regular file')
+  const handle = await open(file, 'r')
+  try {
+    const opened = await handle.stat({ bigint: true })
+    if (opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error('the record changed while opening')
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
 /** Append-only files: publish a fully fsynced inode with link(), which never replaces an old record. */
 export class PlannerStore {
   readonly directory: string
@@ -237,8 +254,11 @@ export class PlannerStore {
         await file.close()
       }
       await link(temporary, target)
-      const directory = await open(this.directory, 'r')
-      try { await directory.sync() } finally { await directory.close() }
+      // Windows supports syncing the record file, but rejects fsync on the directory handle.
+      if (process.platform !== 'win32') {
+        const directory = await open(this.directory, 'r')
+        try { await directory.sync() } finally { await directory.close() }
+      }
     } finally {
       await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
     }
@@ -249,7 +269,7 @@ export class PlannerStore {
     assertPlannerId(id)
     let file
     try {
-      file = await open(path.join(this.directory, `${id}.json`), constants.O_RDONLY | constants.O_NOFOLLOW)
+      file = await openRecord(path.join(this.directory, `${id}.json`))
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new PlannerStoreError('not_found', `No planner record ${id}. Use list to find saved analyses.`)
       throw new PlannerStoreError('unreadable_record', `Could not open planner record ${id}: ${(error as Error).message}`)
