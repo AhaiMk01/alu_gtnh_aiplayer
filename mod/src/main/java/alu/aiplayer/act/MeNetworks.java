@@ -42,7 +42,7 @@ public final class MeNetworks {
         public final ItemStack prototype;
         public final long count;
 
-        Stored(ItemStack prototype, long count) {
+        public Stored(ItemStack prototype, long count) {
             this.prototype = prototype;
             this.count = count;
         }
@@ -63,7 +63,7 @@ public final class MeNetworks {
         public final String networkId;
         /** Empty when offline. */
         public final List<Stored> stored;
-        /** Where the network keeps what it stores, and which other networks it reads. Null when offline or without the list. */
+        /** What the network keeps, the stores it reaches, the networks it reads. Null when offline or without the list. */
         public final Net self;
         /** The other networks it reads through interfaces, and those they read in turn, each once, by name. */
         public final java.util.Map<String, Net> reached;
@@ -82,79 +82,23 @@ public final class MeNetworks {
     }
 
     /**
-     * One network's own storage: its cells, and the blocks its storage buses face. A bus on another network's
-     * interface (or ME chest) is not storage of this one: that network keeps those items, and is a link.
+     * Where one network's items are. Its own storage ({@link #own}) is what no block can be read for: its storage
+     * cells, and what its buses show of blocks that are no inventory. The stores its buses face ({@link #reaches}:
+     * chests, drawers, barrels, machines) are stores of their own, read as blocks. A bus on another network's
+     * interface (or ME chest) reaches that network: a link, not storage of this one.
      */
     public static final class Net {
 
         public final String id;
-        public final List<Source> sources = new ArrayList<>();
-        public final List<Link> links = new ArrayList<>();
+        /** Item by item (items that differ in NBT apart). */
+        public final List<Stored> own = new ArrayList<>();
+        /** Each store once, however many buses face it or which block of it they face. */
+        public final List<TileEntity> reaches = new ArrayList<>();
+        /** The other networks it reads, by name. */
+        public final List<String> links = new ArrayList<>();
 
         Net(String id) {
             this.id = id;
-        }
-    }
-
-    /** A storage bus on another network's interface or ME chest. */
-    public static final class Link {
-
-        /** That network's name (as {@link View#networkId}). */
-        public final String network;
-        /** By "id@meta": how many the bus shows of it. */
-        public final java.util.Map<String, Long> shows = new java.util.HashMap<>();
-
-        Link(String network) {
-            this.network = network;
-        }
-    }
-
-    /** One place a network keeps items: its own cells in one block, or a block one of its storage buses faces. */
-    public static final class Source {
-
-        /** The drive or ME chest, or the block the bus faces. */
-        public final int dim, x, y, z;
-        /** In the network's own cells (a drive, an ME chest): no place of its own counts them. */
-        public final boolean cell;
-        /**
-         * A block that opens an inventory other blocks open too (ender chests of the same colours, linked ender
-         * barrels): its key, as {@link SharedInventories#key}. Null otherwise.
-         */
-        public final String shared;
-        /**
-         * A GregTech machine or bus: its slots are counted where they stand only by queries that count machines
-         * (world.stock does, the containers a stock table is made of do not).
-         */
-        public final boolean machine;
-        /**
-         * Where the items really are, when that is other blocks than the one the bus faces: the drawers behind a
-         * drawer controller (or its slave), both halves of a double chest; each with what it holds by "id@meta".
-         */
-        public final List<Part> parts = new ArrayList<>();
-        /** What the network sees there, item by item (items that differ in NBT apart). */
-        public final List<Stored> items = new ArrayList<>();
-
-        Source(int dim, int x, int y, int z, boolean cell, String shared, boolean machine) {
-            this.dim = dim;
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.cell = cell;
-            this.shared = shared;
-            this.machine = machine;
-        }
-    }
-
-    /** One block that holds part of what a bus shows. */
-    public static final class Part {
-
-        public final int x, y, z;
-        public final java.util.Map<String, Long> holds = new java.util.HashMap<>();
-
-        Part(int x, int y, int z) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
         }
     }
 
@@ -409,60 +353,23 @@ public final class MeNetworks {
         /** How many other networks one view reads at most. */
         private static final int MAX_REACHED = 32;
 
-        /** "id@meta" of every item, with how many, in one bus's view or one block. */
-        private static String keyOf(ItemStack one) {
-            return alu.aiplayer.util.Names.itemId(one.getItem()) + "@" + alu.aiplayer.util.Names.meta(one);
-        }
-
-        private static Part partOf(TileEntity te) {
-            Part part = new Part(te.xCoord, te.yCoord, te.zCoord);
-            net.minecraft.inventory.IInventory inv = (net.minecraft.inventory.IInventory) te;
-            for (int i = 0; i < inv.getSizeInventory(); i++) {
-                ItemStack s = inv.getStackInSlot(i);
-                if (s != null && s.getItem() != null && s.stackSize > 0) part.holds.merge(keyOf(s), (long) s.stackSize, Long::sum);
-            }
-            return part;
-        }
-
-        /** The other half of a double chest, or null. */
-        private static TileEntity otherHalf(TileEntity chest) {
-            net.minecraft.world.World w = chest.getWorldObj();
-            for (ForgeDirection d : new ForgeDirection[] { ForgeDirection.NORTH, ForgeDirection.SOUTH, ForgeDirection.WEST,
-                ForgeDirection.EAST }) {
-                int x = chest.xCoord + d.offsetX, z = chest.zCoord + d.offsetZ;
-                if (!w.blockExists(x, chest.yCoord, z)) continue;
-                TileEntity n = w.getTileEntity(x, chest.yCoord, z);
-                if (n instanceof net.minecraft.tileentity.TileEntityChest && n.getBlockType() == chest.getBlockType()) return n;
-            }
-            return null;
-        }
-
         /**
-         * Where one network keeps its items: each block of its own cells, and each block its storage buses face (one
-         * source per block, as the first bus on it sees it). A bus on another network's interface or ME chest is a
+         * Where one network's items are (see {@link Net}). A bus on another network's interface or ME chest is a
          * link; that network goes into {@code linked}.
          */
-        @SuppressWarnings("unchecked")
         static Net netOf(appeng.api.networking.IGrid grid, java.util.Map<String, appeng.api.networking.IGrid> linked)
             throws Exception {
             if (busClass == null) busClass = Class.forName("appeng.parts.misc.PartStorageBus");
-            String own = idOf(grid);
-            Net net = new Net(own);
-            java.util.Set<String> blocks = new java.util.HashSet<>();
+            String id = idOf(grid);
+            Net net = new Net(id);
+            java.util.Set<TileEntity> reached = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<TileEntity, Boolean>());
             for (appeng.api.networking.IGridNode node : grid.getNodes()) {
                 if (!node.isActive()) continue;
                 Object m = node.getMachine();
                 if (!(m instanceof appeng.api.storage.ICellProvider)) continue;
-                List<Stored> seen = seenThrough((appeng.api.storage.ICellProvider) m);
                 if (!busClass.isInstance(m)) {
                     // A drive, an ME chest or another holder of the network's own cells.
-                    TileEntity at = m instanceof TileEntity ? (TileEntity) m
-                        : m instanceof appeng.parts.AEBasePart ? ((appeng.parts.AEBasePart) m).getTile() : null;
-                    if (seen.isEmpty()) continue;
-                    Source cells = at == null ? new Source(0, 0, 0, 0, true, null, false)
-                        : new Source(at.getWorldObj().provider.dimensionId, at.xCoord, at.yCoord, at.zCoord, true, null, false);
-                    cells.items.addAll(seen);
-                    net.sources.add(cells);
+                    net.own.addAll(seenThrough((appeng.api.storage.ICellProvider) m));
                     continue;
                 }
                 if (!(m instanceof appeng.parts.AEBasePart)) continue;
@@ -479,43 +386,18 @@ public final class MeNetworks {
                 if (isAeBlock(facing) && opensNetwork(facing, side.getOpposite())) {
                     appeng.api.networking.IGrid other = gridOf(facing, side.getOpposite());
                     String network = other == null ? null : idOf(other);
-                    if (network == null || network.equals(own)) continue;
-                    Link link = new Link(network);
-                    for (Stored st : seen) link.shows.merge(keyOf(st.prototype), st.count, Long::sum);
-                    net.links.add(link);
+                    if (network == null || network.equals(id)) continue;
+                    if (!net.links.contains(network)) net.links.add(network);
                     linked.putIfAbsent(network, other);
                     continue;
                 }
                 if (isAeBlock(facing) && !(facing instanceof net.minecraft.inventory.IInventory)) continue;
-                if (!(facing instanceof net.minecraft.inventory.IInventory)) continue;
-                int dim = host.getWorldObj().provider.dimensionId;
-                // Two buses on one block: the network lists it twice, but it is one place.
-                if (!blocks.add(dim + ":" + x + "," + y + "," + z)) continue;
-                Source source = new Source(dim, x, y, z, false, SharedInventories.key(facing),
-                    Machines.name(facing) != null && !DeepStorage.is(facing));
-                source.items.addAll(seen);
-                // A double chest: the bus sees both halves, each counted where it stands.
-                TileEntity half = facing instanceof net.minecraft.tileentity.TileEntityChest ? otherHalf(facing) : null;
-                if (half != null) {
-                    source.parts.add(partOf(facing));
-                    source.parts.add(partOf(half));
+                if (!(facing instanceof net.minecraft.inventory.IInventory)) {
+                    // Storage AE reads by a handler of its own: only the bus can tell what is there.
+                    net.own.addAll(seenThrough((appeng.api.storage.ICellProvider) m));
+                    continue;
                 }
-                // A drawer controller and its slaves hold nothing: what they show is in the drawers. (A slave joined
-                // to nothing shows nothing; with no drawers found, parts stay empty and its own place is judged.)
-                TileEntity controller = Drawers.isController(facing) ? facing : Drawers.controllerOfSlave(facing);
-                if (controller != null) {
-                    for (int[] at : Drawers.managed(controller)) {
-                        Part part = new Part(at[0], at[1], at[2]);
-                        for (Drawers.Slot d : Drawers.slots(
-                            host.getWorldObj()
-                                .getTileEntity(at[0], at[1], at[2]))) {
-                            if (d.prototype == null || d.count <= 0) continue;
-                            part.holds.merge(keyOf(d.prototype), (long) d.count, Long::sum);
-                        }
-                        source.parts.add(part);
-                    }
-                }
-                net.sources.add(source);
+                for (TileEntity store : Stores.behind(facing)) if (reached.add(store)) net.reaches.add(store);
             }
             return net;
         }

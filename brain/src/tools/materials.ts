@@ -249,10 +249,11 @@ async function lookIntoStorage(ctx: ToolContext, things: readonly TreeThing<Note
       batch.forEach(({ thing }, n) => {
         const h = held.get(thing)!
         // 四次查询的范围有重叠：同一个存放点只算一次（同一个方块自己的格子和它各个面上的覆盖板是不同的存放点；同颜色的末影箱是同一处；
-        // 存储总线对着的容器在网络里也算过的那部分只算在网络那边）
+        // 每个键只算一次）
         for (const place of mergeStockPlaces(answers.map((a) => a.items?.[n]?.places)).places) {
           const flag = flags.get(posKey(place))
-          if (flag?.machine && place.kind !== 'cover') continue
+          // 机器自己的格子不算，除非有 ME 存储总线对着它（那时它的东西是网络的存货）
+          if (flag?.machine && place.kind !== 'cover' && !place.readBy?.length) continue
           const at: Place = { x: place.x, y: place.y, z: place.z, count: place.count, ...(place.container ? { container: place.container } : {}) }
           // 共用物品栏：这次报的可能是没接自动化的那一个，哪一个接着都算
           const attached = flag?.attached ?? (place.shared ? sharedAttached.get(place.shared) : undefined)

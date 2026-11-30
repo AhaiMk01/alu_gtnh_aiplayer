@@ -240,14 +240,15 @@ try:
     check("the barrel is listed as bulk storage holding 100", barrel and barrel.get("kind") == "deep_storage" and sum(i["count"] for i in items_of(barrel).get(IRON, [])) == 100, barrel)
     check("the controller slave is listed as a drawer controller holding nothing of its own", slave and slave.get("kind") == "drawer_controller" and not slave.get("items") and slave.get("slaveOf") == pos(CONTROLLER), slave)
     t = items_of(term)
-    via = {k: sum(i.get("viaBuses", 0) for i in v) for k, v in t.items()}
     total = {k: sum(i["count"] for i in v) for k, v in t.items()}
-    report["terminal_a"] = {"count": total, "viaBuses": via}
-    # How much of a block a bus shows is AE's business (its adaptor for barrels and GregTech chests); what has to hold
-    # is that taking off viaBuses leaves exactly what A's own cell holds.
-    own = {k: total.get(k, 0) - via.get(k, 0) for k in (STONE, IRON, GOLD, REDSTONE, DIAMOND)}
-    check("A's terminal: count less viaBuses is exactly what A's own cell holds (10 cobblestone, 20 iron, nothing else)",
-          own == {STONE: 10, IRON: 20, GOLD: 0, REDSTONE: 0, DIAMOND: 0}, {"count": total, "viaBuses": via})
+    own = {k: sum(i.get("own", i["count"]) for i in t.get(k, [])) for k in (STONE, IRON, GOLD, REDSTONE, DIAMOND)}
+    report["terminal_a"] = {"count": total, "own": own}
+    check("A's terminal: its own is exactly what A's own cell holds (10 cobblestone, 20 iron, nothing else)",
+          own == {STONE: 10, IRON: 20, GOLD: 0, REDSTONE: 0, DIAMOND: 0}, {"count": total, "own": own})
+    a_id = term.get("network") if term else None
+    marked = {name: (found_at(found, p_) or {}).get("readBy") for name, p_ in (("gt_chest", GT_CHEST), ("barrel", BARREL), ("drawer", DRAWER))}
+    check("the blocks A's buses reach are marked read by A (the super chest, the barrel, the drawer behind the controller)",
+          all(m == [a_id] for m in marked.values()), marked)
     check("A's buses show it everything in those blocks", total.get(STONE) == 310 and total.get(IRON) == 120 and total.get(GOLD) == 40 and total.get(REDSTONE) == 50 and total.get(DIAMOND) == 30, total)
 
     # ---- a narrow range that leaves the ender chest, the drawer and network B out --------------------------------------
@@ -255,16 +256,17 @@ try:
     narrow = stock(near, 2)
     report["stock_narrow"] = narrow
     s = narrow[GOLD]
-    term_gold = places(s, "me_terminal")
-    check("narrow: the ender chest is out of range, so its 40 gold stay with the network, marked viaShared by the chest's key",
-          s["total"] == 40 and len(term_gold) == 1 and term_gold[0]["count"] == 40 and list((term_gold[0].get("viaShared") or {}).values()) == [40], s)
-    shared_key = next(iter((term_gold[0].get("viaShared") or {}) if term_gold else {}), None)
+    check("narrow: the ender chest is out of range, but A's bus reaches it: its 40 gold are listed at it, by its key, read by A",
+          s["total"] == 40 and len(places(s)) == 1 and places(s)[0].get("shared") and places(s)[0].get("readBy") == [a_id], s)
+    shared_key = places(s)[0].get("shared") if places(s) else None
     s = narrow[REDSTONE]
-    check("narrow: the drawer is out of range, so the network counts its 50 redstone",
-          s["total"] == 50 and [p["count"] for p in places(s, "me_terminal")] == [50], s)
+    check("narrow: the drawer is out of range: its 50 redstone are listed at the drawer, read by A",
+          s["total"] == 50 and len(places(s)) == 1 and at(DRAWER, places(s)[0]) and places(s)[0].get("readBy") == [a_id], s)
     s = narrow[DIAMOND]
-    check("narrow: network B's terminal is out of range, so A counts the 30 diamonds it sees through B's interface",
-          s["total"] == 30 and [p["count"] for p in places(s, "me_terminal")] == [30], s)
+    dp = places(s, "me_terminal")
+    check("narrow: network B's terminal is out of range: its 30 diamonds are listed as B's, through A's terminal",
+          s["total"] == 30 and len(dp) == 1 and dp[0]["count"] == 30 and at(TERM_A, dp[0]) and dp[0].get("through") == a_id
+          and dp[0].get("network") not in (None, a_id), s)
     s = narrow[STONE]
     check("narrow: the super chest is in range: 300 there, 10 in the network", s["total"] == 310 and [p["count"] for p in places(s, "me_terminal")] == [10], s)
 
@@ -274,8 +276,8 @@ try:
     check("narrow with the drawer in areas: the network no longer counts the redstone (another answer counts it at the drawer)",
           s["total"] == 0 and not places(s, "me_terminal"), s)
     s = covered[GOLD]
-    check("narrow with areas that leave both ender chests out: the gold stays with the network, still marked viaShared",
-          s["total"] == 40 and list((places(s, "me_terminal")[0].get("viaShared") or {}).values()) == [40] if places(s, "me_terminal") else False, s)
+    check("narrow with areas that leave both ender chests out: the gold is still listed at the ender chest A reads",
+          s["total"] == 40 and len(places(s)) == 1 and places(s)[0].get("shared") == shared_key, s)
 
     far = stock(ENDER_2, 4)
     report["stock_far_twin"] = far
@@ -298,12 +300,13 @@ try:
     half = stock(TERM_B, 1, wanted=WANTED_2)
     report["stock_half_chest"] = half
     s = half[COAL]
-    check("a range with one half of the double chest: 64 there, the other 36 with the network",
-          s["total"] == 100 and [p["count"] for p in places(s, "me_terminal")] == [36] and any(at(CHEST_1, p) and p["count"] == 64 for p in places(s)), s)
+    check("a range with one half of the double chest: 64 there, the other 36 listed at the other half, read by B",
+          s["total"] == 100 and not places(s, "me_terminal") and any(at(CHEST_1, p) and p["count"] == 64 for p in places(s))
+          and any(at(CHEST_2, p) and p["count"] == 36 and p.get("readBy") for p in places(s)), s)
     no_c = half[GLOWSTONE]
-    check("a range without C's chest: B counts the 15 glowstone it sees through C, marked viaNetworks by C's name",
-          no_c["total"] == 15 and [p["count"] for p in places(no_c, "me_terminal")] == [15]
-          and [(len(c["via"]), c["via"][0].startswith("me:"), c["count"]) for c in places(no_c, "me_terminal")[0].get("viaNetworks") or []] == [(1, True, 15)], no_c)
+    check("a range without C's chest: the 15 glowstone listed at that chest, read by C (which B reads through C's interface)",
+          no_c["total"] == 15 and len(places(no_c)) == 1 and at(CHEST_C, places(no_c)[0])
+          and len(places(no_c)[0].get("readBy") or []) == 1, no_c)
 
     # ---- east of x=100 ---------------------------------------------------------------------------------------------
     rc(f"tp {BOT} 120.5 {Y} 64.5")
@@ -320,8 +323,11 @@ try:
     g = found_at(containers(TERM_G, 2), TERM_G)
     report["terminal_g"] = g
     gf = items_of(g).get(FLINT, [])
-    check("G's terminal shows the 30 flint its bus sees, not marked viaBuses (a stock table leaves machines out)",
-          sum(i["count"] for i in gf) == 30 and not any(i.get("viaBuses") for i in gf), g)
+    gbus = found_at(containers(TERM_G, 2), GT_BUS)
+    report["gt_bus"] = gbus
+    check("G's terminal shows the 30 flint its bus sees, none of it its own; the GT bus is listed, read by G",
+          sum(i["count"] for i in gf) == 30 and sum(i.get("own", i["count"]) for i in gf) == 0
+          and gbus and gbus.get("readBy") == [g.get("network")], {"terminal": g, "bus": gbus})
     s = wide3[BLAZE]
     check("blaze rods: 25, in R only (P sees them through Q and Q through R)",
           s["total"] == 25 and len(places(s)) == 1 and at(TERM_R, places(s)[0]), s)
@@ -335,24 +341,23 @@ try:
     near_m = stock((104, Y, 60), 1, wanted=WANTED_3)[QUARTZ]
     report["stock_without_d"] = near_m
     mp = places(near_m, "me_terminal")
-    check("without D's terminal: 50 at the chest and 20 with M, marked as D's (an ME chest shows its cell, not D's buses)",
-          near_m["total"] == 70 and [p["count"] for p in mp] == [20] and at(TERM_M, mp[0])
-          and [(len(c["via"]), c["count"]) for c in mp[0].get("viaNetworks") or []] == [(1, 20)], near_m)
+    check("without D's terminal: 50 at the chest (read by D), and D's 20 as D's network through M's terminal",
+          near_m["total"] == 70 and [p["count"] for p in mp] == [20] and at(TERM_M, mp[0]) and mp[0].get("through")
+          and any(at(QUARTZ_CHEST, p) and p["count"] == 50 and p.get("readBy") == [mp[0]["network"]] for p in places(near_m)), near_m)
 
     only_p = stock(TERM_P, 1, wanted=WANTED_3)[BLAZE]
     only_r = stock(TERM_R, 1, wanted=WANTED_3)[BLAZE]
     report["stock_only_p"], report["stock_only_r"] = only_p, only_r
     pp, rp = places(only_p, "me_terminal"), places(only_r, "me_terminal")
-    chains = (pp[0].get("viaNetworks") or []) if pp else []
-    check("P alone: its 25 blaze rods are marked by the chain Q then R, so an answer that has R counts them once",
-          [p["count"] for p in pp] == [25] and len(rp) == 1 and [(len(c["via"]), c["via"][-1], c["count"]) for c in chains] == [(2, "me:" + rp[0]["network"], 25)],
-          {"p": only_p, "r": only_r})
+    check("P alone: R's 25 blaze rods listed as R's network, through P's terminal (P reads Q, Q reads R)",
+          [p["count"] for p in pp] == [25] and at(TERM_P, pp[0]) and pp[0].get("through") and len(rp) == 1
+          and pp[0].get("network") == rp[0]["network"], {"p": only_p, "r": only_r})
 
     both = stock((137, Y, 66), 1, wanted=WANTED_3)[SLIME]
     report["stock_f_and_h"] = both
-    check("F and H without their ender chests: the 40 slime balls counted once, in the first of them, marked by the chests' key",
-          both["total"] == 40 and [p["count"] for p in places(both, "me_terminal")] == [40]
-          and list((places(both, "me_terminal")[0].get("viaShared") or {}).values()) == [40], both)
+    check("F and H without their ender chests: the 40 slime balls listed once, at an orange ender chest, read by both",
+          both["total"] == 40 and len(places(both)) == 1 and places(both)[0].get("shared")
+          and len(places(both)[0].get("readBy") or []) == 2, both)
 
     # ---- two networks that read each other -----------------------------------------------------------------------------
     s = wide3[BRICK]
@@ -366,17 +371,17 @@ try:
     seen = {}
     for name, p in (("ma", TERM_MA), ("mb", TERM_MB)):
         t = items_of(found_at(mutual, p))
-        seen[name] = {k: (sum(i["count"] for i in t.get(k, [])), sum(i.get("viaBuses", 0) for i in t.get(k, []))) for k in (BRICK, CLAY)}
+        seen[name] = {k: (sum(i["count"] for i in t.get(k, [])), sum(i.get("own", i["count"]) for i in t.get(k, []))) for k in (BRICK, CLAY)}
     report["terminals_mutual"] = seen
-    check("both terminals list both items, and what each lists of the other's is marked viaBuses",
-          seen == {"ma": {BRICK: (12, 0), CLAY: (7, 7)}, "mb": {BRICK: (12, 12), CLAY: (7, 0)}}, seen)
+    check("both terminals list both items; each has only its own as own",
+          seen == {"ma": {BRICK: (12, 12), CLAY: (7, 0)}, "mb": {BRICK: (12, 0), CLAY: (7, 7)}}, seen)
     only_ma = stock(TERM_MA, 1, wanted=WANTED_3)
     report["stock_only_ma"] = only_ma
     mp = places(only_ma[CLAY], "me_terminal")
-    check("MA alone: its 12 bricks, and MB's 7 clay balls marked viaNetworks by MB's name",
+    bp = places(only_ma[BRICK], "me_terminal")
+    check("MA alone: its 12 bricks as its own, and MB's 7 clay balls as MB's network through MA's terminal",
           only_ma[BRICK]["total"] == 12 and only_ma[CLAY]["total"] == 7 and len(mp) == 1 and at(TERM_MA, mp[0])
-          and [(len(c["via"]), c["count"]) for c in mp[0].get("viaNetworks") or []] == [(1, 7)]
-          and not places(only_ma[BRICK], "me_terminal")[0].get("viaNetworks"), only_ma)
+          and mp[0].get("through") and len(bp) == 1 and not bp[0].get("through") and mp[0]["network"] != bp[0]["network"], only_ma)
 finally:
     report["failures"] = failures
     with open(a.out, "w", encoding="utf-8") as fh:

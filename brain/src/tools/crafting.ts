@@ -167,12 +167,12 @@ export const findInStorage: Tool = {
       if (!where) return fail(`${ctx.botName} is not in the game world, so there is no "around you" to look at: give "at".`)
       const started = Date.now()
       const cut = pieces(where.spot, radius, STOCK_MAX_RADIUS)
-      // areas：合起来盖住的整片，存储总线对着的容器在别的块里也只算在容器那边
+      // areas：合起来盖住的整片，在整片里却不在这一块自己范围里的方块留给把它放在范围里的那一块
       const answers = await eachPiece(cut.centers, (center) => ctx.bridge.worldStock(center, { items: wanted, radius: STOCK_MAX_RADIUS, areas: [cut.box] }))
       const merged: StockResult = {
         containersLookedInto: answers.reduce((n, a) => n + (a.containersLookedInto ?? 0), 0),
         items: wanted.map((q, n) => {
-          // 一个 ME 网络、一个共用物品栏可以分在好几块里，存储总线对着的容器也在网络里：都只算一次，多算的从合计里减掉
+          // 同一个存放点（网络、共用物品栏、被几块都读到的方块）可以出现在好几块里：按键只算一次，多算的从合计里减掉
           const { places, dropped } = mergeStockPlaces(answers.map((a) => a.items?.[n]?.places))
           const listed = places.sort((x, y) => y.count - x.count)
           const total = answers.reduce((sum, a) => sum + (a.items?.[n]?.total ?? 0), 0) - dropped

@@ -28,7 +28,6 @@ import type {
   RecipeIngredient,
   ScanResult,
   ServerInfo,
-  StockChain,
   StockPlace,
   StockResult,
   Tank,
@@ -511,8 +510,9 @@ export function stockPlaceKey(place: StockPlace): string {
 }
 
 /**
- * 几次 world.stock 里同一样东西的存放点合成一份，每份东西只算一次：同一个键（stockPlaceKey）只留一处；
- * dropped：各次答案的 total 加起来以后要减掉的（重复的和算在网络那边的）。
+ * 几次 world.stock 里同一样东西的存放点合成一份，每份东西只算一次：按 stockPlaceKey 取并集，同一个键只留第一处；
+ * 留下那处的 readBy 是各处 readBy 的并集；
+ * dropped：重复的那些处的 count 之和（各次答案的 total 加起来以后要减掉的）。
  */
 export function mergeStockPlaces(lists: readonly (readonly StockPlace[] | undefined)[]): { places: StockPlace[]; dropped: number } {
   const places = new Map<string, StockPlace>()
@@ -520,52 +520,17 @@ export function mergeStockPlaces(lists: readonly (readonly StockPlace[] | undefi
   for (const list of lists) {
     for (const place of list ?? []) {
       const key = stockPlaceKey(place)
-      if (places.has(key)) dropped += key.startsWith('me:') || key.startsWith('shared:') ? place.count : 0
-      else places.set(key, place)
+      const kept = places.get(key)
+      if (!kept) {
+        places.set(key, place)
+        continue
+      }
+      dropped += place.count
+      const readBy = [...new Set([...(kept.readBy ?? []), ...(place.readBy ?? [])])]
+      if (readBy.length > (kept.readBy?.length ?? 0)) places.set(key, { ...kept, readBy })
     }
-  }
-  // 网络经存储总线看到的共用物品栏（末影箱）、别的网络，在别的答案里由打开它的方块、那个网络的终端算过了：这个网络这边不再算
-  // 先记下合起来有哪些存放点：减到 0 删掉的那一处，别的地方照样当它在
-  const present = new Set(places.keys())
-  const claims = new Map<string, number>()
-  for (const [key, place] of places) {
-    if (!place.viaShared && !place.viaNetworks) continue
-    const cut = cutRemote(place.count, place, present, claims)
-    dropped += cut
-    const count = place.count - cut
-    if (count === place.count) continue
-    if (count <= 0) places.delete(key)
-    else places.set(key, { ...place, count })
   }
   return { places: [...places.values()], dropped }
-}
-
-/**
- * 一个网络的这一样里，经存储总线看到、在别处的那几份（viaShared、viaNetworks）有多少不该算在网络这边，从 count 里减多少：
- * - 一路经过的存放点（via）有一处在 present 里：那边算了；
- * - 都不在：前面的网络已经算了同一处（via 的最后一处，东西真正在的地方）的，按 claims 里记的那么多不再算。
- * 这个网络在那些地方新算的记进 claims。同一样东西的几处网络用同一个 claims，按顺序调用。
- */
-export function cutRemote(count: number, from: { viaShared?: Record<string, number>; viaNetworks?: StockChain[] }, present: ReadonlySet<string>, claims: Map<string, number>): number {
-  const before = new Map(claims)
-  let left = count
-  for (const [via, n] of [
-    ...Object.entries(from.viaShared ?? {}).map(([shared, n]) => [[`shared:${shared}`], n] as const),
-    ...(from.viaNetworks ?? []).map((c) => [c.via, c.count] as const),
-  ]) {
-    if (via.length === 0) continue
-    if (via.some((k) => present.has(k))) {
-      left -= Math.min(n, left)
-      continue
-    }
-    const where = via[via.length - 1]!
-    const had = before.get(where) ?? 0
-    const cut = Math.min(had, n, left)
-    left -= cut
-    before.set(where, had - cut)
-    if (n - cut > 0) claims.set(where, (claims.get(where) ?? 0) + n - cut)
-  }
-  return count - left
 }
 
 export function formatContainer(c: ContainerInfo, itemLimit: number): string {
@@ -573,7 +538,7 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   const drawers = c.kind === 'drawers' || c.kind === 'drawer_controller'
   // ME 终端（Applied Energistics）：电缆某个面上的一个部件，列的是它那个网络里存着的东西，没有格子
   const terminal = c.kind === 'me_terminal'
-  const kind = c.kind === 'drawers' ? ' [drawers]' : c.kind === 'drawer_controller' ? ' [drawer controller]' : c.kind === 'deep_storage' ? ' [bulk storage]' : terminal ? ` [ME terminal${c.side ? ` on the ${c.side} face` : ''}]` : c.kind ? ` [${c.kind}]` : ''
+  const kind = c.kind === 'drawers' ? ' [drawers]' : c.kind === 'drawer_controller' ? ' [drawer controller]' : c.kind === 'deep_storage' ? ' [bulk storage]' : terminal ? ` [ME terminal${c.side ? ` on the ${c.side} face` : ''}]` : c.kind === 'me_network' ? ' [ME network]' : c.kind ? ` [${c.kind}]` : ''
   // GregTech 的机器：原料格、产物格分开数（整个物品栏的大小还算上了玩家不放东西的格子，说明不了能放几样料）
   const ms = c.machineSlots
   const machineSlotText =
@@ -594,9 +559,12 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   if (c.kind === 'deep_storage') notes.push(`holds one kind of item in bulk; real count${typeof c.capacity === 'number' ? `, room for ${c.capacity} in all` : ''}`)
   // 末影箱、连起来的末影桶：几个是同一个箱子
   if (c.shared) notes.push(SHARED_NOTE)
-  // ME 存储总线对着它：它的东西在那个网络的终端里也看得到
   if (c.controller) notes.push(`managed by the drawer controller at ${formatPos(c.controller)}`)
-  if (terminal && c.online !== false && !c.sameNetworkAs) notes.push(`what its ME network stores${typeof c.kinds === 'number' ? `, ${c.kinds} kind(s)` : ''}; real counts${(c.items ?? []).some((it) => (it.viaBuses ?? 0) > 0) ? '; some of it sits in the chests, drawers or barrels its storage buses face' : ''}`)
+  if (terminal && c.online !== false && !c.sameNetworkAs) notes.push(`what its ME network stores${typeof c.kinds === 'number' ? `, ${c.kinds} kind(s)` : ''}; real counts${(c.items ?? []).some((it) => it.own !== undefined && it.own < (it.count ?? 1)) ? '; part of it sits in the chests, drawers, barrels or other networks its storage buses read' : ''}`)
+  // 经接口读到的网络：终端不在这份答案里，从读它的那个网络的终端取
+  if (c.kind === 'me_network') notes.push(`ME network ${c.network ?? '?'}, reached through an interface by the network of the terminal at ${formatPos(c)}; withdraw there; what that network stores itself, real counts`)
+  // ME 存储总线对着它：它的东西在那个网络的终端里也看得到
+  if (c.readBy && c.readBy.length > 0) notes.push(`an ME network's storage bus faces it (${c.readBy.join(', ')}), so its items also show in that network's terminals`)
   if (ms !== undefined && typeof ms.circuit === 'number') notes.push(ms.circuit > 0 ? `programmed circuit ${ms.circuit} set (a setting of its own, not in a slot)` : 'no programmed circuit set')
   const auto = attachedText(c.attached)
   if (auto) notes.push(auto)
@@ -1415,7 +1383,7 @@ export function formatStock(res: StockResult, radius: number, from: { of: string
         continue
       }
       // 在 ME 网络里：从那个终端取，container 就是终端的位置
-      const kind = p.kind === 'me_terminal' ? ' [ME network, through this terminal]' : p.kind === 'deep_storage' ? ' [bulk storage]' : p.kind ? ` [${p.kind}]` : ''
+      const kind = p.kind === 'me_terminal' ? (p.through ? ` [ME network ${p.network ?? '?'}, through this terminal]` : ' [ME network, through this terminal]') : p.kind === 'deep_storage' ? ' [bulk storage]' : p.kind ? ` [${p.kind}]` : ''
       lines.push(`  - ${formatPos(p)} ${nameOf({ name: p.container }) ?? 'container'}${kind}: ${p.count}${exact ? ` (${exact})` : ''}`)
     }
     if (count(it.morePlaces) > 0) lines.push(`  - … and ${it.morePlaces} more place(s) holding less`)

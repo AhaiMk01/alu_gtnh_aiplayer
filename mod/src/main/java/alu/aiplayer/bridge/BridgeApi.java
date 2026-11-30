@@ -479,10 +479,10 @@ public final class BridgeApi {
         if (!Quests.present()) throw RpcException.notFound("this server has no quest book (BetterQuesting)");
     }
 
-    /** The world a request is about: its dim, else the world of the bot it names, else the overworld. */
     /**
-     * The "areas" of a stock or containers query: the boxes (x1,y1,z1 to x2,y2,z2) whose containers are counted in
-     * the answers that go with this one. Null when none are given: then it is the query's own range.
+     * The "areas" of a stock or containers query: the boxes (x1,y1,z1 to x2,y2,z2) that the answers put together
+     * with this one cover. A store an ME network's bus reaches inside one of them but outside this query's range is
+     * left to the answer whose range holds it. Null when none are given: then it is the query's own range.
      */
     private static List<int[]> areas(JsonObject p) {
         JsonArray a = J.array(p, "areas");
@@ -500,6 +500,7 @@ public final class BridgeApi {
         return out;
     }
 
+    /** The world a request is about: its dim, else the world of the bot it names, else the overworld. */
     private WorldServer world(JsonObject p) {
         int dim = 0;
         if (J.has(p, "dim")) {
