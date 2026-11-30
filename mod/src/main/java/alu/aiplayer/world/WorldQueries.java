@@ -607,6 +607,7 @@ public final class WorldQueries {
             JsonObject c = describeContainer(w, p.te, kinds);
             // Not near where the question was asked: listed because a bus of a network listed here reaches it.
             c.addProperty("outOfRange", true);
+            if (p.elsewhere) c.addProperty("dim", p.te.getWorldObj().provider.dimensionId);
             JsonArray attached = attached(w, p.te);
             if (attached.size() > 0) c.add("attached", attached);
             if (!p.readBy.isEmpty()) c.add("readBy", strings(p.readBy));
@@ -934,6 +935,8 @@ public final class WorldQueries {
         final Machines.Cover cover;
         /** The networks whose storage buses face this block. */
         final Set<String> readBy = new java.util.LinkedHashSet<>();
+        /** In another world than the one asked about (a shared inventory reached across worlds). */
+        boolean elsewhere;
 
         private Place(TileEntity te, List<MeNetworks.Stored> items, MeNetworks.View view, String network, String through,
             Machines.Cover cover) {
@@ -998,6 +1001,7 @@ public final class WorldQueries {
             String shared = shared();
             if (shared != null) c.addProperty("shared", shared);
             if (!readBy.isEmpty()) c.add("readBy", strings(readBy));
+            if (elsewhere) c.addProperty("dim", te.getWorldObj().provider.dimensionId);
             return c;
         }
     }
@@ -1030,7 +1034,6 @@ public final class WorldQueries {
         }
         List<int[]> range1 = Collections.singletonList(range);
         Set<String> walked = new HashSet<>();
-        Set<String> sharedElsewhere = new HashSet<>();
         for (Object[] r : read) {
             TileEntity terminal = (TileEntity) r[0];
             MeNetworks.View v = (MeNetworks.View) r[1];
@@ -1043,19 +1046,21 @@ public final class WorldQueries {
                 Place home = stores.get("me:" + net.id);
                 if (home == null) stores.put("me:" + net.id, home = Place.network(terminal, v, net.id, net.own));
                 for (TileEntity t : net.reaches) {
-                    // In another world: no answer about this one reads it, so it stays with the network; but a
-                    // shared inventory there (an ender chest) is the same one as its twins here, counted once.
+                    // In another world: no answer about this one reads it, so it stays with the network; except a
+                    // shared inventory (an ender chest), which is the same one as its twins in this world: a store
+                    // under its key, as any answer that has a twin names it, marked with the world it is in.
                     if (t.getWorldObj() != w) {
                         String shared = SharedInventories.key(t);
-                        if (shared != null) {
-                            Place twin = stores.get("shared:" + shared);
-                            if (twin != null) {
-                                twin.readBy.add(net.id);
-                                continue;
-                            }
-                            if (!sharedElsewhere.add(shared)) continue;
+                        if (shared == null) {
+                            home.items.addAll(Stores.contents(t));
+                            continue;
                         }
-                        home.items.addAll(Stores.contents(t));
+                        Place twin = stores.get("shared:" + shared);
+                        if (twin == null) {
+                            stores.put("shared:" + shared, twin = Place.block(t));
+                            twin.elsewhere = true;
+                        }
+                        twin.readBy.add(net.id);
                         continue;
                     }
                     String key = storeKey(t);

@@ -372,6 +372,8 @@ export interface ContainerInfo {
    * 只想要范围里的方块（找机器）时跳过这些；radius 0 时不会有。
    */
   outOfRange?: boolean
+  /** 在别的世界（维度）里：网络跨世界（量子桥）读到的共用物品栏，按它的 shared 键和这里的同一个只算一次。 */
+  dim?: number
   drawers?: number
   /** 几个方块打开的是同一个物品栏（同主人同颜色的末影箱、用调音叉连起来的 JABBA 末影桶）：它们的 shared 一样，里面的东西只算一次。 */
   shared?: string
@@ -725,6 +727,8 @@ export interface StockPlace {
    * 所以几次答案合起来就是每个键留第一个、重复的个数从各次 total 的和里减掉。
    */
   readBy?: string[]
+  /** 在别的世界（维度）里：网络跨世界（量子桥）读到的共用物品栏，按它的 shared 键和这里的同一个只算一次。 */
+  dim?: number
   count: number
   /** 按矿辞名或不带 meta 查时：这一处具体是哪几种（可以直接拿去 withdraw）。 */
   items?: Item[]

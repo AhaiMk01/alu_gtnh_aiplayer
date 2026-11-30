@@ -11,6 +11,7 @@ what its own storage cells hold. Then a narrow query whose range leaves some of 
 The arena is written into the test world's save before the server starts (tools/make-storage-world.py: the blocks,
 the parts on the cables, the drives' cells, and what the super chest, the barrel and the drawer hold). Here the bot
 only does what a player does: deposits into the two networks through their terminals and into the far ender chest.
+A second bot stands in the Nether so that the far end of the quantum bridge stays loaded.
 
   python tools/make-storage-world.py --replace
   bash tools/testserver start
@@ -59,6 +60,14 @@ TERM_MA, TERM_MB = (105, Y, 66), (109, Y, 66)
 QUARTZ, FLINT, BLAZE, PEARL, SLIME = "minecraft:quartz", "minecraft:flint", "minecraft:blaze_rod", "minecraft:ender_pearl", "minecraft:slime_ball"
 BRICK, CLAY = "minecraft:brick", "minecraft:clay_ball"
 WANTED_3 = [{"id": k, "meta": 0} for k in (QUARTZ, FLINT, BLAZE, PEARL, SLIME, BRICK, CLAY)]
+# Buses that read nothing, an interface without a channel, and a network reaching the Nether through a quantum bridge.
+TERM_W = (121, Y, 61)                          # W's insert-only bus faces R's interface
+TERM_FB, FB_BUS = (114, Y, 66), (115, Y, 66)   # FB's fluid storage bus faces a GregTech bus of 20 sugar
+TERM_X, TERM_Z = (102, Y, 73), (107, Y, 72)    # Z's bus faces X's interface, which has no channel
+TERM_X2, ENDER_Q = (119, Y, 71), (121, Y, 73)  # X2's buses face this ender chest's twins in the Nether
+NETHER_BOT = "StoreQB"
+SUGAR, BONE, FEATHER = "minecraft:sugar", "minecraft:bone", "minecraft:feather"
+WANTED_4 = [{"id": k, "meta": 0} for k in (BLAZE, SUGAR, BONE, FEATHER)]
 
 
 STONE, IRON, GOLD, REDSTONE, DIAMOND = "minecraft:cobblestone", "minecraft:iron_ingot", "minecraft:gold_ingot", "minecraft:redstone", "minecraft:diamond"
@@ -205,6 +214,22 @@ try:
         # Each network's bus has priority -1, so what goes in stays in that network's own drive.
         ("12 bricks into MA", (105.5, 64.5), TERM_MA, BRICK, 12),
         ("7 clay balls into MB", (109.5, 64.5), TERM_MB, CLAY, 7),
+    ):
+        rc(f"tp {BOT} {stand[0]} {Y} {stand[1]}")
+        time.sleep(1.5)
+        step(name, {"type": "deposit", "container": pos(target), "items": [{"id": item, "meta": 0, "count": n}]})
+    # The Nether end of the quantum bridge is only loaded while someone stands there.
+    try:
+        there = call("bot.status", bot=NETHER_BOT).get("online")
+    except RuntimeError:
+        there = False
+    if not there:
+        call("bot.spawn", name=NETHER_BOT, x=2.5, y=100, z=3.5, dim=-1)
+    time.sleep(3.0)
+    give((BONE, 9, 0), (FEATHER, 40, 0))
+    for name, stand, target, item, n in (
+        ("9 bones into X", (100.5, 73.5), TERM_X, BONE, 9),
+        ("40 feathers into the ender chest whose twins X2 reads in the Nether", (121.5, 71.5), ENDER_Q, FEATHER, 40),
     ):
         rc(f"tp {BOT} {stand[0]} {Y} {stand[1]}")
         time.sleep(1.5)
@@ -392,6 +417,48 @@ try:
     check("MA alone: its 12 bricks as its own, and MB's 7 clay balls as MB's network through MA's terminal",
           only_ma[BRICK]["total"] == 12 and only_ma[CLAY]["total"] == 7 and len(mp) == 1 and at(TERM_MA, mp[0])
           and mp[0].get("through") and len(bp) == 1 and not bp[0].get("through") and mp[0]["network"] != bp[0]["network"], only_ma)
+
+    # ---- buses that read nothing -----------------------------------------------------------------------------------
+    w = found_at(containers(TERM_W, 0), TERM_W)
+    only_w = stock(TERM_W, 0, wanted=WANTED_4)[BLAZE]
+    report["insert_only"] = {"terminal": w, "stock": only_w}
+    check("W, whose only bus is insert-only and faces R's interface: its terminal is lit and lists nothing, and no blaze rods are counted through it",
+          w and w.get("online") is True and not items_of(w).get(BLAZE) and only_w["total"] == 0 and not places(only_w), report["insert_only"])
+    fb_all = containers(TERM_FB, 2)
+    fb, fb_bus = found_at(fb_all, TERM_FB), found_at(fb_all, FB_BUS)
+    sugar = stock(FB_BUS, 0, wanted=WANTED_4)[SUGAR]
+    report["fluid_bus"] = {"terminal": fb, "gt_bus": fb_bus, "stock": sugar}
+    check("the GregTech bus faced only by FB's fluid storage bus: 20 sugar there, read by no network, in both queries",
+          fb and fb.get("online") is True and fb_bus and not fb_bus.get("readBy") and sugar["total"] == 20
+          and len(places(sugar)) == 1 and at(FB_BUS, places(sugar)[0]) and not places(sugar)[0].get("readBy"), report["fluid_bus"])
+
+    # ---- an interface without a channel ----------------------------------------------------------------------------
+    x = found_at(containers(TERM_X, 0), TERM_X)
+    z = found_at(containers(TERM_Z, 0), TERM_Z)
+    only_z = stock(TERM_Z, 0, wanted=WANTED_4)[BONE]
+    report["no_channel"] = {"x": x, "z": z, "stock_z": only_z}
+    check("X's terminal lists its 9 bones (X works)", sum(i["count"] for i in items_of(x).get(BONE, [])) == 9, x)
+    check("Z's terminal, whose bus faces X's interface that has no channel, lists no bones; none counted through Z",
+          z and z.get("online") is True and not items_of(z).get(BONE) and only_z["total"] == 0 and not places(only_z), report["no_channel"])
+
+    # ---- ender chests in the Nether, reached through a quantum bridge ------------------------------------------------
+    x2 = found_at(containers(TERM_X2, 0), TERM_X2)
+    x2_id = (x2 or {}).get("network")
+    near = stock(TERM_X2, 2, wanted=WANTED_4)[FEATHER]
+    far = stock(TERM_X2, 1, wanted=WANTED_4)[FEATHER]
+    alone = stock(ENDER_Q, 0, wanted=WANTED_4)[FEATHER]
+    report["quantum_bridge"] = {"terminal": x2, "near": near, "far": far, "alone": alone}
+    # AE2 itself shows 80: each of the two buses reports the same 40.
+    check("X2's terminal shows the feathers its two buses see in the Nether (the bridge is up: AE2 shows 80), none of them its own",
+          sum(i["count"] for i in items_of(x2).get(FEATHER, [])) == 80 and sum(i.get("own", i["count"]) for i in items_of(x2).get(FEATHER, [])) == 0, x2)
+    check("X2 and the overworld twin in range: 40 feathers, once, at the ender chest, read by X2; not again for the two Nether twins",
+          near["total"] == 40 and len(places(near)) == 1 and places(near)[0].get("shared") and places(near)[0].get("readBy") == [x2_id], near)
+    check("X2 with the overworld twin out of range: the 40 feathers once, at the Nether twins' shared inventory, read by X2",
+          far["total"] == 40 and len(places(far)) == 1 and places(far)[0].get("shared") and places(far)[0].get("dim") == -1
+          and places(far)[0].get("readBy") == [x2_id] and places(far)[0]["count"] == 40, far)
+    check("the overworld twin asked about alone has the same shared key, so the brain merges the two answers into one place",
+          alone["total"] == 40 and len(places(alone)) == 1 and len(places(far)) == 1
+          and places(alone)[0].get("shared") == places(far)[0].get("shared"), {"alone": alone, "far": far})
 finally:
     report["failures"] = failures
     with open(a.out, "w", encoding="utf-8") as fh:

@@ -21,7 +21,9 @@ changed. Then the arena's chunks are written whole, at y=200..201, already holdi
 
   East of x=100, six more arenas, each with networks of its own: an ME chest read by another network's bus; a
   GregTech output bus behind a bus; a chain of three networks (the middle one without a terminal); a loop of three
-  networks; two networks whose buses face ender chests of one colour; and two networks that read each other.
+  networks; two networks whose buses face ender chests of one colour; and two networks that read each other. Then
+  buses that read nothing (an insert-only bus on an interface, a fluid storage bus on a GregTech bus), an interface
+  left without a channel, and a network that reaches ender chests in the Nether through a quantum bridge.
 
 What a player puts into the networks and the ender chest is left to tools/live-storage-counts.py (ordinary deposits).
 """
@@ -90,11 +92,13 @@ def stack(name, meta=0, count=1, **extra):
 
 # ---- the arena ---------------------------------------------------------------------------------------------------
 Y = 201
-blocks = {}   # (x, y, z) -> (block id, meta)
-tiles = []    # tile entity compounds
+# Per world (0 the overworld, -1 the Nether): (x, y, z) -> (block id, meta), and the tile entity compounds.
+WORLDS = {0: ({}, []), -1: ({}, [])}
+blocks, tiles = WORLDS[0]
 
 
-def put(p, name, meta=0, tile=None):
+def put(p, name, meta=0, tile=None, dim=0):
+    blocks, tiles = WORLDS[dim]
     blocks[p] = (block(name), meta)
     tiles[:] = [t for t in tiles if (t["x"].v, t["y"].v, t["z"].v) != p]
     if tile is not None:
@@ -114,10 +118,12 @@ NORTH, SOUTH, CENTRE = 2, 3, 6
 
 
 def cable_bus(parts):
-    """A cable (in the centre) with parts on faces: {face ordinal: (part meta, part data)}."""
+    """A cable (in the centre) with parts on faces: {face ordinal: (part meta, part data)}, or (part item, meta, data)
+    for a part of another mod."""
     t = {"id": "BlockCableBus", "hasRedstone": Int(2), "def:%d" % CENTRE: stack(PART, CABLE), "extra:%d" % CENTRE: {}}
-    for side, (meta, data) in parts.items():
-        t["def:%d" % side] = stack(PART, meta)
+    for side, part in parts.items():
+        item, meta, data = part if len(part) == 3 else (PART,) + tuple(part)
+        t["def:%d" % side] = stack(item, meta)
         t["extra:%d" % side] = data
     return t
 
@@ -290,36 +296,111 @@ for x in range(104, 108):
     cable((x, Y, 68))
 cable((103, Y, 68), {NORTH: BUS})
 
-# ---- chunks ------------------------------------------------------------------------------------------------------
-chunks = {}
-for (x, y, z), (bid, meta) in blocks.items():
-    cx, cz = x >> 4, z >> 4
-    ch = chunks.setdefault((cx, cz), {"sections": {}, "tiles": []})
-    sec = ch["sections"].setdefault(y >> 4, {"Blocks": bytearray(4096), "Add": bytearray(2048), "Data": bytearray(2048)})
-    i = ((y & 15) << 8) | ((z & 15) << 4) | (x & 15)
-    sec["Blocks"][i] = bid & 255
-    sec["Add"][i >> 1] |= ((bid >> 8) & 15) << ((i & 1) * 4)
-    sec["Data"][i >> 1] |= (meta & 15) << ((i & 1) * 4)
-for t in tiles:
-    chunks[(t["x"].v >> 4, t["z"].v >> 4)]["tiles"].append(t)
+# Buses that read nothing (arenas 7 and 8): an insert-only storage bus, and AE2 Fluid Crafting's fluid storage bus.
+BUS_WRITE = (STORAGE_BUS, {"priority": Int(-1), "ACCESS": "WRITE"})
+FLUID_BUS = ("ae2fc:part_fluid_storage_bus", 0, {"priority": Int(-1)})
 
-regions = {}
-for (cx, cz), ch in chunks.items():
-    sections = List([], 10)
-    for sy, s in sorted(ch["sections"].items()):
-        sections.append({
-            "Y": Byte(sy), "Blocks": ByteArray(s["Blocks"]), "Add": ByteArray(s["Add"]), "Data": ByteArray(s["Data"]),
-            # EndlessIDs' arrays for ids above 4095 and metas above 15: none here.
-            "BlocksB2Hi": ByteArray(2048), "Data1High": ByteArray(2048), "Data2": ByteArray(4096),
-            "BlockLight": ByteArray(2048), "SkyLight": ByteArray(b"\xff" * 2048),
-        })
-    level_tag = {
-        "xPos": Int(cx), "zPos": Int(cz), "LastUpdate": Long(0), "InhabitedTime": Long(0),
-        "TerrainPopulated": Byte(1), "LightPopulated": Byte(0), "V": Byte(1),
-        "HeightMap": IntArray([0] * 256), "Biomes16v2": ByteArray(b"\x00\x01" * 256),
-        "Sections": sections, "Entities": List([], 10), "TileEntities": List(ch["tiles"], 10),
-    }
-    regions.setdefault((cx >> 5, cz >> 5), {})[(cx & 31, cz & 31)] = {"Level": level_tag}
-for (rx, rz), cs in regions.items():
-    nbt.write_region(os.path.join(WORLD, "region", f"r.{rx}.{rz}.mca"), cs)
-print(f"wrote {len(blocks)} blocks and {len(tiles)} tile entities in {len(chunks)} chunks to {WORLD}")
+
+def gt_output_bus(p, facing, *stacks):
+    put(p, "gregtech:gt.blockmachines", 1, {
+        "id": "BaseMetaTileEntity", "mID": Int(81), "nbtVersion": Int(509054265), "mFacing": Short(facing),
+        "Inventory": List([dict(st, IntSlot=Int(i)) for i, st in enumerate(stacks)], 10),
+        "mRedstoneSided": ByteArray(6), "mColor": Byte(0), "mActive": Byte(0), "mWorks": Byte(1), "mWasShutdown": Byte(0),
+        "mStoredEnergy": Long(0), "mStoredSteam": Long(0), "mInputDisabled": Byte(0), "mOutputDisabled": Byte(0),
+        "mOtherUpgrades": Byte(0), "mLockUpgrade": Byte(0), "mMuffler": Byte(0), "mLightValue": Byte(0), "mRedstone": Byte(0),
+    })
+
+
+# 7. Network W: an insert-only bus on R's interface (arena 3), from the south. It shows W nothing of R.
+power((121, Y, 62))
+cable((121, Y, 61), {NORTH: BUS_WRITE, EAST: TERM})
+
+# 8. Network FB: a fluid storage bus on a GregTech output bus holding 20 sugar. It reads no items there.
+power((113, Y, 66))
+cable((114, Y, 66), {NORTH: TERM, EAST: FLUID_BUS})
+gt_output_bus((115, Y, 66), WEST, stack("minecraft:sugar", count=20))
+
+# 9. Network X, with a controller, whose interface gets no channel: the cable to it carries eight, and the eight
+#    storage buses (facing nothing) on the two cables before it are nearer the controller. Network Z's bus faces
+#    that interface. X's drive and terminal sit on faces of the controller of their own.
+put((102, Y, 72), "appliedenergistics2:tile.BlockController", 0, {"id": "BlockController"})
+power((101, Y, 72))
+put((102, Y, 71), "appliedenergistics2:tile.BlockDrive", 0, drive())
+cable((102, Y, 73), {WEST: TERM})
+for x in (103, 104):
+    cable((x, Y, 72), {UP: BUS, 0: BUS, NORTH: BUS, SOUTH: BUS})
+cable((105, Y, 72))
+interface((106, Y, 72))
+cable((107, Y, 72), {WEST: BUS, NORTH: TERM})
+power((108, Y, 72))
+
+# 10. A network across worlds: a quantum bridge from here (network X2, with a terminal) to the Nether, where two
+#     buses of the same network face two ender chests of one colour (0x222); a third of that colour stands here,
+#     out of the bridge's way.
+QES = "appliedenergistics2:item.ItemMultiMaterial"
+
+
+def quantum_bridge(centre, dim):
+    cx, cy, cz = centre
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            at = (cx + dx, cy, cz + dz)
+            if (dx, dz) == (0, 0):
+                put(at, "appliedenergistics2:tile.BlockQuantumLinkChamber", 0, {
+                    "id": "BlockQuantumLinkChamber", "inv": {"item0": stack(QES, 48, tag={"freq": Long(20261130)})}}, dim)
+            else:
+                put(at, "appliedenergistics2:tile.BlockQuantumRing", 0, {"id": "BlockQuantumRing"}, dim)
+
+
+quantum_bridge((117, Y, 71), 0)
+cable((119, Y, 71), {EAST: TERM})
+power((119, Y, 72))
+put((121, Y, 73), "EnderStorage:enderChest", 0, {"id": "Ender Chest", "freq": Int(0x222), "owner": "global"})
+NY = 100
+for x in range(-1, 6):
+    for z in range(-1, 5):
+        WORLDS[-1][0][(x, NY - 1, z)] = (block("minecraft:stone"), 0)
+quantum_bridge((1, NY, 1), -1)
+put((3, NY, 2), "appliedenergistics2:tile.BlockCreativeEnergyCell", 0, {"id": "BlockCreativeEnergyCell"}, -1)
+for z in (0, 1):
+    put((3, NY, z), "appliedenergistics2:tile.BlockCableBus", 0, cable_bus({EAST: BUS}), -1)
+    put((4, NY, z), "EnderStorage:enderChest", 0, {"id": "Ender Chest", "freq": Int(0x222), "owner": "global"}, -1)
+
+# ---- chunks ------------------------------------------------------------------------------------------------------
+written = []
+for dim, (blocks, tiles) in WORLDS.items():
+    folder = os.path.join(WORLD, "region") if dim == 0 else os.path.join(WORLD, f"DIM{dim}", "region")
+    os.makedirs(folder, exist_ok=True)
+    chunks = {}
+    for (x, y, z), (bid, meta) in blocks.items():
+        cx, cz = x >> 4, z >> 4
+        ch = chunks.setdefault((cx, cz), {"sections": {}, "tiles": []})
+        sec = ch["sections"].setdefault(y >> 4, {"Blocks": bytearray(4096), "Add": bytearray(2048), "Data": bytearray(2048)})
+        i = ((y & 15) << 8) | ((z & 15) << 4) | (x & 15)
+        sec["Blocks"][i] = bid & 255
+        sec["Add"][i >> 1] |= ((bid >> 8) & 15) << ((i & 1) * 4)
+        sec["Data"][i >> 1] |= (meta & 15) << ((i & 1) * 4)
+    for t in tiles:
+        chunks[(t["x"].v >> 4, t["z"].v >> 4)]["tiles"].append(t)
+
+    regions = {}
+    for (cx, cz), ch in chunks.items():
+        sections = List([], 10)
+        for sy, s in sorted(ch["sections"].items()):
+            sections.append({
+                "Y": Byte(sy), "Blocks": ByteArray(s["Blocks"]), "Add": ByteArray(s["Add"]), "Data": ByteArray(s["Data"]),
+                # EndlessIDs' arrays for ids above 4095 and metas above 15: none here.
+                "BlocksB2Hi": ByteArray(2048), "Data1High": ByteArray(2048), "Data2": ByteArray(4096),
+                "BlockLight": ByteArray(2048), "SkyLight": ByteArray(b"\xff" * 2048),
+            })
+        level_tag = {
+            "xPos": Int(cx), "zPos": Int(cz), "LastUpdate": Long(0), "InhabitedTime": Long(0),
+            "TerrainPopulated": Byte(1), "LightPopulated": Byte(0), "V": Byte(1),
+            "HeightMap": IntArray([0] * 256), "Biomes16v2": ByteArray(b"\x00\x01" * 256),
+            "Sections": sections, "Entities": List([], 10), "TileEntities": List(ch["tiles"], 10),
+        }
+        regions.setdefault((cx >> 5, cz >> 5), {})[(cx & 31, cz & 31)] = {"Level": level_tag}
+    for (rx, rz), cs in regions.items():
+        nbt.write_region(os.path.join(folder, f"r.{rx}.{rz}.mca"), cs)
+    written.append(f"{len(blocks)} blocks and {len(tiles)} tile entities in {len(chunks)} chunks (dim {dim})")
+print(f"wrote {'; '.join(written)} to {WORLD}")
