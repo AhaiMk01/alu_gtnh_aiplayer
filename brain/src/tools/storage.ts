@@ -9,9 +9,9 @@
 // （身体在一次查询里已经这样给；切成几块查时这里再按 network 合一遍），所以存货总表不会把一个网络算两遍。
 
 import type { ContainerInfo, DrawerSlot } from '../bridge/protocol.ts'
-import { COVER_NOTE, formatContainer, formatPos, holdsCoverItems, itemKey, mergeItems, nameOf } from './format.ts'
+import { COVER_NOTE, cutRemote, formatContainer, formatPos, holdsCoverItems, itemKey, mergeItems, nameOf } from './format.ts'
 import { BASE_RADIUS, eachPiece, pieces, piecesText, spotOf } from './reach.ts'
-import type { Pieces } from './reach.ts'
+import type { Box3, Pieces } from './reach.ts'
 import { int, obj, str } from './schema.ts'
 import { fail } from './types.ts'
 import type { Tool, ToolContext, ToolResult } from './types.ts'
@@ -42,14 +42,15 @@ const HUGE_NETWORK_NOTE = `An ME network holding more than ${2000} kinds is list
  * 身体在一次查询里已经这样做；这里管的是切成几块各查一次以后合起来的情形。
  */
 export function oneListPerNetwork(containers: ContainerInfo[]): ContainerInfo[] {
+  // 先定每个网络由哪个终端列：后面的终端（包括别的块里指向别处的）都指到它
   const first = new Map<string, ContainerInfo>()
+  for (const c of containers) {
+    if (c.kind === 'me_terminal' && typeof c.network === 'string' && c.online !== false && !c.sameNetworkAs && !first.has(c.network)) first.set(c.network, c)
+  }
   return containers.map((c) => {
-    if (c.kind !== 'me_terminal' || typeof c.network !== 'string' || c.online === false || c.sameNetworkAs) return c
+    if (c.kind !== 'me_terminal' || typeof c.network !== 'string' || c.online === false) return c
     const lister = first.get(c.network)
-    if (!lister) {
-      first.set(c.network, c)
-      return c
-    }
+    if (!lister || lister === c) return c
     const { moreKinds: _more, kinds: _kinds, ...rest } = c
     return { ...rest, items: [], sameNetworkAs: { x: lister.x, y: lister.y, z: lister.z } }
   })
@@ -169,11 +170,11 @@ interface StockLine {
 }
 
 /** 把范围里的容器一页一页全读回来（到上限为止）。 */
-async function allContainers(ctx: ToolContext, center: LookFrom['center'], radius: number, max = STOCK_MAX_CONTAINERS): Promise<{ containers: ContainerInfo[]; total: number }> {
+async function allContainers(ctx: ToolContext, center: LookFrom['center'], radius: number, max = STOCK_MAX_CONTAINERS, areas?: Box3[]): Promise<{ containers: ContainerInfo[]; total: number }> {
   const containers: ContainerInfo[] = []
   let total = 0
   for (let offset = 0; offset < max; ) {
-    const res = await ctx.bridge.worldContainers(center, { radius, offset, limit: SERVER_PAGE, kinds: CONTAINER_KINDS_ALL })
+    const res = await ctx.bridge.worldContainers(center, { radius, offset, limit: SERVER_PAGE, kinds: CONTAINER_KINDS_ALL, ...(areas ? { areas } : {}) })
     const got = res.containers ?? []
     total = res.total ?? offset + got.length
     containers.push(...got)
@@ -205,7 +206,8 @@ async function containersInPieces(
       const res = await ctx.bridge.worldContainers(center, { radius: CONTAINERS_MAX_RADIUS, offset: 0, limit: 1, kinds: 1 })
       return { containers: [] as ContainerInfo[], total: res.total ?? 0 }
     }
-    const got = await allContainers(ctx, center, CONTAINERS_MAX_RADIUS, left)
+    // areas：合起来盖住的整片，存储总线对着的容器在别的块里也只算在容器那边
+    const got = await allContainers(ctx, center, CONTAINERS_MAX_RADIUS, left, [cut.box])
     read += got.containers.length
     return got
   })
@@ -248,7 +250,18 @@ export const listStock: Tool = {
       hint = from.hint
     }
     if (total === 0) return { content: `No containers within ${radius} blocks of ${of}${looked}.${hint}`, data: { items: [] } }
-    const storage = containers.filter((c) => c.kind !== 'machine' && c.kind !== 'drawer_controller')
+    const own = containers.filter((c) => c.kind !== 'machine' && c.kind !== 'drawer_controller')
+    // 同颜色的末影箱、连起来的末影桶是同一个箱子：只算第一个；其中哪一个接着自动化，整份都算接着
+    const sharedSeen = new Set<string>()
+    const sharedAutomated = new Set(own.filter((c) => c.shared !== undefined && (c.attached?.length ?? 0) > 0).map((c) => c.shared!))
+    const storage = own.filter((c) => c.shared === undefined || (!sharedSeen.has(c.shared) && sharedSeen.add(c.shared) !== undefined))
+    const twins = own.length - storage.length
+    const remoteClaims = new Map<string, Map<string, number>>()
+    // 列着的网络和共用物品栏，按 stockPlaceKey 的写法：经接口看到的东西在其中任何一处列了，就算在那边
+    const placesListed = new Set([
+      ...storage.filter((c) => c.kind === 'me_terminal' && c.online !== false && !c.sameNetworkAs && typeof c.network === 'string').map((c) => `me:${c.network}`),
+      ...storage.filter((c) => c.shared !== undefined).map((c) => `shared:${c.shared}`),
+    ])
     const merged = new Map<string, StockLine>()
     let truncated = 0
     let huge = 0
@@ -265,8 +278,20 @@ export const listStock: Tool = {
     for (const c of storage) {
       if (cutByServer(c)) truncated++
       if (hugeNetwork(c)) huge++
-      const automated = (c.attached?.length ?? 0) > 0
-      for (const it of c.items ?? []) put(it, { x: c.x, y: c.y, z: c.z, ...(c.kind ? { kind: c.kind } : {}) }, automated)
+      const automated = (c.attached?.length ?? 0) > 0 || (c.shared !== undefined && sharedAutomated.has(c.shared))
+      for (const it of c.items ?? []) {
+        // ME 网络经存储总线看到的那些在箱子、抽屉、桶里，按那些方块算，网络这边不再算；
+        // 在共用物品栏（末影箱）里而那个物品栏在别的块里读到了的，也算在那边
+        let left = (it.count ?? 1) - (c.kind === 'me_terminal' ? Math.min(it.viaBuses ?? 0, it.count ?? 1) : 0)
+        // 经接口看到的别的网络也一样；那些地方都没列的，几个网络看到同一处只算第一个
+        if (c.kind === 'me_terminal' && left > 0) {
+          const key = itemKey({ id: it.id, meta: it.meta ?? 0 })
+          let claims = remoteClaims.get(key)
+          if (!claims) remoteClaims.set(key, (claims = new Map()))
+          left -= cutRemote(left, it, placesListed, claims)
+        }
+        if (left > 0) put({ ...it, count: left }, { x: c.x, y: c.y, z: c.z, ...(c.kind ? { kind: c.kind } : {}) }, automated)
+      }
     }
     // 覆盖板里装着的东西（机器上的“槽位扩展”，模具常放在这里）也是存货：机器自己的格子不算，覆盖板里的算
     let covers = 0
@@ -282,14 +307,14 @@ export const listStock: Tool = {
     const word = i.contains?.trim().toLowerCase()
     if (word) list = list.filter((l) => `${nameOf(l) ?? ''}\n${l.name ?? ''}\n${itemKey(l)}`.toLowerCase().includes(word))
     if (i.below !== undefined) list = list.filter((l) => l.count < i.below!)
-    const skipped = containers.length - storage.length
+    const skipped = containers.length - own.length
     // ME 网络：一个网络算一处（带着东西的那个终端）；黑着的终端看不到里面
     const terminals = storage.filter((c) => c.kind === 'me_terminal')
     const networks = terminals.filter((c) => c.online !== false && !c.sameNetworkAs).length
     const dark = terminals.filter((c) => c.online === false).length
     const plain = storage.length - terminals.length
     const notes = [
-      `Looked into ${plain} chest(s) and drawer(s)${networks > 0 ? ` and ${networks} ME network(s) (through a terminal)` : ''}${covers > 0 ? ` and ${covers} cover(s) that hold items` : ''} within ${radius} blocks of ${of}${looked}${skipped > 0 ? ` (the own slots of ${skipped} machine(s) and drawer controller(s) not counted)` : ''}: ${kinds} kind(s) of item.`,
+      `Looked into ${plain} chest(s) and drawer(s)${networks > 0 ? ` and ${networks} ME network(s) (through a terminal)` : ''}${covers > 0 ? ` and ${covers} cover(s) that hold items` : ''} within ${radius} blocks of ${of}${looked}${skipped > 0 ? ` (the own slots of ${skipped} machine(s) and drawer controller(s) not counted)` : ''}${twins > 0 ? ` (${twins} linked container(s) left out: the same inventory as another one linked to them, counted there)` : ''}: ${kinds} kind(s) of item.`,
       ...(networks > 0 ? ['A place marked "ME network" is a terminal: withdraw_items with its position takes the item out of the network.'] : []),
       ...(dark > 0 ? [`${dark} ME terminal(s) are dark (no power or no channel): what their network stores cannot be seen and is not in these totals.`] : []),
       ...(huge > 0 ? [HUGE_NETWORK_NOTE.replace('is listed only as far as that, most first', 'is counted only as far as that')] : []),
@@ -306,7 +331,7 @@ export const listStock: Tool = {
     if (shown.length === 0) return fail(`There is no page ${page}: ${list.length} item(s)${filter ? ` ${filter}` : ''}, ${pages(list.length, STOCK_LINES_PER_PAGE)} page(s).`)
     const lines = shown.map((l) => {
       const places = [...l.places].sort((a, b) => b.count - a.count)
-      const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.kind === 'drawers' ? ' drawers' : p.kind === 'deep_storage' ? ' barrel' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
+      const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.kind === 'drawers' ? ' drawers' : p.kind === 'deep_storage' ? ' bulk storage' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
       const name = nameOf(l)
       return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}`
     })

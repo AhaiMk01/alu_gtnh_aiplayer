@@ -22,7 +22,7 @@ import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, MachineInfo, StockQuery } from '../bridge/protocol.ts'
 import type { MachineMethod, Method, PartMethod, ReadyMethod, SameMethod, ThingMethod } from '../store/methods.ts'
 import { CHISEL_COST } from './chisel.ts'
-import { formatPos, itemKey } from './format.ts'
+import { formatPos, itemKey, mergeStockPlaces } from './format.ts'
 import { MaterialTree, TREE_MAX_THINGS, isRecycling } from './material-tree.ts'
 import type { Choose, Options, TreeResult, TreeThing } from './material-tree.ts'
 import { comesFrom, handlersOf, methodSource, oresOfThing, partMethodFor, readyMethodFor, recipeText, resolveMark, sameIngredients } from './methods.ts'
@@ -48,6 +48,7 @@ import {
   whereItStands,
 } from './recipe-book.ts'
 import type { Namer, Surroundings } from './recipe-book.ts'
+import { cube } from './reach.ts'
 import { arr, bool, int, obj, str } from './schema.ts'
 import { DEFAULT_RESULT_MAX_CHARS, fail } from './types.ts'
 import type { Tool, ToolContext, ToolResult } from './types.ts'
@@ -224,10 +225,14 @@ async function lookIntoStorage(ctx: ToolContext, things: readonly TreeThing<Note
     // 身体读不懂、配方册认得的机器（熔炉里的燃料和没取走的产物也不是库存）
     around.others ??= ctx.packdata?.recipes ? otherMachines(scan.containers, around.machines, ctx.packdata.recipes, ctx.packdata.items, me) : []
     for (const o of around.others) flags.set(posKey(o), { machine: true })
+    // 共用一个物品栏的几个方块：哪一个接了管道、漏斗，整份东西就都算接着自动化（不管身体报的是哪一个）
+    const sharedAttached = new Map<string, AttachedBlock[]>()
+    for (const c of scan.containers) if (c.shared && c.attached && c.attached.length > 0) sharedAttached.set(c.shared, [...(sharedAttached.get(c.shared) ?? []), ...c.attached])
     for (const c of scan.containers) {
       const known = flags.get(posKey(c))
       const machine = known?.machine === true || c.kind === 'machine' || c.kind === 'drawer_controller'
-      flags.set(posKey(c), { ...(machine ? { machine: true as const } : {}), ...(c.attached && c.attached.length > 0 ? { attached: c.attached } : {}) })
+      const attached = c.shared ? sharedAttached.get(c.shared) : c.attached
+      flags.set(posKey(c), { ...(machine ? { machine: true as const } : {}), ...(attached && attached.length > 0 ? { attached } : {}) })
     }
     const have = carried(status.inventory ?? [], ctx.packdata?.items)
     const held = new Map<TreeThing<Note>, Held>()
@@ -240,22 +245,23 @@ async function lookIntoStorage(ctx: ToolContext, things: readonly TreeThing<Note
     const points = spread(me, STOCK_STEP)
     for (let from = 0; from < wanted.length; from += STOCK_BATCH) {
       const batch = wanted.slice(from, from + STOCK_BATCH)
-      const answers = await Promise.all(points.map((at) => ctx.bridge.worldStock(at, { items: batch.map((b) => b.query), radius: STOCK_RADIUS })))
+      const answers = await Promise.all(points.map((at) => ctx.bridge.worldStock(at, { items: batch.map((b) => b.query), radius: STOCK_RADIUS, areas: points.map((p) => cube(p, STOCK_RADIUS)) })))
       batch.forEach(({ thing }, n) => {
         const h = held.get(thing)!
-        // 四次查询的范围有重叠：同一个存放点只算一次（同一个方块自己的格子和它各个面上的覆盖板是不同的存放点）
-        const places = new Map<string, NonNullable<NonNullable<(typeof answers)[number]['items']>[number]['places']>[number]>()
-        for (const a of answers) for (const place of a.items?.[n]?.places ?? []) places.set(`${posKey(place)},${place.kind === 'cover' ? (place.side ?? '') : ''}`, place)
-        for (const place of places.values()) {
+        // 四次查询的范围有重叠：同一个存放点只算一次（同一个方块自己的格子和它各个面上的覆盖板是不同的存放点；同颜色的末影箱是同一处；
+        // 存储总线对着的容器在网络里也算过的那部分只算在网络那边）
+        for (const place of mergeStockPlaces(answers.map((a) => a.items?.[n]?.places)).places) {
           const flag = flags.get(posKey(place))
           if (flag?.machine && place.kind !== 'cover') continue
           const at: Place = { x: place.x, y: place.y, z: place.z, count: place.count, ...(place.container ? { container: place.container } : {}) }
-          if (flag?.attached && !countAutomated) {
+          // 共用物品栏：这次报的可能是没接自动化的那一个，哪一个接着都算
+          const attached = flag?.attached ?? (place.shared ? sharedAttached.get(place.shared) : undefined)
+          if (attached && !countAutomated) {
             h.automated += place.count
-            h.automatedPlaces.push({ ...at, by: attachedNames(flag.attached) })
+            h.automatedPlaces.push({ ...at, by: attachedNames(attached) })
           } else {
             h.free += place.count
-            h.places.push(flag?.attached ? { ...at, by: attachedNames(flag.attached) } : at)
+            h.places.push(attached ? { ...at, by: attachedNames(attached) } : at)
           }
         }
       })

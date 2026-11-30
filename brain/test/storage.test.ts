@@ -9,13 +9,14 @@ import { describe, it } from 'node:test'
 import { eventLine, fromBridgeEvent } from '../src/agent/events.ts'
 import { BridgeApi } from '../src/bridge/api.ts'
 import { BridgeError } from '../src/bridge/protocol.ts'
-import type { ContainerInfo } from '../src/bridge/protocol.ts'
+import type { ContainerInfo, StockPlace, StockResult } from '../src/bridge/protocol.ts'
 import { loadPackData } from '../src/packdata/index.ts'
 import { ManualStore } from '../src/store/manuals.ts'
 import { MemoryStore } from '../src/store/memory.ts'
-import { useLocalNames } from '../src/tools/format.ts'
+import { mergeStockPlaces, useLocalNames } from '../src/tools/format.ts'
 import { ROUTINE_BLOCKED_TOOLS } from '../src/agent/routine.ts'
 import { ALL_TOOLS, QUERY_TOOLS, runTool } from '../src/tools/index.ts'
+import { oneListPerNetwork } from '../src/tools/storage.ts'
 import type { ToolContext, ToolResult } from '../src/tools/index.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame, chat, makeAgent, reply } from './agent-harness.ts'
 import { writeRecipeFixture } from './fixture-recipes.ts'
@@ -583,5 +584,199 @@ describe('ME 终端（Applied Energistics）：当一个装着整个网络的容
     const res = await s.run('list_stock', {})
     assert.match(res.content, /An ME network holding more than 2000 kinds is counted only as far as that: find_in_storage still finds any particular item in it\./)
     assert.doesNotMatch(res.content, /too old/)
+  })
+})
+
+describe('大容量存储和共用物品栏：数量按真的算', () => {
+  // GregTech 超级箱：东西在箱子里的计数器上，格子只露出进出口和一个显示用的副本；身体报成 deep_storage，带真实数量
+  const superChest = (n: number, count: number): ContainerInfo => ({ x: n, y: 64, z: 0, id: 'gregtech:gt.blockmachines', name: '超级箱 I', kind: 'deep_storage', capacity: 4000000, slots: 1, usedSlots: 1, items: [{ ...STEEL, count }] })
+  // 同主人同颜色的末影箱：几个方块打开的是同一个物品栏
+  const ender = (n: number, items: ContainerInfo['items']): ContainerInfo => ({ x: n, y: 64, z: 0, id: 'EnderStorage:enderChest', name: 'Ender Chest', slots: 27, usedSlots: items?.length ?? 0, items, shared: 'ender:global/1911' })
+
+  it('list_stock 把超级箱当存货算真实数量；同颜色的末影箱只算一个', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.containers'] = paged([superChest(0, 10000), ender(1, [{ ...COAL, count: 30 }]), ender(2, [{ ...COAL, count: 30 }]), chest(3, [{ ...COAL, count: 5 }])])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.deepEqual(res.content.split('\n'), [
+      'Looked into 3 chest(s) and drawer(s) within 32 blocks of you (1 linked container(s) left out: the same inventory as another one linked to them, counted there): 2 kind(s) of item. 2 item(s), most first:',
+      '- 10000× Steel Ingot [gregtech:gt.metaitem.01/11305]: (0,64,0) bulk storage 10000',
+      '- 35× Coal [minecraft:coal]: (1,64,0) 30, (3,64,0) 5',
+    ])
+  })
+
+  it('list_containers 标出超级箱的真实存量和容量，末影箱写明和同颜色的是同一个', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.containers'] = () => ({ containers: [superChest(0, 10000), ender(1, [{ ...COAL, count: 30 }])], total: 2 })
+    const listed = (await s.run('list_containers')).content.split('\n')
+    assert.equal(listed[1], '- (0,64,0) 超级箱 I [gregtech:gt.blockmachines] [bulk storage] 1/1 slots used (holds one kind of item in bulk; real count, room for 4000000 in all): 10000× gregtech:gt.metaitem.01/11305 "Steel Ingot"')
+    assert.equal(listed[2], '- (1,64,0) Ender Chest [EnderStorage:enderChest] 1/27 slots used (one inventory shared with the blocks linked to it, such as ender chests of the same colours or linked ender barrels: what it holds is counted once, at one of them): 30× minecraft:coal "Coal"')
+  })
+
+  it('find_in_storage 看得远、分块查时，几块里各报一次的同一个末影箱物品栏只算一次', async (t) => {
+    const s = setup(t)
+    // 每一块里都有一个同颜色的末影箱：身体每块各报一次
+    s.game.handlers['world.stock'] = (p) => ({
+      containersLookedInto: 1,
+      items: [{ ...STEEL, total: 30, places: [{ x: Number(p.x), y: 64, z: Number(p.z), container: 'Ender Chest', shared: 'ender:global/1911', count: 30 }] }],
+    })
+    const res = await s.run('find_in_storage', { items: [{ id: STEEL.id, meta: STEEL.meta }], radius: 128 })
+    assert.ok(s.game.callsOf('world.stock').length > 1)
+    assert.equal((res.data as StockResult).items![0]!.total, 30)
+    assert.equal((res.data as StockResult).items![0]!.places!.length, 1)
+  })
+
+  it('find_in_storage 分块查时，每一块都告诉身体合起来盖住的整片：存储总线对着的容器在别的块里也只算一次', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.stock'] = () => ({ containersLookedInto: 0, items: [{ ...STEEL, total: 0, places: [] }] })
+    await s.run('find_in_storage', { items: [{ id: STEEL.id, meta: STEEL.meta }], radius: 128, at: { x: 0, y: 64, z: 0 } })
+    const calls = s.game.callsOf('world.stock') as { x: number; y: number; z: number; radius: number; areas?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }[] }[]
+    assert.ok(calls.length > 1)
+    const area = calls[0]!.areas
+    assert.equal(area?.length, 1)
+    for (const c of calls) {
+      assert.deepEqual(c.areas, area)
+      // 每一块都在整片里
+      const a = area![0]!
+      assert.ok(c.x - c.radius >= a.x1 && c.x + c.radius <= a.x2 && c.z - c.radius >= a.z1 && c.z + c.radius <= a.z2)
+    }
+    assert.ok(area![0]!.x1 <= -128 && area![0]!.x2 >= 128)
+  })
+
+  it('list_stock 分块读时，每一块都告诉身体合起来盖住的整片', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.containers'] = () => ({ containers: [], total: 0, offset: 0 })
+    await s.run('list_stock', { radius: 64, at: { x: 0, y: 64, z: 0 } })
+    const calls = s.game.callsOf('world.containers') as { areas?: { x1: number; x2: number }[] }[]
+    assert.ok(calls.length > 1)
+    for (const c of calls) {
+      assert.equal(c.areas?.length, 1)
+      assert.ok(c.areas![0]!.x1 <= -64 && c.areas![0]!.x2 >= 64)
+    }
+  })
+
+  it('find_in_storage 分块查：网络经存储总线看到的末影箱在别的块里读到了，网络那边的那份只算一次', async (t) => {
+    const s = setup(t)
+    // 第一块里有网络的终端（总线对着的末影箱在范围外，所以身体把那 100 个记在 viaShared 里），另一块里有同颜色的末影箱
+    s.game.handlers['world.stock'] = (p) => {
+      const first = s.game.callsOf('world.stock').length === 1
+      return first
+        ? { containersLookedInto: 1, items: [{ ...STEEL, total: 130, places: [{ x: Number(p.x), y: 64, z: Number(p.z), container: 'ME Terminal', kind: 'me_terminal', network: '0:1,2,3', count: 130, viaShared: { 'ender:global/1911': 100 } }] }] }
+        : Number(p.x) > 0 && Number(p.z) > 0 && Number(p.y) < 100
+          ? { containersLookedInto: 1, items: [{ ...STEEL, total: 100, places: [{ x: Number(p.x), y: 64, z: Number(p.z), container: 'Ender Chest', shared: 'ender:global/1911', count: 100 }] }] }
+          : { containersLookedInto: 0, items: [{ ...STEEL, total: 0, places: [] }] }
+    }
+    const res = await s.run('find_in_storage', { items: [{ id: STEEL.id, meta: STEEL.meta }], radius: 128, at: { x: 0, y: 64, z: 0 } })
+    const item = (res.data as StockResult).items![0]!
+    assert.equal(item.total, 130)
+    assert.deepEqual(item.places!.map((p) => p.count).sort((a, b) => a - b), [30, 100])
+  })
+
+  it('list_stock 分块读：网络经存储总线看到的末影箱在别的块里读到了，网络那边的那份只算一次', async (t) => {
+    const s = setup(t)
+    const terminal: ContainerInfo = { x: 5, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network: 'A', items: [{ ...COAL, count: 130, viaShared: { 'ender:global/1911': 100 } }] }
+    s.game.handlers['world.containers'] = paged([terminal, ender(1, [{ ...COAL, count: 100 }])])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /^- 130× Coal \[minecraft:coal\]: \(1,64,0\) 100, \(5,64,0\) ME network 30$/m)
+  })
+
+  it('list_stock：共用物品栏里哪一个接着漏斗，整份都算自动化里的，不管列在前面的是哪一个', async (t) => {
+    const s = setup(t)
+    const hopper = [{ x: 2, y: 65, z: 0, name: 'Hopper', kind: 'hopper' }]
+    s.game.handlers['world.containers'] = paged([ender(1, [{ ...COAL, count: 30 }]), { ...ender(2, [{ ...COAL, count: 30 }]), attached: hopper }])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /- 30× Coal \[minecraft:coal\]: \(1,64,0\) AUTOMATED 30 \(30 of them in automated containers\)/)
+  })
+
+  it('list_stock：ME 网络经存储总线看到的超级箱：那些按超级箱算，网络只算存储元件里的', async (t) => {
+    const s = setup(t)
+    // 网络列着 10500 个，其中 10000 个是存储总线看到的超级箱里的
+    const terminal = (network: string, count: number, viaBuses: number): ContainerInfo => ({ x: 5, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network, items: [{ ...STEEL, count, viaBuses }] })
+    s.game.handlers['world.containers'] = paged([superChest(0, 10000), terminal('A', 10500, 10000)])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /^- 10500× Steel Ingot .*: \(0,64,0\) bulk storage 10000, \(5,64,0\) ME network 500$/m)
+    const listed = (await s.run('list_containers')).content
+    assert.match(listed, /some of it sits in the chests, drawers or barrels its storage buses face/)
+  })
+
+  it('find_in_storage 分块查：网络经接口看到的别的网络在别的块里列了，那份只算在那个网络', async (t) => {
+    const s = setup(t)
+    // 第一块里是网络 A 的终端（总线对着网络 B 的接口，B 的终端不在这一块，身体把那 100 个记在 viaNetworks 里），另一块里是 B 的终端
+    s.game.handlers['world.stock'] = (p) => {
+      const first = s.game.callsOf('world.stock').length === 1
+      return first
+        ? { containersLookedInto: 1, items: [{ ...STEEL, total: 130, places: [{ x: Number(p.x), y: 64, z: Number(p.z), container: 'ME Terminal', kind: 'me_terminal', network: '0:1,2,3', count: 130, viaNetworks: [{ via: ['me:0:9,9,9'], count: 100 }] }] }] }
+        : Number(p.x) > 0 && Number(p.z) > 0 && Number(p.y) < 100
+          ? { containersLookedInto: 1, items: [{ ...STEEL, total: 100, places: [{ x: Number(p.x), y: 64, z: Number(p.z), container: 'ME Terminal', kind: 'me_terminal', network: '0:9,9,9', count: 100 }] }] }
+          : { containersLookedInto: 0, items: [{ ...STEEL, total: 0, places: [] }] }
+    }
+    const res = await s.run('find_in_storage', { items: [{ id: STEEL.id, meta: STEEL.meta }], radius: 128, at: { x: 0, y: 64, z: 0 } })
+    const item = (res.data as StockResult).items![0]!
+    assert.equal(item.total, 130)
+    assert.deepEqual(item.places!.map((p) => p.count).sort((a, b) => a - b), [30, 100])
+  })
+
+  it('list_stock：网络经接口看到的别的网络也列着：那份只算在那个网络', async (t) => {
+    const s = setup(t)
+    const a: ContainerInfo = { x: 5, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network: 'A', items: [{ ...COAL, count: 130, viaNetworks: [{ via: ['me:B'], count: 100 }] }] }
+    const b: ContainerInfo = { x: 9, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network: 'B', items: [{ ...COAL, count: 100 }] }
+    s.game.handlers['world.containers'] = paged([a, b])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /^- 130× Coal \[minecraft:coal\]: \(9,64,0\) ME network 100, \(5,64,0\) ME network 30$/m)
+  })
+
+  it('合起来时经两层网络看到的东西：中间那个网络没列、最远的列了，也只算一次；先减到 0 的那一处不影响别的', () => {
+    const me = (network: string, count: number, viaNetworks?: StockPlace['viaNetworks']): StockPlace => ({ x: 0, y: 64, z: 0, kind: 'me_terminal', network, count, ...(viaNetworks ? { viaNetworks } : {}) })
+    // A 经没有终端的 B 看到 C 的 100 个；C 在另一块里列着
+    const chain = mergeStockPlaces([[me('A', 100, [{ via: ['me:B', 'me:C'], count: 100 }])], [me('C', 100)]])
+    assert.equal(chain.places.reduce((n, p) => n + p.count, 0), 100)
+    // B 经 C 看到 100 个、A 经 B 看到 100 个：B 先被减到 0 删掉，A 照样减
+    const order = mergeStockPlaces([[me('B', 100, [{ via: ['me:C'], count: 100 }])], [me('A', 100, [{ via: ['me:B'], count: 100 }])], [me('C', 100)]])
+    assert.equal(order.places.reduce((n, p) => n + p.count, 0), 100)
+  })
+
+  it('几个网络的总线都看着同一处、那一处哪份答案里都没有（范围外的同色末影箱、没列的网络）：合起来只算一次', () => {
+    const me = (network: string, extra: Partial<StockPlace>): StockPlace => ({ x: 0, y: 64, z: 0, kind: 'me_terminal', network, count: 100, ...extra })
+    const total = (r: { places: StockPlace[] }): number => r.places.reduce((n, p) => n + p.count, 0)
+    // 两个网络看着同色的末影箱，第三个也看着
+    assert.equal(total(mergeStockPlaces([[me('A', { viaShared: { 'ender:global/0': 100 } })], [me('B', { viaShared: { 'ender:global/0': 100 } })], [me('D', { viaShared: { 'ender:global/0': 100 } })]])), 100)
+    // 两个网络经接口看着同一个没列的网络 C（一个直接看，一个经过 B）
+    assert.equal(total(mergeStockPlaces([[me('A', { viaNetworks: [{ via: ['me:C'], count: 100 }] })], [me('E', { viaNetworks: [{ via: ['me:B', 'me:C'], count: 100 }] })]])), 100)
+    // 自己的存货照样算：A 自己有 30 个
+    assert.equal(total(mergeStockPlaces([[me('A', { count: 130, viaShared: { 'ender:global/0': 100 } })], [me('B', { viaShared: { 'ender:global/0': 100 } })]])), 130)
+  })
+
+  it('list_stock：几个网络都看着同一个没读到的末影箱：只算一次', async (t) => {
+    const s = setup(t)
+    const term = (x: number, network: string): ContainerInfo => ({ x, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network, items: [{ ...COAL, count: 100, viaShared: { 'ender:global/0': 100 } }] })
+    s.game.handlers['world.containers'] = paged([term(5, 'A'), term(6, 'B'), term(7, 'D')])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /^- 100× Coal \[minecraft:coal\]: \(5,64,0\) ME network 100$/m)
+  })
+
+  it('分块读到的同一个网络：每个别的终端都指向带着东西的那一个，不指向被清空的', () => {
+    const term = (x: number, extra: Partial<ContainerInfo>): ContainerInfo => ({ x, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', online: true, network: 'A', ...extra })
+    // 第一块：1 列着东西；第二块：3 列着东西，2 指向 3
+    const out = oneListPerNetwork([term(1, { items: [{ ...COAL, count: 5 }] }), term(2, { items: [], sameNetworkAs: { x: 3, y: 64, z: 0 } }), term(3, { items: [{ ...COAL, count: 5 }] })])
+    assert.equal(out[0]!.items!.length, 1)
+    assert.deepEqual(out[1]!.sameNetworkAs, { x: 1, y: 64, z: 0 })
+    assert.deepEqual(out[2]!.sameNetworkAs, { x: 1, y: 64, z: 0 })
+    assert.equal(out[2]!.items!.length, 0)
+  })
+
+  it('list_containers：抽屉管理器的从属方块写明连着哪个管理器', async (t) => {
+    const s = setup(t)
+    const slave: ContainerInfo = { x: 4, y: 64, z: 0, id: 'StorageDrawers:controllerSlave', name: 'Controller Slave', kind: 'drawer_controller', slaveOf: { x: 5, y: 64, z: 0 }, slots: 0, usedSlots: 0, items: [] }
+    s.game.handlers['world.containers'] = () => ({ containers: [slave], total: 1 })
+    const listed = (await s.run('list_containers')).content
+    assert.match(listed, /opens the drawers of the controller at \(5,64,0\)/)
+    assert.doesNotMatch(listed, /manages \? drawer/)
+  })
+
+  it('list_stock：两个网络的存储总线看着同一个箱子：箱子里的 100 个只算一次', async (t) => {
+    const s = setup(t)
+    const terminal = (x: number, network: string): ContainerInfo => ({ x, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME Terminal', kind: 'me_terminal', side: 'north', online: true, network, items: [{ ...COAL, count: 100, viaBuses: 100 }] })
+    s.game.handlers['world.containers'] = paged([chest(1, [{ ...COAL, count: 100 }]), terminal(5, 'A'), terminal(6, 'B')])
+    const res = await s.run('list_stock', { radius: 32 })
+    assert.match(res.content, /^- 100× Coal \[minecraft:coal\]: \(1,64,0\) 100$/m)
   })
 })

@@ -6,7 +6,7 @@
 
 import { BridgeError } from '../bridge/protocol.ts'
 import type { BlockPos, StockQuery, StockResult } from '../bridge/protocol.ts'
-import { formatItemSearch, formatMachines, formatRecipes, formatStock, itemKey, nameOf, tankText } from './format.ts'
+import { formatItemSearch, formatMachines, formatRecipes, formatStock, itemKey, mergeStockPlaces, nameOf, tankText } from './format.ts'
 import type { OtherMachineLine } from './format.ts'
 import { carried, craftGrid, findItemLocal, findRecipesLocal, findTables, findUsesLocal, fitsPocketGrid, fluidInside, isHandCraft, isMachineWay, otherMachines, processPlan, quantity, whereItStands } from './recipe-book.ts'
 import type { Carried } from './recipe-book.ts'
@@ -167,23 +167,15 @@ export const findInStorage: Tool = {
       if (!where) return fail(`${ctx.botName} is not in the game world, so there is no "around you" to look at: give "at".`)
       const started = Date.now()
       const cut = pieces(where.spot, radius, STOCK_MAX_RADIUS)
-      const answers = await eachPiece(cut.centers, (center) => ctx.bridge.worldStock(center, { items: wanted, radius: STOCK_MAX_RADIUS }))
+      // areas：合起来盖住的整片，存储总线对着的容器在别的块里也只算在容器那边
+      const answers = await eachPiece(cut.centers, (center) => ctx.bridge.worldStock(center, { items: wanted, radius: STOCK_MAX_RADIUS, areas: [cut.box] }))
       const merged: StockResult = {
         containersLookedInto: answers.reduce((n, a) => n + (a.containersLookedInto ?? 0), 0),
         items: wanted.map((q, n) => {
-          // 同一个方块自己的格子和它各个面上的覆盖板是不同的存放点
-          const places = new Map<string, NonNullable<NonNullable<StockResult['items']>[number]['places']>[number]>()
-          // 一个 ME 网络的终端可以分在好几块里：每块都把这个网络算了一遍，这里只留一处，多算的从合计里减掉
-          let twice = 0
-          for (const a of answers) {
-            for (const place of a.items?.[n]?.places ?? []) {
-              const key = place.kind === 'me_terminal' && typeof place.network === 'string' ? `me:${place.network}` : `${place.x},${place.y},${place.z},${place.kind === 'cover' ? (place.side ?? '') : ''}`
-              if (key.startsWith('me:') && places.has(key)) twice += place.count
-              else places.set(key, place)
-            }
-          }
-          const listed = [...places.values()].sort((x, y) => y.count - x.count)
-          const total = answers.reduce((sum, a) => sum + (a.items?.[n]?.total ?? 0), 0) - twice
+          // 一个 ME 网络、一个共用物品栏可以分在好几块里，存储总线对着的容器也在网络里：都只算一次，多算的从合计里减掉
+          const { places, dropped } = mergeStockPlaces(answers.map((a) => a.items?.[n]?.places))
+          const listed = places.sort((x, y) => y.count - x.count)
+          const total = answers.reduce((sum, a) => sum + (a.items?.[n]?.total ?? 0), 0) - dropped
           // 每一块最多列几处：没列出来的照实带上
           const more = answers.reduce((sum, a) => sum + (a.items?.[n]?.morePlaces ?? 0), 0)
           return { ...q, total: Math.max(total, listed.reduce((sum, p) => sum + p.count, 0)), places: listed, ...(more > 0 ? { morePlaces: more } : {}) }
