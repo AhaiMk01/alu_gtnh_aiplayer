@@ -19,9 +19,9 @@ changed. Then the arena's chunks are written whole, at y=200..201, already holdi
   other half), an AE sky stone chest (25 emeralds) and the interface of network C, which has no terminal and whose own
   bus faces a chest of 15 glowstone dust.
 
-  East of x=100, five more arenas, each with networks of its own: an ME chest read by another network's bus; a
+  East of x=100, six more arenas, each with networks of its own: an ME chest read by another network's bus; a
   GregTech output bus behind a bus; a chain of three networks (the middle one without a terminal); a loop of three
-  networks; and two networks whose buses face ender chests of one colour.
+  networks; two networks whose buses face ender chests of one colour; and two networks that read each other.
 
 What a player puts into the networks and the ender chest is left to tools/live-storage-counts.py (ordinary deposits).
 """
@@ -274,6 +274,21 @@ for x, cell_x in ((136, 135), (138, 139)):
         cable((x, Y, z))
     cable((x, Y, 69), {SOUTH: BUS})
     put((x, Y, 70), "EnderStorage:enderChest", 0, {"id": "Ender Chest", "freq": Int(0x111), "owner": "global"})
+
+# 6. Two networks that read each other: MA's bus faces MB's interface and MB's bus faces MA's. Each has a drive and
+#    a terminal; MB's cables go round south of MA's so that the two never touch.
+power((103, Y, 66))
+put((104, Y, 66), "appliedenergistics2:tile.BlockDrive", 0, drive())
+cable((105, Y, 66), {NORTH: TERM, EAST: BUS})
+interface((103, Y, 67))
+interface((106, Y, 66))
+power((107, Y, 66))
+put((108, Y, 66), "appliedenergistics2:tile.BlockDrive", 0, drive())
+cable((109, Y, 66), {NORTH: TERM})
+cable((107, Y, 67))
+for x in range(104, 108):
+    cable((x, Y, 68))
+cable((103, Y, 68), {NORTH: BUS})
 
 # ---- chunks ------------------------------------------------------------------------------------------------------
 chunks = {}

@@ -63,67 +63,85 @@ public final class MeNetworks {
         public final String networkId;
         /** Empty when offline. */
         public final List<Stored> stored;
-        /**
-         * What of {@link #stored} the network sees through its storage buses, block by block: those items are in
-         * chests, drawers, barrels or other networks, which are counted as places of their own. Empty when offline
-         * or without the list.
-         */
-        public final List<BusShare> viaBuses;
+        /** Where the network keeps what it stores, and which other networks it reads. Null when offline or without the list. */
+        public final Net self;
+        /** The other networks it reads through interfaces, and those they read in turn, each once, by name. */
+        public final java.util.Map<String, Net> reached;
 
-        View(int side, String name, boolean online, Object network, String networkId, List<Stored> stored,
-            List<BusShare> viaBuses) {
+        View(int side, String name, boolean online, Object network, String networkId, List<Stored> stored, Net self,
+            java.util.Map<String, Net> reached) {
             this.side = side;
             this.name = name;
             this.online = online;
             this.network = network;
             this.networkId = networkId;
             this.stored = stored;
-            this.viaBuses = viaBuses;
+            this.self = self;
+            this.reached = reached;
         }
     }
 
-    /** What a network's storage buses show it of one block they face. */
-    public static final class BusShare {
+    /**
+     * One network's own storage: its cells, and the blocks its storage buses face. A bus on another network's
+     * interface (or ME chest) is not storage of this one: that network keeps those items, and is a link.
+     */
+    public static final class Net {
 
-        /** The block the buses face. */
-        public final int dim, x, y, z;
-        /**
-         * When that block is an ME interface of another network: that network's name (as {@link View#networkId}).
-         * Null for a block that keeps the items itself.
-         */
+        public final String id;
+        public final List<Source> sources = new ArrayList<>();
+        public final List<Link> links = new ArrayList<>();
+
+        Net(String id) {
+            this.id = id;
+        }
+    }
+
+    /** A storage bus on another network's interface or ME chest. */
+    public static final class Link {
+
+        /** That network's name (as {@link View#networkId}). */
         public final String network;
+        /** By "id@meta": how many the bus shows of it. */
+        public final java.util.Map<String, Long> shows = new java.util.HashMap<>();
+
+        Link(String network) {
+            this.network = network;
+        }
+    }
+
+    /** One place a network keeps items: its own cells in one block, or a block one of its storage buses faces. */
+    public static final class Source {
+
+        /** The drive or ME chest, or the block the bus faces. */
+        public final int dim, x, y, z;
+        /** In the network's own cells (a drive, an ME chest): no place of its own counts them. */
+        public final boolean cell;
         /**
-         * When that block opens an inventory other blocks open too (ender chests of the same colours, linked ender
+         * A block that opens an inventory other blocks open too (ender chests of the same colours, linked ender
          * barrels): its key, as {@link SharedInventories#key}. Null otherwise.
          */
         public final String shared;
-        /** By "id@meta": how many the buses show of each. */
-        public final java.util.Map<String, Long> items = new java.util.HashMap<>();
         /**
-         * Where those items really are, when that is other blocks than the one the buses face: the drawers a drawer
-         * controller (or its slave) opens, each with what it holds by "id@meta". Empty when they are in the block
-         * itself.
+         * A GregTech machine or bus: its slots are counted where they stand only by queries that count machines
+         * (world.stock does, the containers a stock table is made of do not).
+         */
+        public final boolean machine;
+        /**
+         * Where the items really are, when that is other blocks than the one the bus faces: the drawers behind a
+         * drawer controller (or its slave), both halves of a double chest; each with what it holds by "id@meta".
          */
         public final List<Part> parts = new ArrayList<>();
-        /**
-         * When that block is another network's interface: what that network's own storage buses show it, block by
-         * block (so much of {@link #items} may sit in chests counted where they stand). Read a few networks deep; a
-         * network already on the way is not read again.
-         */
-        public final List<BusShare> nested = new ArrayList<>();
-        /**
-         * The block is a GregTech machine or bus: its slots are counted where they stand only by queries that count
-         * machines (world.stock does, the containers a stock table is made of do not).
-         */
-        public boolean machine;
+        /** What the network sees there, item by item (items that differ in NBT apart). */
+        public final List<Stored> items = new ArrayList<>();
 
-        BusShare(int dim, int x, int y, int z, String network, String shared) {
+        Source(int dim, int x, int y, int z, boolean cell, String shared, boolean machine) {
             this.dim = dim;
             this.x = x;
             this.y = y;
             this.z = z;
-            this.network = network;
+            this.cell = cell;
             this.shared = shared;
+            this.machine = machine;
         }
     }
 
@@ -322,20 +340,33 @@ public final class MeNetworks {
             appeng.api.networking.IGridNode node = part.getGridNode();
             appeng.api.networking.IGrid grid = node == null ? null : node.getGrid();
             if (grid == null || !node.isActive())
-                return new View(side, name, false, grid, null, Collections.<Stored>emptyList(), Collections.<BusShare>emptyList());
+                return new View(side, name, false, grid, null, Collections.<Stored>emptyList(), null, Collections.<String, Net>emptyMap());
             String id = idOf(grid);
             List<Stored> stored = Collections.emptyList();
-            List<BusShare> viaBuses = Collections.emptyList();
+            Net self = null;
+            java.util.Map<String, Net> reached = new java.util.LinkedHashMap<>();
             if (withList) {
                 appeng.api.networking.storage.IStorageGrid storage = grid.getCache(appeng.api.networking.storage.IStorageGrid.class);
                 stored = list(storage.getItemInventory());
                 try {
-                    viaBuses = viaBuses(grid, new java.util.HashSet<String>(), NESTED_DEPTH);
+                    java.util.Map<String, appeng.api.networking.IGrid> linked = new java.util.LinkedHashMap<>();
+                    self = netOf(grid, linked);
+                    // The networks it reads, and those they read: each read once, however it is reached.
+                    java.util.ArrayDeque<appeng.api.networking.IGrid> queue = new java.util.ArrayDeque<>(linked.values());
+                    while (!queue.isEmpty() && reached.size() < MAX_REACHED) {
+                        appeng.api.networking.IGrid g = queue.poll();
+                        String gid = idOf(g);
+                        if (gid == null || gid.equals(id) || reached.containsKey(gid)) continue;
+                        java.util.Map<String, appeng.api.networking.IGrid> further = new java.util.LinkedHashMap<>();
+                        reached.put(gid, netOf(g, further));
+                        queue.addAll(further.values());
+                    }
                 } catch (Throwable t) {
-                    AiPlayerMod.LOG.warn("Cannot read an ME network's storage buses", t);
+                    AiPlayerMod.LOG.warn("Cannot read where an ME network keeps its items", t);
+                    self = null;
                 }
             }
-            return new View(side, name, true, grid, id, stored, viaBuses);
+            return new View(side, name, true, grid, id, stored, self, reached);
         }
 
         private static Class<?> busClass;
@@ -375,8 +406,8 @@ public final class MeNetworks {
             }
         }
 
-        /** How many networks deep the buses of networks reached through interfaces are read. */
-        private static final int NESTED_DEPTH = 3;
+        /** How many other networks one view reads at most. */
+        private static final int MAX_REACHED = 32;
 
         /** "id@meta" of every item, with how many, in one bus's view or one block. */
         private static String keyOf(ItemStack one) {
@@ -407,32 +438,35 @@ public final class MeNetworks {
         }
 
         /**
-         * What the network's storage buses show it, block by block: of blocks that keep items themselves (chests,
-         * drawers, barrels, super chests), and of other networks' interfaces (the other network's name with it). A
-         * bus on one of its own network's blocks is left out.
+         * Where one network keeps its items: each block of its own cells, and each block its storage buses face (one
+         * source per block, as the first bus on it sees it). A bus on another network's interface or ME chest is a
+         * link; that network goes into {@code linked}.
          */
         @SuppressWarnings("unchecked")
-        static List<BusShare> viaBuses(appeng.api.networking.IGrid grid, java.util.Set<String> onTheWay, int depth)
+        static Net netOf(appeng.api.networking.IGrid grid, java.util.Map<String, appeng.api.networking.IGrid> linked)
             throws Exception {
             if (busClass == null) busClass = Class.forName("appeng.parts.misc.PartStorageBus");
             String own = idOf(grid);
-            onTheWay.add(own);
-            try {
-                return viaBusesOf(grid, own, onTheWay, depth);
-            } finally {
-                onTheWay.remove(own);
-            }
-        }
-
-        @SuppressWarnings("unchecked")
-        private static List<BusShare> viaBusesOf(appeng.api.networking.IGrid grid, String own, java.util.Set<String> onTheWay,
-            int depth) throws Exception {
-            // One share per bus: two buses on one block each show it, and the network lists it twice.
-            List<BusShare> out = new ArrayList<>();
-            for (appeng.api.networking.IGridNode node : grid
-                .getMachines((Class<? extends appeng.api.networking.IGridHost>) busClass)) {
-                if (!node.isActive() || !(node.getMachine() instanceof appeng.parts.AEBasePart)) continue;
-                appeng.parts.AEBasePart bus = (appeng.parts.AEBasePart) node.getMachine();
+            Net net = new Net(own);
+            java.util.Set<String> blocks = new java.util.HashSet<>();
+            for (appeng.api.networking.IGridNode node : grid.getNodes()) {
+                if (!node.isActive()) continue;
+                Object m = node.getMachine();
+                if (!(m instanceof appeng.api.storage.ICellProvider)) continue;
+                List<Stored> seen = seenThrough((appeng.api.storage.ICellProvider) m);
+                if (!busClass.isInstance(m)) {
+                    // A drive, an ME chest or another holder of the network's own cells.
+                    TileEntity at = m instanceof TileEntity ? (TileEntity) m
+                        : m instanceof appeng.parts.AEBasePart ? ((appeng.parts.AEBasePart) m).getTile() : null;
+                    if (seen.isEmpty()) continue;
+                    Source cells = at == null ? new Source(0, 0, 0, 0, true, null, false)
+                        : new Source(at.getWorldObj().provider.dimensionId, at.xCoord, at.yCoord, at.zCoord, true, null, false);
+                    cells.items.addAll(seen);
+                    net.sources.add(cells);
+                    continue;
+                }
+                if (!(m instanceof appeng.parts.AEBasePart)) continue;
+                appeng.parts.AEBasePart bus = (appeng.parts.AEBasePart) m;
                 TileEntity host = bus.getTile();
                 ForgeDirection side = bus.getSide();
                 if (host == null || side == null || side == ForgeDirection.UNKNOWN) continue;
@@ -442,29 +476,29 @@ public final class MeNetworks {
                 TileEntity facing = host.getWorldObj()
                     .getTileEntity(x, y, z);
                 if (facing == null) continue;
-                String network = null;
-                appeng.api.networking.IGrid other = null;
                 if (isAeBlock(facing) && opensNetwork(facing, side.getOpposite())) {
-                    other = gridOf(facing, side.getOpposite());
-                    network = other == null ? null : idOf(other);
+                    appeng.api.networking.IGrid other = gridOf(facing, side.getOpposite());
+                    String network = other == null ? null : idOf(other);
                     if (network == null || network.equals(own)) continue;
-                } else if (isAeBlock(facing) && !(facing instanceof net.minecraft.inventory.IInventory)) continue;
-                else if (!(facing instanceof net.minecraft.inventory.IInventory)) continue;
-                int dim = host.getWorldObj().provider.dimensionId;
-                BusShare share = new BusShare(dim, x, y, z, network, network == null ? SharedInventories.key(facing) : null);
-                share.machine = network == null && Machines.name(facing) != null && !DeepStorage.is(facing);
-                out.add(share);
-                // An ME chest shows only the cell in it (counted in its network's list, when it is in one), never what
-                // that network's buses see: nothing nested.
-                boolean meChest = facing instanceof appeng.api.implementations.tiles.IMEChest;
-                if (other != null && !meChest && depth > 1 && !onTheWay.contains(network)) {
-                    share.nested.addAll(viaBuses(other, onTheWay, depth - 1));
+                    Link link = new Link(network);
+                    for (Stored st : seen) link.shows.merge(keyOf(st.prototype), st.count, Long::sum);
+                    net.links.add(link);
+                    linked.putIfAbsent(network, other);
+                    continue;
                 }
+                if (isAeBlock(facing) && !(facing instanceof net.minecraft.inventory.IInventory)) continue;
+                if (!(facing instanceof net.minecraft.inventory.IInventory)) continue;
+                int dim = host.getWorldObj().provider.dimensionId;
+                // Two buses on one block: the network lists it twice, but it is one place.
+                if (!blocks.add(dim + ":" + x + "," + y + "," + z)) continue;
+                Source source = new Source(dim, x, y, z, false, SharedInventories.key(facing),
+                    Machines.name(facing) != null && !DeepStorage.is(facing));
+                source.items.addAll(seen);
                 // A double chest: the bus sees both halves, each counted where it stands.
                 TileEntity half = facing instanceof net.minecraft.tileentity.TileEntityChest ? otherHalf(facing) : null;
                 if (half != null) {
-                    share.parts.add(partOf(facing));
-                    share.parts.add(partOf(half));
+                    source.parts.add(partOf(facing));
+                    source.parts.add(partOf(half));
                 }
                 // A drawer controller and its slaves hold nothing: what they show is in the drawers. (A slave joined
                 // to nothing shows nothing; with no drawers found, parts stay empty and its own place is judged.)
@@ -476,33 +510,38 @@ public final class MeNetworks {
                             host.getWorldObj()
                                 .getTileEntity(at[0], at[1], at[2]))) {
                             if (d.prototype == null || d.count <= 0) continue;
-                            part.holds.merge(
-                                alu.aiplayer.util.Names.itemId(d.prototype.getItem()) + "@"
-                                    + alu.aiplayer.util.Names.meta(d.prototype),
-                                (long) d.count,
-                                Long::sum);
+                            part.holds.merge(keyOf(d.prototype), (long) d.count, Long::sum);
                         }
-                        share.parts.add(part);
+                        source.parts.add(part);
                     }
                 }
-                // Exactly what the bus lets its network see: its filter, its access mode and the block's own rules
-                // are all in these handlers.
-                appeng.api.storage.data.IItemList<appeng.api.storage.data.IAEItemStack> seen = appeng.api.AEApi.instance()
-                    .storage()
-                    .createItemList();
-                for (appeng.api.storage.IMEInventoryHandler<?> h : ((appeng.api.storage.ICellProvider) bus)
-                    .getCellArray(appeng.api.storage.StorageChannel.ITEMS)) {
-                    appeng.api.storage.data.IItemList<appeng.api.storage.data.IAEItemStack> got = ((appeng.api.storage.IMEInventoryHandler<appeng.api.storage.data.IAEItemStack>) h)
-                        .getAvailableItems(seen);
-                    // Some handlers answer with a list of their own rather than filling the one given.
-                    if (got != null && got != seen) for (appeng.api.storage.data.IAEItemStack st : got) seen.add(st);
-                }
-                for (appeng.api.storage.data.IAEItemStack st : seen) {
-                    if (st == null || st.getStackSize() <= 0) continue;
-                    ItemStack one = st.getItemStack();
-                    if (one == null || one.getItem() == null) continue;
-                    share.items.merge(alu.aiplayer.util.Names.itemId(one.getItem()) + "@" + alu.aiplayer.util.Names.meta(one), st.getStackSize(), Long::sum);
-                }
+                net.sources.add(source);
+            }
+            return net;
+        }
+
+        /**
+         * Exactly what a holder of cells or a bus lets its network see, item by item: a bus's filter, its access
+         * mode and the block's own rules are all in these handlers.
+         */
+        @SuppressWarnings("unchecked")
+        private static List<Stored> seenThrough(appeng.api.storage.ICellProvider provider) {
+            appeng.api.storage.data.IItemList<appeng.api.storage.data.IAEItemStack> seen = appeng.api.AEApi.instance()
+                .storage()
+                .createItemList();
+            for (appeng.api.storage.IMEInventoryHandler<?> h : provider.getCellArray(appeng.api.storage.StorageChannel.ITEMS)) {
+                appeng.api.storage.data.IItemList<appeng.api.storage.data.IAEItemStack> got = ((appeng.api.storage.IMEInventoryHandler<appeng.api.storage.data.IAEItemStack>) h)
+                    .getAvailableItems(seen);
+                // Some handlers answer with a list of their own rather than filling the one given.
+                if (got != null && got != seen) for (appeng.api.storage.data.IAEItemStack st : got) seen.add(st);
+            }
+            List<Stored> out = new ArrayList<>();
+            for (appeng.api.storage.data.IAEItemStack st : seen) {
+                if (st == null || st.getStackSize() <= 0) continue;
+                ItemStack one = st.getItemStack();
+                if (one == null || one.getItem() == null) continue;
+                one.stackSize = 1;
+                out.add(new Stored(one, st.getStackSize()));
             }
             return out;
         }

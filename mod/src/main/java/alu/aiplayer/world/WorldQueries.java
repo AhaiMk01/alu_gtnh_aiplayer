@@ -584,13 +584,6 @@ public final class WorldQueries {
             MeNetworks.View v = MeNetworks.glance(te, MeNetworks.terminalSide(te, null));
             if (v != null && v.networkId != null) listedAt.put(v.networkId, te);
         }
-        Map<String, MeNetworks.View> read = new HashMap<>();
-        java.util.function.Function<String, MeNetworks.View> listed = id -> {
-            TileEntity at = listedAt.get(id);
-            if (at == null) return null;
-            if (!read.containsKey(id)) read.put(id, MeNetworks.view(at, MeNetworks.terminalSide(at, null)));
-            return read.get(id);
-        };
         Set<String> sharedHere = new HashSet<>();
         for (TileEntity te : found) {
             String key = SharedInventories.key(te);
@@ -601,7 +594,7 @@ public final class WorldQueries {
         for (int i = Math.max(0, offset); i < found.size() && list.size() < limit; i++) {
             TileEntity te = found.get(i);
             if (MeNetworks.isTerminalHost(te)) {
-                list.add(describeTerminal(te, kinds, lists, areas, listed, sharedHere));
+                list.add(describeTerminal(te, kinds, lists, areas, listedAt.keySet(), sharedHere));
                 continue;
             }
             JsonObject c = describeContainer(w, te, kinds);
@@ -807,18 +800,18 @@ public final class WorldQueries {
                 }
             }
         }
-        // Every network counted here, by name, with what it lists: an interface share is told against them.
-        Map<String, MeNetworks.View> tallied = new HashMap<>();
+        // Every network counted here, by name: what another network reads of one of them is counted there.
+        Set<String> tallied = new HashSet<>();
         List<Object[]> read = new ArrayList<>();
         for (Object[] terminal : terminals.values()) {
             TileEntity te = (TileEntity) terminal[0];
             MeNetworks.View v = MeNetworks.view(te, (Integer) terminal[2]);
             if (v == null || !v.online) continue;
-            if (v.networkId != null) tallied.put(v.networkId, v);
+            if (v.networkId != null) tallied.add(v.networkId);
             read.add(new Object[] { te, v });
         }
         // What a network already counted here of a place counted in no block here (a shared inventory, another
-        // network), by "id@meta" and that place: another network that sees the same place does not count it again.
+        // network), by "id@meta" and that place: another network that reads the same place does not count it again.
         Map<String, Map<String, Long>> claimed = new HashMap<>();
         for (Object[] r : read) {
             TileEntity te = (TileEntity) r[0];
@@ -828,64 +821,37 @@ public final class WorldQueries {
             looked++;
             long[] found = new long[n];
             List<Map<String, JsonObject>> kinds = new ArrayList<>();
-            for (int i = 0; i < n; i++) kinds.add(new LinkedHashMap<String, JsonObject>());
-            // What the network sees through its storage buses sits in chests, drawers, barrels or other networks,
-            // which are counted where they stand when they are in the areas: the network counts only the rest. One
-            // id@meta can be listed as several entries (items that differ in NBT), so what is taken off is shared
-            // out among them rather than taken off each.
-            // GregTech machines and buses are counted here where they stand, so what a bus shows of them is taken off.
-            ViaBuses vb = countedViaBuses(v.networkId, v.viaBuses, w, areas, tallied::get, sharedSeen, true, new HashSet<String>());
-            Map<String, Long> via = vb.counted;
             List<Map<String, Long>> viaShared = new ArrayList<>();
             List<Map<List<String>, Long>> viaNetworks = new ArrayList<>();
             for (int i = 0; i < n; i++) {
+                kinds.add(new LinkedHashMap<String, JsonObject>());
                 viaShared.add(new HashMap<String, Long>());
                 viaNetworks.add(new LinkedHashMap<List<String>, Long>());
             }
-            for (MeNetworks.Stored st : v.stored) {
-                String key = Names.itemId(st.prototype.getItem()) + "@" + Names.meta(st.prototype);
-                Long left = via.get(key);
-                long take = left == null ? 0 : Math.min(left, st.count);
-                if (take > 0) via.put(key, left - take);
-                long own = st.count - take;
-                if (own <= 0) continue;
-                // Of what is left, how much sits in shared inventories counted in no block here, and how much in
-                // other networks not counted here: whoever puts this answer together with others counts it once if
-                // one of those has it.
-                Map<String, Long> inShared = shareOut(own, vb.loose.get(key));
-                long rest = own;
-                for (long part : inShared.values()) rest -= part;
-                Map<List<String>, Long> inNetworks = shareOut(rest, vb.chains.get(key));
-                // Of those, what a network before this one already counted is not counted again.
-                Map<String, Long> seenBefore = before.getOrDefault(key, Collections.<String, Long>emptyMap());
-                Map<String, Long> mine = claimed.computeIfAbsent(key, k -> new HashMap<String, Long>());
-                for (java.util.Iterator<Map.Entry<String, Long>> it = inShared.entrySet().iterator(); it.hasNext();) {
-                    Map.Entry<String, Long> e = it.next();
-                    long cut = unclaimed(e, "shared:" + e.getKey(), seenBefore, mine);
-                    own -= cut;
-                    if (e.getValue() <= 0) it.remove();
+            // GregTech machines and buses are counted here where they stand.
+            for (Kept k : keptBy(v, w, areas, tallied, sharedSeen, true)) {
+                String key = Names.itemId(k.item.getItem()) + "@" + Names.meta(k.item);
+                long count = k.count;
+                String where = k.shared != null ? "shared:" + k.shared : k.chain != null ? k.chain.get(k.chain.size() - 1) : null;
+                if (where != null) {
+                    Map<String, Long> earlier = before.computeIfAbsent(key, x -> new HashMap<String, Long>());
+                    Long had = earlier.get(where);
+                    long cut = had == null ? 0 : Math.min(had, count);
+                    if (cut > 0) earlier.put(where, had - cut);
+                    count -= cut;
+                    if (count > 0) claimed.computeIfAbsent(key, x -> new HashMap<String, Long>())
+                        .merge(where, count, Long::sum);
                 }
-                for (java.util.Iterator<Map.Entry<List<String>, Long>> it = inNetworks.entrySet().iterator(); it.hasNext();) {
-                    Map.Entry<List<String>, Long> e = it.next();
-                    long cut = unclaimed(e, e.getKey().get(e.getKey().size() - 1), seenBefore, mine);
-                    own -= cut;
-                    if (e.getValue() <= 0) it.remove();
-                }
-                if (own <= 0) continue;
-                for (int i = 0; i < n; i++) {
-                    if (wanted.get(i)
-                        .matches(st.prototype)) {
-                        found[i] += own;
-                        tallyKind(kinds.get(i), st.prototype, own);
-                    }
-                }
+                if (count <= 0) continue;
                 for (int i = 0; i < n; i++) {
                     if (!wanted.get(i)
-                        .matches(st.prototype)) continue;
-                    for (Map.Entry<String, Long> e : inShared.entrySet()) viaShared.get(i)
-                        .merge(e.getKey(), e.getValue(), Long::sum);
-                    for (Map.Entry<List<String>, Long> e : inNetworks.entrySet()) viaNetworks.get(i)
-                        .merge(e.getKey(), e.getValue(), Long::sum);
+                        .matches(k.item)) continue;
+                    found[i] += count;
+                    tallyKind(kinds.get(i), k.item, count);
+                    if (k.shared != null) viaShared.get(i)
+                        .merge(k.shared, count, Long::sum);
+                    if (k.chain != null) viaNetworks.get(i)
+                        .merge(k.chain, count, Long::sum);
                 }
             }
             for (int i = 0; i < n; i++) {
@@ -983,153 +949,121 @@ public final class WorldQueries {
         return false;
     }
 
-    /** What one network's storage buses show of blocks counted elsewhere: see {@link #countedViaBuses}. */
-    private static final class ViaBuses {
+    /** Part of what a network counts: one exact item, how many, and where they are when no block here counts them. */
+    private static final class Kept {
 
-        /** By "id@meta": how many sit in places counted in this answer. */
-        final Map<String, Long> counted = new HashMap<>();
-        /** By "id@meta", then a shared inventory's key: how many sit in shared inventories no block here opens. */
-        final Map<String, Map<String, Long>> loose = new HashMap<>();
+        final ItemStack item;
+        final long count;
+        /** In a shared inventory of the network's own that no block here opens: its key. */
+        final String shared;
         /**
-         * By "id@meta", then a chain of places not counted in this answer ("me:" and a network's name, "shared:" and
-         * a shared inventory's key), the nearer first: how many sit at the end of that chain. Each place of a chain
-         * lists them too, so another answer that has any one of those places counts them.
+         * In another network this answer does not count: the places they are in, as stockPlaceKey names them ("me:"
+         * and that network's name; then "shared:" and a key when they are in a shared inventory of that network).
          */
-        final Map<String, Map<List<String>, Long>> chains = new HashMap<>();
+        final List<String> chain;
+
+        Kept(ItemStack item, long count, String shared, List<String> chain) {
+            this.item = item;
+            this.count = count;
+            this.shared = shared;
+            this.chain = chain;
+        }
     }
 
     /**
-     * Of what a network lists, what it sees through storage buses in blocks that are counted as places of their own
-     * here, so that it counts only the rest:
+     * What a network counts here: what it keeps itself, and what the networks it reads keep that this answer does
+     * not count. A network keeps the items in its own cells, and those in the blocks its storage buses face, less
+     * what is counted where it stands:
      * <ul>
-     * <li>a block in one of the areas (in this world); for a drawer controller or a double chest, the blocks behind it
-     * that are; a GregTech machine or bus only when {@code machinesCounted};</li>
-     * <li>a shared inventory (an ender chest) counted here at any of the blocks that open it ({@code sharedHere});</li>
-     * <li>another network counted here ({@code networks}); one that is not, as far as its own buses show it places
-     * counted here; the rest of it by the chain of places it is reached through, for whoever puts this answer
-     * together with others;</li>
-     * <li>except another network whose buses show it something of this one too, or a network already on the way
-     * ({@code ancestors}): what goes round a loop is counted where the loop starts (two networks that read each other
-     * are counted each with its whole list: what they share is then counted twice; such loops are rare and cannot be
-     * told apart item by item).</li>
+     * <li>a block in one of the areas (in this world); for a drawer controller or a double chest, the blocks behind
+     * it that are; a GregTech machine or bus only when {@code machinesCounted};</li>
+     * <li>a shared inventory (an ender chest) some block here opens ({@code sharedHere}).</li>
      * </ul>
-     * Shared inventories counted in no block here go in {@code loose} by key, for the same reason.
+     * A bus on another network's interface is not where anything is kept: that network keeps it. One counted here
+     * ({@code counted}) counts it itself; one that is not is read through, each once, and what it keeps is counted
+     * here, marked with its name, no more than this network's buses show of the networks it reads. Networks that
+     * read each other (in a loop or both ways) are thus counted once each, by what each keeps.
      */
-    private static ViaBuses countedViaBuses(String networkId, List<MeNetworks.BusShare> shares, World w,
-        List<int[]> areas, java.util.function.Function<String, MeNetworks.View> networks, Set<String> sharedHere,
-        boolean machinesCounted, Set<String> ancestors) {
-        ViaBuses out = new ViaBuses();
-        if (networkId != null) ancestors.add(networkId);
-        try {
-            for (MeNetworks.BusShare s : shares) {
-                if (s.network != null) {
-                    if (ancestors.contains(s.network)) continue;
-                    MeNetworks.View other = networks.apply(s.network);
-                    if (readsBack(networkId, s, other)) continue;
-                    if (other != null) {
-                        for (Map.Entry<String, Long> e : s.items.entrySet()) out.counted.merge(e.getKey(), e.getValue(), Long::sum);
-                        continue;
-                    }
-                    // Not counted here: what its own buses show it of places counted here; the rest by the chain of
-                    // places it is in, this network first.
-                    ViaBuses inner = countedViaBuses(s.network, s.nested, w, areas, networks, sharedHere, machinesCounted, ancestors);
-                    String head = "me:" + s.network;
-                    for (Map.Entry<String, Long> e : s.items.entrySet()) {
-                        String key = e.getKey();
-                        long rest = e.getValue();
-                        long c = Math.min(rest, inner.counted.getOrDefault(key, 0L));
-                        if (c > 0) out.counted.merge(key, c, Long::sum);
-                        rest -= c;
-                        Map<String, Long> bySharing = inner.loose.get(key);
-                        if (bySharing != null) {
-                            for (Map.Entry<String, Long> b : bySharing.entrySet()) {
-                                long part = Math.min(rest, b.getValue());
-                                if (part <= 0) continue;
-                                rest -= part;
-                                chain(out, key, java.util.Arrays.asList(head, "shared:" + b.getKey()), part);
-                            }
-                        }
-                        Map<List<String>, Long> byChain = inner.chains.get(key);
-                        if (byChain != null) {
-                            for (Map.Entry<List<String>, Long> b : byChain.entrySet()) {
-                                long part = Math.min(rest, b.getValue());
-                                if (part <= 0) continue;
-                                rest -= part;
-                                List<String> longer = new ArrayList<>();
-                                longer.add(head);
-                                longer.addAll(b.getKey());
-                                chain(out, key, longer, part);
-                            }
-                        }
-                        if (rest > 0) chain(out, key, Collections.singletonList(head), rest);
-                    }
-                    continue;
-                }
-                if (s.machine && !machinesCounted) continue;
-                boolean here = s.dim == w.provider.dimensionId;
-                if ((s.shared != null && sharedHere.contains(s.shared))
-                    || (s.parts.isEmpty() && here && inAreas(areas, s.x, s.y, s.z))) {
-                    for (Map.Entry<String, Long> e : s.items.entrySet()) out.counted.merge(e.getKey(), e.getValue(), Long::sum);
-                    continue;
-                }
-                if (!s.parts.isEmpty()) {
-                    // Only as much as the blocks in the areas hold, and no more than the buses show.
-                    Map<String, Long> covered = new HashMap<>();
-                    if (here) {
-                        for (MeNetworks.Part p : s.parts) {
-                            if (!inAreas(areas, p.x, p.y, p.z)) continue;
-                            for (Map.Entry<String, Long> e : p.holds.entrySet()) covered.merge(e.getKey(), e.getValue(), Long::sum);
-                        }
-                    }
-                    for (Map.Entry<String, Long> e : s.items.entrySet()) {
-                        Long c = covered.get(e.getKey());
-                        if (c != null && c > 0) out.counted.merge(e.getKey(), Math.min(c, e.getValue()), Long::sum);
-                    }
-                    continue;
-                }
-                if (s.shared != null) {
-                    for (Map.Entry<String, Long> e : s.items.entrySet()) {
-                        out.loose.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<String, Long>())
-                            .merge(s.shared, e.getValue(), Long::sum);
-                    }
-                }
+    private static List<Kept> keptBy(MeNetworks.View v, World w, List<int[]> areas, Set<String> counted,
+        Set<String> sharedHere, boolean machinesCounted) {
+        List<Kept> out = new ArrayList<>();
+        if (v.self == null) return out;
+        keep(out, v.self, null, w, areas, sharedHere, machinesCounted);
+        List<Kept> far = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        seen.add(v.self.id);
+        // Each with the networks read on the way to it, itself last: an answer that counts any of them counts it.
+        java.util.ArrayDeque<List<String>> queue = new java.util.ArrayDeque<>();
+        for (MeNetworks.Link l : v.self.links) queue.add(Collections.singletonList(l.network));
+        while (!queue.isEmpty()) {
+            List<String> path = queue.poll();
+            String id = path.get(path.size() - 1);
+            if (!seen.add(id) || counted.contains(id)) continue;
+            MeNetworks.Net other = v.reached.get(id);
+            if (other == null) continue;
+            List<String> via = new ArrayList<>();
+            for (String n : path) via.add("me:" + n);
+            keep(far, other, via, w, areas, sharedHere, machinesCounted);
+            for (MeNetworks.Link l : other.links) {
+                List<String> next = new ArrayList<>(path);
+                next.add(l.network);
+                queue.add(next);
             }
-        } finally {
-            if (networkId != null) ancestors.remove(networkId);
+        }
+        Map<String, Long> room = new HashMap<>();
+        for (MeNetworks.Link l : v.self.links) {
+            for (Map.Entry<String, Long> e : l.shows.entrySet()) room.merge(e.getKey(), e.getValue(), Long::sum);
+        }
+        for (Kept k : far) {
+            String key = Names.itemId(k.item.getItem()) + "@" + Names.meta(k.item);
+            long left = room.getOrDefault(key, 0L);
+            long count = Math.min(left, k.count);
+            if (count <= 0) continue;
+            room.put(key, left - count);
+            out.add(new Kept(k.item, count, k.shared, k.chain));
         }
         return out;
     }
 
     /**
-     * Of a part a network counts as sitting in a place counted in no block here ({@code where}): takes off what a
-     * network before it already counted of that place (out of {@code before}, which is used up as it goes) and claims
-     * the rest in {@code mine}. Returns how much was taken off; the entry keeps the rest.
+     * What one network keeps that is not counted where it stands; {@code via}: the networks read to reach it ("me:" and
+     * a name, it last), or null for the network counting.
      */
-    private static <K> long unclaimed(Map.Entry<K, Long> part, String where, Map<String, Long> before,
-        Map<String, Long> mine) {
-        Long had = before.get(where);
-        long cut = had == null ? 0 : Math.min(had, part.getValue());
-        if (cut > 0) {
-            before.put(where, had - cut);
-            part.setValue(part.getValue() - cut);
+    private static void keep(List<Kept> out, MeNetworks.Net net, List<String> via, World w, List<int[]> areas,
+        Set<String> sharedHere, boolean machinesCounted) {
+        for (MeNetworks.Source s : net.sources) {
+            boolean here = s.dim == w.provider.dimensionId;
+            if (s.cell || (s.machine && !machinesCounted)) {
+                for (MeNetworks.Stored st : s.items) kept(out, st.prototype, st.count, null, via);
+                continue;
+            }
+            if (s.shared != null && sharedHere.contains(s.shared)) continue;
+            if (s.parts.isEmpty() && here && inAreas(areas, s.x, s.y, s.z)) continue;
+            // Behind a drawer controller or a double chest: only what the blocks in the areas hold is counted there.
+            Map<String, Long> covered = new HashMap<>();
+            if (here) {
+                for (MeNetworks.Part p : s.parts) {
+                    if (!inAreas(areas, p.x, p.y, p.z)) continue;
+                    for (Map.Entry<String, Long> e : p.holds.entrySet()) covered.merge(e.getKey(), e.getValue(), Long::sum);
+                }
+            }
+            for (MeNetworks.Stored st : s.items) {
+                String key = Names.itemId(st.prototype.getItem()) + "@" + Names.meta(st.prototype);
+                long c = Math.min(covered.getOrDefault(key, 0L), st.count);
+                if (c > 0) covered.put(key, covered.get(key) - c);
+                if (st.count - c > 0) kept(out, st.prototype, st.count - c, s.shared, via);
+            }
         }
-        if (part.getValue() > 0) mine.merge(where, part.getValue(), Long::sum);
-        return cut;
     }
 
-    private static void chain(ViaBuses out, String key, List<String> places, long n) {
-        out.chains.computeIfAbsent(key, k -> new LinkedHashMap<List<String>, Long>())
-            .merge(places, n, Long::sum);
-    }
-
-    /** Whether the network behind that share reads this one back through a bus of its own that shows something. */
-    private static boolean readsBack(String networkId, MeNetworks.BusShare s, MeNetworks.View other) {
-        if (networkId == null) return false;
-        for (MeNetworks.BusShare o : s.nested) if (networkId.equals(o.network) && !o.items.isEmpty()) return true;
-        if (other != null) {
-            for (MeNetworks.BusShare o : other.viaBuses) if (networkId.equals(o.network) && !o.items.isEmpty()) return true;
+    private static void kept(List<Kept> out, ItemStack item, long count, String shared, List<String> via) {
+        if (via == null) {
+            out.add(new Kept(item, count, shared, null));
+            return;
         }
-        return false;
+        List<String> chain = new ArrayList<>(via);
+        if (shared != null) chain.add("shared:" + shared);
+        out.add(new Kept(item, count, null, chain));
     }
 
     /**
@@ -1226,7 +1160,7 @@ public final class WorldQueries {
      * carries the list; the others name that one in sameNetworkAs and list nothing, so nothing is counted twice.
      */
     private static JsonObject describeTerminal(TileEntity te, int kinds, Map<Object, TileEntity> lists,
-        List<int[]> areas, java.util.function.Function<String, MeNetworks.View> listed, Set<String> sharedHere) {
+        List<int[]> areas, Set<String> listedNetworks, Set<String> sharedHere) {
         JsonObject c = J.pos(te.xCoord, te.yCoord, te.zCoord);
         c.addProperty("id", Names.blockId(te.getBlockType()));
         int side = MeNetworks.terminalSide(te, null);
@@ -1255,31 +1189,42 @@ public final class WorldQueries {
         }
         Map<String, JsonObject> merged = new LinkedHashMap<>();
         for (MeNetworks.Stored st : v.stored) tallyKind(merged, st.prototype, st.count);
-        // How many of each sit in chests, drawers, barrels or other networks its storage buses face, of those in
-        // the areas: those are listed where they stand as well, so whoever adds this up with them counts those once.
-        // Of the rest, how many sit in shared inventories (ender chests) no block here opens: by the inventory's key,
-        // so that whoever adds this up with answers that have one of those counts them once.
-        // Of the rest, how many sit in other networks this answer does not list, by the network's name, likewise.
-        // A stock table made of these containers leaves GregTech machines and buses out: what a bus shows of them
-        // stays with the network.
-        ViaBuses vb = countedViaBuses(v.networkId, v.viaBuses, te.getWorldObj(), areas, listed, sharedHere, false,
-            new HashSet<String>());
+        // What of each the network counts here (as world.stock does; a stock table made of these containers leaves
+        // GregTech machines and buses out, so what a bus shows of them stays with the network). The rest of the
+        // list is counted elsewhere in this answer (in blocks its buses face, in networks listed here): viaBuses.
+        // Of what it counts, how many sit in shared inventories (ender chests) no block here opens, by the
+        // inventory's key, and how many in networks not listed here, by the places they are in: whoever adds this
+        // up with answers that have one of those counts them once.
+        Map<String, Long> plain = new HashMap<>();
+        Map<String, Map<String, Long>> inShared = new HashMap<>();
+        Map<String, Map<List<String>, Long>> inChains = new HashMap<>();
+        for (Kept k : keptBy(v, te.getWorldObj(), areas, listedNetworks, sharedHere, false)) {
+            String key = Names.itemId(k.item.getItem()) + "@" + Names.meta(k.item);
+            if (k.shared != null) inShared.computeIfAbsent(key, x -> new LinkedHashMap<String, Long>())
+                .merge(k.shared, k.count, Long::sum);
+            else if (k.chain != null) inChains.computeIfAbsent(key, x -> new LinkedHashMap<List<String>, Long>())
+                .merge(k.chain, k.count, Long::sum);
+            else plain.merge(key, k.count, Long::sum);
+        }
         for (Map.Entry<String, JsonObject> e : merged.entrySet()) {
+            String key = e.getKey();
             long count = e.getValue()
                 .get("count")
                 .getAsLong();
-            Long via = vb.counted.get(e.getKey());
-            long taken = via == null ? 0 : Math.min(via, count);
-            if (taken > 0) e.getValue()
-                .addProperty("viaBuses", taken);
-            long rest = count - taken;
-            Map<String, Long> inShared = shareOut(rest, vb.loose.get(e.getKey()));
-            for (long part : inShared.values()) rest -= part;
-            Map<List<String>, Long> inNetworks = shareOut(rest, vb.chains.get(e.getKey()));
-            if (!inShared.isEmpty()) e.getValue()
-                .add("viaShared", counts(inShared));
-            if (!inNetworks.isEmpty()) e.getValue()
-                .add("viaNetworks", chainsJson(inNetworks));
+            long keptHere = plain.getOrDefault(key, 0L);
+            for (long n : inShared.getOrDefault(key, Collections.<String, Long>emptyMap()).values()) keptHere += n;
+            for (long n : inChains.getOrDefault(key, Collections.<List<String>, Long>emptyMap()).values()) keptHere += n;
+            long elsewhere = Math.max(0, count - keptHere);
+            if (elsewhere > 0) e.getValue()
+                .addProperty("viaBuses", elsewhere);
+            long rest = count - elsewhere - Math.min(count - elsewhere, plain.getOrDefault(key, 0L));
+            Map<String, Long> shared = shareOut(rest, inShared.get(key));
+            for (long part : shared.values()) rest -= part;
+            Map<List<String>, Long> networks = shareOut(rest, inChains.get(key));
+            if (!shared.isEmpty()) e.getValue()
+                .add("viaShared", counts(shared));
+            if (!networks.isEmpty()) e.getValue()
+                .add("viaNetworks", chainsJson(networks));
         }
         // Most first, so that a list cut short keeps what there is most of.
         List<JsonObject> sorted = new ArrayList<>(merged.values());

@@ -55,8 +55,10 @@ GT_BUS, TERM_G = (111, Y, 59), (111, Y, 60)
 TERM_P, TERM_R = (117, Y, 60), (124, Y, 60)
 TERM_LA = (129, Y, 60)
 TERM_F, TERM_H, ENDER_F, ENDER_H = (136, Y, 66), (138, Y, 66), (136, Y, 70), (138, Y, 70)
+TERM_MA, TERM_MB = (105, Y, 66), (109, Y, 66)
 QUARTZ, FLINT, BLAZE, PEARL, SLIME = "minecraft:quartz", "minecraft:flint", "minecraft:blaze_rod", "minecraft:ender_pearl", "minecraft:slime_ball"
-WANTED_3 = [{"id": k, "meta": 0} for k in (QUARTZ, FLINT, BLAZE, PEARL, SLIME)]
+BRICK, CLAY = "minecraft:brick", "minecraft:clay_ball"
+WANTED_3 = [{"id": k, "meta": 0} for k in (QUARTZ, FLINT, BLAZE, PEARL, SLIME, BRICK, CLAY)]
 
 
 STONE, IRON, GOLD, REDSTONE, DIAMOND = "minecraft:cobblestone", "minecraft:iron_ingot", "minecraft:gold_ingot", "minecraft:redstone", "minecraft:diamond"
@@ -194,12 +196,15 @@ try:
     step("40 gold into the far twin of the ender chest", {"type": "deposit", "container": pos(ENDER_2), "items": [{"id": GOLD, "meta": 0, "count": 40}]})
     rc(f"tp {BOT} 62.5 {Y} 62.5")
     time.sleep(2.0)
-    give((QUARTZ, 20, 0), (BLAZE, 25, 0), (PEARL, 16, 0), (SLIME, 40, 0))
+    give((QUARTZ, 20, 0), (BLAZE, 25, 0), (PEARL, 16, 0), (SLIME, 40, 0), (BRICK, 12, 0), (CLAY, 7, 0))
     for name, stand, target, item, n in (
         ("20 quartz into D (they go to the ME chest's cell)", (106.5, 63.5), TERM_D, QUARTZ, 20),
         ("25 blaze rods into R", (124.5, 62.5), TERM_R, BLAZE, 25),
         ("16 ender pearls into LA (they go round to LC's drive)", (129.5, 62.5), TERM_LA, PEARL, 16),
         ("40 slime balls into the orange ender chest", (136.5, 72.5), ENDER_F, SLIME, 40),
+        # Each network's bus has priority -1, so what goes in stays in that network's own drive.
+        ("12 bricks into MA", (105.5, 64.5), TERM_MA, BRICK, 12),
+        ("7 clay balls into MB", (109.5, 64.5), TERM_MB, CLAY, 7),
     ):
         rc(f"tp {BOT} {stand[0]} {Y} {stand[1]}")
         time.sleep(1.5)
@@ -348,6 +353,30 @@ try:
     check("F and H without their ender chests: the 40 slime balls counted once, in the first of them, marked by the chests' key",
           both["total"] == 40 and [p["count"] for p in places(both, "me_terminal")] == [40]
           and list((places(both, "me_terminal")[0].get("viaShared") or {}).values()) == [40], both)
+
+    # ---- two networks that read each other -----------------------------------------------------------------------------
+    s = wide3[BRICK]
+    check("bricks: 12, counted once, in MA (MB reads them through MA's interface)",
+          s["total"] == 12 and len(places(s)) == 1 and at(TERM_MA, places(s)[0]), s)
+    s = wide3[CLAY]
+    check("clay balls: 7, counted once, in MB (MA reads them through MB's interface)",
+          s["total"] == 7 and len(places(s)) == 1 and at(TERM_MB, places(s)[0]), s)
+    mutual = containers((107, Y, 66), 3)
+    report["containers_mutual"] = mutual
+    seen = {}
+    for name, p in (("ma", TERM_MA), ("mb", TERM_MB)):
+        t = items_of(found_at(mutual, p))
+        seen[name] = {k: (sum(i["count"] for i in t.get(k, [])), sum(i.get("viaBuses", 0) for i in t.get(k, []))) for k in (BRICK, CLAY)}
+    report["terminals_mutual"] = seen
+    check("both terminals list both items, and what each lists of the other's is marked viaBuses",
+          seen == {"ma": {BRICK: (12, 0), CLAY: (7, 7)}, "mb": {BRICK: (12, 12), CLAY: (7, 0)}}, seen)
+    only_ma = stock(TERM_MA, 1, wanted=WANTED_3)
+    report["stock_only_ma"] = only_ma
+    mp = places(only_ma[CLAY], "me_terminal")
+    check("MA alone: its 12 bricks, and MB's 7 clay balls marked viaNetworks by MB's name",
+          only_ma[BRICK]["total"] == 12 and only_ma[CLAY]["total"] == 7 and len(mp) == 1 and at(TERM_MA, mp[0])
+          and [(len(c["via"]), c["count"]) for c in mp[0].get("viaNetworks") or []] == [(1, 7)]
+          and not places(only_ma[BRICK], "me_terminal")[0].get("viaNetworks"), only_ma)
 finally:
     report["failures"] = failures
     with open(a.out, "w", encoding="utf-8") as fh:
