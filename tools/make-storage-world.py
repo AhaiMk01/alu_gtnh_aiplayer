@@ -19,6 +19,10 @@ changed. Then the arena's chunks are written whole, at y=200..201, already holdi
   other half), an AE sky stone chest (25 emeralds) and the interface of network C, which has no terminal and whose own
   bus faces a chest of 15 glowstone dust.
 
+  East of x=100, five more arenas, each with networks of its own: an ME chest read by another network's bus; a
+  GregTech output bus behind a bus; a chain of three networks (the middle one without a terminal); a loop of three
+  networks; and two networks whose buses face ender chests of one colour.
+
 What a player puts into the networks and the ender chest is left to tools/live-storage-counts.py (ordinary deposits).
 """
 import argparse
@@ -185,6 +189,91 @@ put((72, Y, 57), "appliedenergistics2:tile.BlockInterface", 0, {"id": "BlockInte
 put((72, Y, 56), "appliedenergistics2:tile.BlockCreativeEnergyCell", 0, {"id": "BlockCreativeEnergyCell"})
 put((72, Y, 55), "appliedenergistics2:tile.BlockCableBus", 0, cable_bus({EAST: (STORAGE_BUS, {"priority": Int(0)})}))
 put((73, Y, 55), "minecraft:chest", 0, {"id": "Chest", "Items": chest_items(stack("minecraft:glowstone_dust", count=15))})
+
+# ---- east of x=100: networks of their own, each for one way a bus reaches items (see the module doc) -------------
+for x in range(100, 142):
+    for z in range(56, 74):
+        blocks[(x, Y - 1, z)] = (block("minecraft:stone"), 0)
+WEST, UP = 4, 1
+
+
+def power(p):
+    put(p, "appliedenergistics2:tile.BlockCreativeEnergyCell", 0, {"id": "BlockCreativeEnergyCell"})
+
+
+def interface(p):
+    put(p, "appliedenergistics2:tile.BlockInterface", 0, {"id": "BlockInterface"})
+
+
+def cable(p, parts=None):
+    put(p, "appliedenergistics2:tile.BlockCableBus", 0, cable_bus(parts or {}))
+
+
+BUS = (STORAGE_BUS, {"priority": Int(-1)})
+TERM = (TERMINAL, {})
+
+# 1. An ME chest. Network D keeps its items in the cell of an ME chest (front up: a bus on any side reads it) and
+#    has a bus of its own on a chest of 50 quartz; its terminal is three cables away. Network M's bus faces the ME
+#    chest from the north.
+power((102, Y, 60))
+put((103, Y, 60), "appliedenergistics2:tile.BlockChest", 0, {
+    "id": "BlockChest", "orientation_forward": "UP", "orientation_up": "NORTH", "priority": Int(0),
+    "inv": {"item1": stack(CELL)}})
+cable((104, Y, 60), {EAST: BUS})
+put((105, Y, 60), "minecraft:chest", 0, {"id": "Chest", "Items": chest_items(stack("minecraft:quartz", count=50))})
+for z in (61, 62):
+    cable((104, Y, z))
+cable((104, Y, 63), {EAST: TERM})
+cable((103, Y, 59), {SOUTH: BUS, WEST: TERM})
+power((103, Y, 58))
+
+# 2. A GregTech output bus (LV, its front towards the bus) holding 30 flint, faced by network G's bus.
+power((110, Y, 60))
+cable((111, Y, 60), {SOUTH: TERM, NORTH: BUS})
+put((111, Y, 59), "gregtech:gt.blockmachines", 1, {
+    "id": "BaseMetaTileEntity", "mID": Int(81), "nbtVersion": Int(509054265), "mFacing": Short(SOUTH),
+    "Inventory": List([dict(stack("minecraft:flint", count=30), IntSlot=Int(0))], 10),
+    "mRedstoneSided": ByteArray(6), "mColor": Byte(0), "mActive": Byte(0), "mWorks": Byte(1), "mWasShutdown": Byte(0),
+    "mStoredEnergy": Long(0), "mStoredSteam": Long(0), "mInputDisabled": Byte(0), "mOutputDisabled": Byte(0),
+    "mOtherUpgrades": Byte(0), "mLockUpgrade": Byte(0), "mMuffler": Byte(0), "mLightValue": Byte(0), "mRedstone": Byte(0),
+})
+
+# 3. A chain: network P's bus faces the interface of Q (no terminal), whose bus faces the interface of R; R keeps
+#    the items in its drive.
+power((116, Y, 60))
+cable((117, Y, 60), {SOUTH: TERM, EAST: BUS})
+interface((118, Y, 60))
+power((119, Y, 60))
+cable((120, Y, 60), {EAST: BUS})
+interface((121, Y, 60))
+power((122, Y, 60))
+put((123, Y, 60), "appliedenergistics2:tile.BlockDrive", 0, drive())
+cable((124, Y, 60), {SOUTH: TERM})
+
+# 4. A loop: network LA (a terminal, no storage of its own) reads LB, LB reads LC, LC (with the drive) reads LA
+#    back through LA's interface.
+power((128, Y, 60))
+cable((129, Y, 60), {SOUTH: TERM, EAST: BUS})
+interface((128, Y, 59))
+interface((130, Y, 60))
+power((131, Y, 60))
+cable((132, Y, 60), {EAST: BUS})
+interface((133, Y, 60))
+power((134, Y, 60))
+put((134, Y, 59), "appliedenergistics2:tile.BlockDrive", 0, drive())
+for x in range(129, 135):
+    cable((x, Y, 58))
+cable((128, Y, 58), {SOUTH: BUS})
+
+# 5. Two networks, F and H, whose terminals stand two blocks apart and whose buses face ender chests of one other
+#    colour (orange, orange, orange) four blocks south of them.
+for x, cell_x in ((136, 135), (138, 139)):
+    power((cell_x, Y, 66))
+    cable((x, Y, 66), {NORTH: TERM})
+    for z in (67, 68):
+        cable((x, Y, z))
+    cable((x, Y, 69), {SOUTH: BUS})
+    put((x, Y, 70), "EnderStorage:enderChest", 0, {"id": "Ender Chest", "freq": Int(0x111), "owner": "global"})
 
 # ---- chunks ------------------------------------------------------------------------------------------------------
 chunks = {}

@@ -49,6 +49,14 @@ TERM_B = (69, Y, 58)
 CHEST_1, CHEST_2, SKY_CHEST, IFACE_C, CHEST_C = (70, Y, 57), (70, Y, 56), (71, Y, 57), (72, Y, 57), (73, Y, 55)
 COAL, EMERALD, GLOWSTONE = "minecraft:coal", "minecraft:emerald", "minecraft:glowstone_dust"
 WANTED_2 = [{"id": COAL, "meta": 0}, {"id": EMERALD, "meta": 0}, {"id": GLOWSTONE, "meta": 0}]
+# East of x=100 (tools/make-storage-world.py): one arena per way a bus reaches items.
+ME_CHEST, QUARTZ_CHEST, TERM_D, TERM_M = (103, Y, 60), (105, Y, 60), (104, Y, 63), (103, Y, 59)
+GT_BUS, TERM_G = (111, Y, 59), (111, Y, 60)
+TERM_P, TERM_R = (117, Y, 60), (124, Y, 60)
+TERM_LA = (129, Y, 60)
+TERM_F, TERM_H, ENDER_F, ENDER_H = (136, Y, 66), (138, Y, 66), (136, Y, 70), (138, Y, 70)
+QUARTZ, FLINT, BLAZE, PEARL, SLIME = "minecraft:quartz", "minecraft:flint", "minecraft:blaze_rod", "minecraft:ender_pearl", "minecraft:slime_ball"
+WANTED_3 = [{"id": k, "meta": 0} for k in (QUARTZ, FLINT, BLAZE, PEARL, SLIME)]
 
 
 STONE, IRON, GOLD, REDSTONE, DIAMOND = "minecraft:cobblestone", "minecraft:iron_ingot", "minecraft:gold_ingot", "minecraft:redstone", "minecraft:diamond"
@@ -186,6 +194,18 @@ try:
     step("40 gold into the far twin of the ender chest", {"type": "deposit", "container": pos(ENDER_2), "items": [{"id": GOLD, "meta": 0, "count": 40}]})
     rc(f"tp {BOT} 62.5 {Y} 62.5")
     time.sleep(2.0)
+    give((QUARTZ, 20, 0), (BLAZE, 25, 0), (PEARL, 16, 0), (SLIME, 40, 0))
+    for name, stand, target, item, n in (
+        ("20 quartz into D (they go to the ME chest's cell)", (106.5, 63.5), TERM_D, QUARTZ, 20),
+        ("25 blaze rods into R", (124.5, 62.5), TERM_R, BLAZE, 25),
+        ("16 ender pearls into LA (they go round to LC's drive)", (129.5, 62.5), TERM_LA, PEARL, 16),
+        ("40 slime balls into the orange ender chest", (136.5, 72.5), ENDER_F, SLIME, 40),
+    ):
+        rc(f"tp {BOT} {stand[0]} {Y} {stand[1]}")
+        time.sleep(1.5)
+        step(name, {"type": "deposit", "container": pos(target), "items": [{"id": item, "meta": 0, "count": n}]})
+    rc(f"tp {BOT} 62.5 {Y} 62.5")
+    time.sleep(2.0)
     report["inventory_left"] = call("bot.status", bot=BOT).get("inventory", [])
 
     # ---- everything in range: each item counted once ----------------------------------------------------------------
@@ -279,6 +299,55 @@ try:
     check("a range without C's chest: B counts the 15 glowstone it sees through C, marked viaNetworks by C's name",
           no_c["total"] == 15 and [p["count"] for p in places(no_c, "me_terminal")] == [15]
           and [(len(c["via"]), c["via"][0].startswith("me:"), c["count"]) for c in places(no_c, "me_terminal")[0].get("viaNetworks") or []] == [(1, True, 15)], no_c)
+
+    # ---- east of x=100 ---------------------------------------------------------------------------------------------
+    rc(f"tp {BOT} 120.5 {Y} 64.5")
+    time.sleep(2.0)
+    wide3 = stock((120, Y, 64), 24, wanted=WANTED_3)
+    report["stock_wide_3"] = wide3
+    s = wide3[QUARTZ]
+    check("quartz: 70, 50 at the chest D's bus faces and 20 in D (in its ME chest); not again in M, whose bus reads the ME chest",
+          s["total"] == 70 and any(at(QUARTZ_CHEST, p) and p["count"] == 50 for p in places(s))
+          and [p["count"] for p in places(s, "me_terminal")] == [20] and at(TERM_D, places(s, "me_terminal")[0]), s)
+    s = wide3[FLINT]
+    check("flint: 30, at the GregTech output bus; not again in G, whose bus faces it",
+          s["total"] == 30 and len(places(s)) == 1 and at(GT_BUS, places(s)[0]), s)
+    g = found_at(containers(TERM_G, 2), TERM_G)
+    report["terminal_g"] = g
+    gf = items_of(g).get(FLINT, [])
+    check("G's terminal shows the 30 flint its bus sees, not marked viaBuses (a stock table leaves machines out)",
+          sum(i["count"] for i in gf) == 30 and not any(i.get("viaBuses") for i in gf), g)
+    s = wide3[BLAZE]
+    check("blaze rods: 25, in R only (P sees them through Q and Q through R)",
+          s["total"] == 25 and len(places(s)) == 1 and at(TERM_R, places(s)[0]), s)
+    s = wide3[PEARL]
+    check("ender pearls: 16, counted once in a loop of three networks (LA reads LB, LB reads LC, LC reads LA)",
+          s["total"] == 16 and [p["count"] for p in places(s, "me_terminal")] == [16], s)
+    s = wide3[SLIME]
+    check("slime balls: 40, at one of the orange ender chests; not in F or H",
+          s["total"] == 40 and len(places(s)) == 1 and places(s)[0].get("shared"), s)
+
+    near_m = stock((104, Y, 60), 1, wanted=WANTED_3)[QUARTZ]
+    report["stock_without_d"] = near_m
+    mp = places(near_m, "me_terminal")
+    check("without D's terminal: 50 at the chest and 20 with M, marked as D's (an ME chest shows its cell, not D's buses)",
+          near_m["total"] == 70 and [p["count"] for p in mp] == [20] and at(TERM_M, mp[0])
+          and [(len(c["via"]), c["count"]) for c in mp[0].get("viaNetworks") or []] == [(1, 20)], near_m)
+
+    only_p = stock(TERM_P, 1, wanted=WANTED_3)[BLAZE]
+    only_r = stock(TERM_R, 1, wanted=WANTED_3)[BLAZE]
+    report["stock_only_p"], report["stock_only_r"] = only_p, only_r
+    pp, rp = places(only_p, "me_terminal"), places(only_r, "me_terminal")
+    chains = (pp[0].get("viaNetworks") or []) if pp else []
+    check("P alone: its 25 blaze rods are marked by the chain Q then R, so an answer that has R counts them once",
+          [p["count"] for p in pp] == [25] and len(rp) == 1 and [(len(c["via"]), c["via"][-1], c["count"]) for c in chains] == [(2, "me:" + rp[0]["network"], 25)],
+          {"p": only_p, "r": only_r})
+
+    both = stock((137, Y, 66), 1, wanted=WANTED_3)[SLIME]
+    report["stock_f_and_h"] = both
+    check("F and H without their ender chests: the 40 slime balls counted once, in the first of them, marked by the chests' key",
+          both["total"] == 40 and [p["count"] for p in places(both, "me_terminal")] == [40]
+          and list((places(both, "me_terminal")[0].get("viaShared") or {}).values()) == [40], both)
 finally:
     report["failures"] = failures
     with open(a.out, "w", encoding="utf-8") as fh:
