@@ -747,6 +747,46 @@ describe('大容量存储和共用物品栏：数量按真的算', () => {
     assert.match((await s.run('list_containers')).content, /ME network B, reached through an interface by the network of the terminal at \(5,64,0\); withdraw there/)
   })
 
+  it('list_stock 分块读：经接口读到的网络和读它的终端同一个位置，两个都留下', async (t) => {
+    const s = setup(t)
+    // 只在第一块里：A 的终端（自己的 30 个）和经 A 读到的 B（100 个，没有终端在这里），条目放在同一个位置；B 再读到 C（20 个）
+    const reached = (network: string, count: number): ContainerInfo => ({ x: 5, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME network', kind: 'me_network', network, through: 'A', items: [{ ...COAL, count }] })
+    s.game.handlers['world.containers'] = (p) => {
+      const first = s.game.callsOf('world.containers').filter((c) => (c as { offset?: number }).offset === 0).length === 1
+      const all = first ? [terminalOf(5, 'A', [{ ...COAL, count: 150, own: 30 }]), reached('B', 100), reached('C', 20)] : []
+      const offset = Number(p.offset ?? 0)
+      return { containers: all.slice(offset), total: all.length, offset }
+    }
+    const res = await s.run('list_stock', { radius: 64, at: { x: 0, y: 64, z: 0 } })
+    assert.match(res.content, /^- 150× Coal \[minecraft:coal\]: /m)
+  })
+
+  it('list_containers 分块读：几块都报的范围外的箱子、已有终端的网络只列一次，也不说没读全', async (t) => {
+    const s = setup(t)
+    // 每一块都报同一个范围外的箱子；第一块有 B 的终端，第二块经 A 读到 B（me_network）
+    const far = chest(500, [{ ...COAL, count: 10 }], { readBy: ['B'], outOfRange: true })
+    const reachedB: ContainerInfo = { x: 40, y: 64, z: 0, id: 'appliedenergistics2:tile.BlockCableBus', name: 'ME network', kind: 'me_network', network: 'B', through: 'A', items: [{ ...COAL, count: 5 }] }
+    s.game.handlers['world.containers'] = (p) => {
+      const n = s.game.callsOf('world.containers').filter((c) => (c as { offset?: number }).offset === 0).length
+      const all = n === 1 ? [terminalOf(-40, 'B', [{ ...COAL, count: 5 }]), far] : n === 2 ? [terminalOf(40, 'A', [{ ...COAL, count: 5, own: 0 }]), reachedB, far] : [far]
+      const offset = Number(p.offset ?? 0)
+      return { containers: all.slice(offset), total: all.length, offset }
+    }
+    const res = await s.run('list_containers', { radius: 64, at: { x: 0, y: 64, z: 0 } })
+    assert.doesNotMatch(res.content, /Only \d+ of the/)
+    assert.doesNotMatch(res.content, /reached through an interface/)
+    assert.equal((res.content.match(/\(500,64,0\)/g) ?? []).length, 1)
+  })
+
+  it('list_containers radius 0：一个终端的东西全列出来', async (t) => {
+    const s = setup(t)
+    const many = Array.from({ length: 40 }, (_, k) => ({ id: `minecraft:item${k}`, meta: 0, name: `Item ${k}`, count: 100 - k }))
+    s.game.handlers['world.containers'] = paged([terminalOf(5, 'A', many)])
+    const res = await s.run('list_containers', { radius: 0, at: { x: 5, y: 64, z: 0 } })
+    assert.match(res.content, /Item 39/)
+    assert.doesNotMatch(res.content, /more kinds/)
+  })
+
   it('list_stock：机器只有在 ME 存储总线对着它时才算存货', async (t) => {
     const s = setup(t)
     const machine = (x: number, extra: Partial<ContainerInfo> = {}): ContainerInfo => ({ x, y: 64, z: 0, id: 'gregtech:gt.blockmachines', name: 'Output Bus', kind: 'machine', slots: 1, usedSlots: 1, items: [{ ...COAL, count: 64 }], ...extra })

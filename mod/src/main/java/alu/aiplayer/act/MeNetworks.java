@@ -180,6 +180,20 @@ public final class MeNetworks {
         }
     }
 
+    /**
+     * The ME networks (by name, as {@link View#networkId}) whose working storage buses face this block from a
+     * neighbouring cable. A fact about the block itself, so any answer that reports the block can say it, whichever
+     * networks that answer read.
+     */
+    public static List<String> busesFacing(TileEntity te) {
+        if (te == null || !available()) return Collections.emptyList();
+        try {
+            return Ae2.busesFacing(te);
+        } catch (Throwable t) {
+            return Collections.emptyList();
+        }
+    }
+
     /** Whether the open screen is a terminal's: one whose list of stored items is clicked through {@link #click}. */
     public static boolean isTerminalScreen(Container c) {
         if (c == null || !available()) return false;
@@ -344,10 +358,47 @@ public final class MeNetworks {
             try {
                 if (!(te instanceof appeng.api.networking.IGridHost)) return null;
                 appeng.api.networking.IGridNode node = ((appeng.api.networking.IGridHost) te).getGridNode(towardsBus);
-                return node == null ? null : node.getGrid();
+                // An interface without power or a channel shows the bus nothing of its network.
+                return node == null || !node.isActive() ? null : node.getGrid();
             } catch (Throwable t) {
                 return null;
             }
+        }
+
+        static List<String> busesFacing(TileEntity te) throws Exception {
+            if (busClass == null) busClass = Class.forName("appeng.parts.misc.PartStorageBus");
+            List<String> out = new ArrayList<>();
+            net.minecraft.world.World w = te.getWorldObj();
+            for (ForgeDirection d : ForgeDirection.VALID_DIRECTIONS) {
+                int x = te.xCoord + d.offsetX, y = te.yCoord + d.offsetY, z = te.zCoord + d.offsetZ;
+                if (y < 0 || y > 255 || !w.blockExists(x, y, z)) continue;
+                TileEntity n = w.getTileEntity(x, y, z);
+                if (!(n instanceof appeng.api.parts.IPartHost)) continue;
+                // The part on the neighbour's face that looks back at this block.
+                appeng.api.parts.IPart part = ((appeng.api.parts.IPartHost) n).getPart(d.getOpposite());
+                if (!busClass.isInstance(part) || !readsItems(part)) continue;
+                appeng.api.networking.IGridNode node = part.getGridNode();
+                if (node == null || !node.isActive() || node.getGrid() == null) continue;
+                String id = idOf(node.getGrid());
+                if (id != null && !out.contains(id)) out.add(id);
+            }
+            return out;
+        }
+
+        /**
+         * Whether a storage bus lets its network read items through it. A fluid storage bus (AE2 Fluid Crafting's
+         * is a storage bus too) has no item handler; an insert-only bus has one without read access: the network
+         * sees nothing through either, so neither reaches a store or another network.
+         */
+        @SuppressWarnings("rawtypes")
+        private static boolean readsItems(Object bus) {
+            if (!(bus instanceof appeng.api.storage.ICellProvider)) return false;
+            for (appeng.api.storage.IMEInventoryHandler h : ((appeng.api.storage.ICellProvider) bus)
+                .getCellArray(appeng.api.storage.StorageChannel.ITEMS)) {
+                if (h != null && h.getAccess()
+                    .hasPermission(appeng.api.config.AccessRestriction.READ)) return true;
+            }
+            return false;
         }
 
         /** How many other networks one view reads at most. */
@@ -372,7 +423,7 @@ public final class MeNetworks {
                     net.own.addAll(seenThrough((appeng.api.storage.ICellProvider) m));
                     continue;
                 }
-                if (!(m instanceof appeng.parts.AEBasePart)) continue;
+                if (!(m instanceof appeng.parts.AEBasePart) || !readsItems(m)) continue;
                 appeng.parts.AEBasePart bus = (appeng.parts.AEBasePart) m;
                 TileEntity host = bus.getTile();
                 ForgeDirection side = bus.getSide();

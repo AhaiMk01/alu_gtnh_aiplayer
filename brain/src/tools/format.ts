@@ -564,7 +564,7 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   // 经接口读到的网络：终端不在这份答案里，从读它的那个网络的终端取
   if (c.kind === 'me_network') notes.push(`ME network ${c.network ?? '?'}, reached through an interface by the network of the terminal at ${formatPos(c)}; withdraw there; what that network stores itself, real counts`)
   // ME 存储总线对着它：它的东西在那个网络的终端里也看得到
-  if (c.readBy && c.readBy.length > 0) notes.push(`an ME network's storage bus faces it (${c.readBy.join(', ')}), so its items also show in that network's terminals`)
+  if (c.readBy && c.readBy.length > 0) notes.push(`an ME network's storage bus faces it (${c.readBy.join(', ')}), so its items also show in that network's terminals${c.outOfRange ? '; listed although out of range because a network listed here reaches it' : ''}`)
   if (ms !== undefined && typeof ms.circuit === 'number') notes.push(ms.circuit > 0 ? `programmed circuit ${ms.circuit} set (a setting of its own, not in a slot)` : 'no programmed circuit set')
   const auto = attachedText(c.attached)
   if (auto) notes.push(auto)
@@ -1384,7 +1384,9 @@ export function formatStock(res: StockResult, radius: number, from: { of: string
       }
       // 在 ME 网络里：从那个终端取，container 就是终端的位置
       const kind = p.kind === 'me_terminal' ? (p.through ? ` [ME network ${p.network ?? '?'}, through this terminal]` : ' [ME network, through this terminal]') : p.kind === 'deep_storage' ? ' [bulk storage]' : p.kind ? ` [${p.kind}]` : ''
-      lines.push(`  - ${formatPos(p)} ${nameOf({ name: p.container }) ?? 'container'}${kind}: ${p.count}${exact ? ` (${exact})` : ''}`)
+      // ME 存储总线对着它：从那个网络的终端也取得出来
+      const read = p.readBy && p.readBy.length > 0 ? ` (an ME storage bus of ${p.readBy.join(', ')} faces it: also in that network's terminals)` : ''
+      lines.push(`  - ${formatPos(p)} ${nameOf({ name: p.container }) ?? 'container'}${kind}: ${p.count}${exact ? ` (${exact})` : ''}${read}`)
     }
     if (count(it.morePlaces) > 0) lines.push(`  - … and ${it.morePlaces} more place(s) holding less`)
   }

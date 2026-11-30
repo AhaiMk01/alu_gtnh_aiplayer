@@ -249,6 +249,10 @@ try:
     marked = {name: (found_at(found, p_) or {}).get("readBy") for name, p_ in (("gt_chest", GT_CHEST), ("barrel", BARREL), ("drawer", DRAWER))}
     check("the blocks A's buses reach are marked read by A (the super chest, the barrel, the drawer behind the controller)",
           all(m == [a_id] for m in marked.values()), marked)
+    only_a = containers(TERM_A, 0)
+    report["containers_radius_0"] = only_a
+    check("radius 0 at A's terminal lists that terminal alone, not what its buses reach",
+          [(c["x"], c["y"], c["z"]) for c in only_a] == [TERM_A], only_a)
     check("A's buses show it everything in those blocks", total.get(STONE) == 310 and total.get(IRON) == 120 and total.get(GOLD) == 40 and total.get(REDSTONE) == 50 and total.get(DIAMOND) == 30, total)
 
     # ---- a narrow range that leaves the ender chest, the drawer and network B out --------------------------------------
@@ -328,6 +332,12 @@ try:
     check("G's terminal shows the 30 flint its bus sees, none of it its own; the GT bus is listed, read by G",
           sum(i["count"] for i in gf) == 30 and sum(i.get("own", i["count"]) for i in gf) == 0
           and gbus and gbus.get("readBy") == [g.get("network")], {"terminal": g, "bus": gbus})
+    alone = found_at(containers((111, Y, 58), 1), GT_BUS)
+    alone_s = stock((111, Y, 58), 1, wanted=WANTED_3)[FLINT]
+    report["gt_bus_alone"] = {"containers": alone, "stock": alone_s}
+    check("the GT bus asked about with G's terminal out of range: still marked read by G, in both queries",
+          alone and alone.get("readBy") == [g.get("network")] and len(places(alone_s)) == 1
+          and places(alone_s)[0].get("readBy") == [g.get("network")], report["gt_bus_alone"])
     s = wide3[BLAZE]
     check("blaze rods: 25, in R only (P sees them through Q and Q through R)",
           s["total"] == 25 and len(places(s)) == 1 and at(TERM_R, places(s)[0]), s)

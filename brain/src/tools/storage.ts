@@ -124,7 +124,7 @@ export const listContainers: Tool = {
     if (total === 0) return radius === 0 ? `There is no container at ${from.of}.` : `No containers within ${radius} blocks of ${from.of}.${from.hint}`
     if (paged.length === 0) return fail(`There is no page ${page}: ${total} container(s) within ${radius} blocks, ${pages(total, CONTAINERS_PER_PAGE)} page(s).`)
     // 只有一个容器（radius 0，或者范围里就它一个）：里面的东西全列出来。好几个时每个只列前几种
-    const whole = total === 1
+    const whole = radius === 0 || total === 1
     const lines = paged.map((c) => `- ${formatContainer(c, whole ? Number.POSITIVE_INFINITY : KINDS_PER_LINE)}`)
     const range = total > paged.length ? `containers ${offset + 1}–${offset + paged.length} of ${total} (page ${page} of ${pages(total, CONTAINERS_PER_PAGE)}), nearest first` : `${total} container(s)`
     // 有没列全的：写明怎么看全，不让“还有 N 种”成了看不到
@@ -221,23 +221,40 @@ async function containersInPieces(
   const started = Date.now()
   const cut = pieces(where.spot, radius, CONTAINERS_MAX_RADIUS)
   let read = 0
+  // 有一块没读全（读到上限）：这时合起来的个数才比读到的多
+  let capped = false
   const answers = await eachPiece(cut.centers, async (center) => {
     const left = Math.max(0, STOCK_MAX_CONTAINERS - read)
     if (left === 0) {
       // 已经读够了：这一块只问一共有几个
       const res = await ctx.bridge.worldContainers(center, { radius: CONTAINERS_MAX_RADIUS, offset: 0, limit: 1, kinds: 1 })
+      if ((res.total ?? 0) > 0) capped = true
       return { containers: [] as ContainerInfo[], total: res.total ?? 0 }
     }
     // areas：合起来盖住的整片，在整片里却不在这一块自己范围里的方块留给把它放在范围里的那一块
     const got = await allContainers(ctx, center, CONTAINERS_MAX_RADIUS, left, [cut.box])
     read += got.containers.length
+    if (got.containers.length < got.total) capped = true
     return got
   })
+  // 块挨着不重叠，范围里的方块只在一块里；同一处还可能出现在几块里的：总线对着的范围外的方块（按位置），
+  // 经接口读到的网络（按网络名：它的条目放在读它的终端的位置上，和那个终端同位置，不能按位置合）。readBy 取并集。
   const seen = new Map<string, ContainerInfo>()
-  for (const a of answers) for (const c of a.containers) seen.set(`${c.x},${c.y},${c.z}`, c)
+  for (const a of answers) {
+    for (const c of a.containers) {
+      const key = c.kind === 'me_network' && typeof c.network === 'string' ? `me:${c.network}` : `${c.x},${c.y},${c.z}`
+      const had = seen.get(key)
+      if (!had) seen.set(key, c)
+      else if (c.readBy?.length) seen.set(key, { ...had, readBy: [...new Set([...(had.readBy ?? []), ...c.readBy])] })
+    }
+  }
+  // 经接口读到的网络，它自己的终端在别的块里列着：那个终端已经列了它，不再列一遍
+  const listers = new Set([...seen.values()].filter((c) => c.kind === 'me_terminal' && c.online !== false && !c.sameNetworkAs && typeof c.network === 'string').map((c) => c.network!))
+  for (const [key, c] of seen) if (c.kind === 'me_network' && typeof c.network === 'string' && listers.has(c.network)) seen.delete(key)
   const d = (c: ContainerInfo): number => Math.hypot(c.x - where.spot.x, c.y - where.spot.y, c.z - where.spot.z)
   const containers = oneListPerNetwork([...seen.values()].sort((a, b) => d(a) - d(b)))
-  const total = Math.max(containers.length, answers.reduce((n, a) => n + a.total, 0))
+  // 各块报的个数里有同一处（范围外的方块、网络）重复的：只有没读全时才用各块之和说一共有多少
+  const total = capped ? Math.max(containers.length, answers.reduce((n, a) => n + a.total, 0)) : containers.length
   return { containers, total, of: where.of, looked: `looked ${piecesText(cut, Date.now() - started)}`, pieces: cut }
 }
 

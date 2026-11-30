@@ -31,6 +31,11 @@ export const MACHINES_MAX_RADIUS = 64
 /** find_in_storage 看整个基地时，四个查询点各往斜方向错开这么多格。 */
 /** 看一大片时，文字里每样东西列最多的这么几处（data 里是全的）。 */
 const STOCK_PLACES_SHOWN = 6
+
+/** 文字里每样东西列最多的几处（data 里是全的）：一个网络的总线对着一整墙抽屉时，身体把它们全列出来。 */
+function fewPlaces(res: StockResult): StockResult {
+  return { ...res, items: (res.items ?? []).map((it) => ({ ...it, places: (it.places ?? []).slice(0, STOCK_PLACES_SHOWN), ...((it.places ?? []).length > STOCK_PLACES_SHOWN || it.morePlaces ? { morePlaces: (it.morePlaces ?? 0) + Math.max(0, (it.places ?? []).length - STOCK_PLACES_SHOWN) } : {}) })) }
+}
 /** 身体不认识的机器是从容器里认出来的，容器一次最多看 32 格。 */
 const OTHER_MACHINES_RADIUS = 32
 export const MACHINES_MAX_LIMIT = 60
@@ -181,14 +186,12 @@ export const findInStorage: Tool = {
           return { ...q, total: Math.max(total, listed.reduce((sum, p) => sum + p.count, 0)), places: listed, ...(more > 0 ? { morePlaces: more } : {}) }
         }),
       }
-      // 文字里每样东西列最多的几处（data 里是全的）
-      const shown: StockResult = { ...merged, items: merged.items!.map((it) => ({ ...it, places: (it.places ?? []).slice(0, STOCK_PLACES_SHOWN), ...((it.places ?? []).length > STOCK_PLACES_SHOWN || it.morePlaces ? { morePlaces: (it.morePlaces ?? 0) + Math.max(0, (it.places ?? []).length - STOCK_PLACES_SHOWN) } : {}) })) }
-      return { content: formatStock(shown, radius, { of: where.of, hint: '', looked: `looked ${piecesText(cut, Date.now() - started)}` }), data: merged }
+      return { content: formatStock(fewPlaces(merged), radius, { of: where.of, hint: '', looked: `looked ${piecesText(cut, Date.now() - started)}` }), data: merged }
     }
     const from = await lookFrom(ctx, i.at)
     const res = await ctx.bridge.worldStock(from.center, { items: wanted, radius })
     // data：给程序用的原样结果（每样东西的 total 和 places）
-    return { content: formatStock(res, radius, from), data: res }
+    return { content: formatStock(fewPlaces(res), radius, from), data: res }
   },
 }
 
@@ -293,7 +296,8 @@ export const findMachines: Tool = {
       try {
         const seen = await ctx.bridge.worldContainers(from.center, { radius: Math.min(radius, OTHER_MACHINES_RADIUS), limit: 100 })
         const word = name?.toLowerCase()
-        others = otherMachines(seen.containers ?? [], asked.machines ?? [], book, ctx.packdata?.items)
+        // 网络的存储总线读到的范围外的方块不算“这里的”机器
+        others = otherMachines((seen.containers ?? []).filter((c) => !c.outOfRange), asked.machines ?? [], book, ctx.packdata?.items)
           .map((o) => ({ ...o, wayNames: o.ways.map((key) => wayName(key) ?? key) }))
           .filter((o) => word === undefined || `${o.name ?? ''}\n${nameOf(o.item) ?? ''}\n${o.wayNames.join('\n')}`.toLowerCase().includes(word))
       } catch (e) {

@@ -560,6 +560,136 @@ public final class WorldQueries {
     public static JsonObject containers(World w, int cx, int cy, int cz, int radius, int offset, int limit,
         int kinds, List<int[]> areas) {
         if (radius > 32) throw RpcException.tooLarge("radius is limited to 32");
+        Survey sv = survey(w, cx, cy, cz, radius, areas, offset > 0);
+        List<Object> all = sv.all;
+        Map<Long, TileEntity> controllerOf = sv.controllerOf;
+        Map<Object, TileEntity> lists = sv.lists;
+        Map<TileEntity, MeNetworks.View> views = sv.views;
+        Map<String, Place> stores = sv.stores;
+        JsonArray list = new JsonArray();
+        for (int i = Math.max(0, offset); i < all.size() && list.size() < limit; i++) {
+            Object o = all.get(i);
+            if (o instanceof Place) {
+                list.add(describeReached(w, (Place) o, kinds));
+                continue;
+            }
+            TileEntity te = (TileEntity) o;
+            if (MeNetworks.isTerminalHost(te)) {
+                list.add(describeTerminal(te, kinds, lists, views, stores));
+                continue;
+            }
+            JsonObject c = describeContainer(w, te, kinds);
+            TileEntity controller = controllerOf.get(packed(te.xCoord, te.yCoord, te.zCoord));
+            if (controller != null) c.add("controller", J.pos(controller.xCoord, controller.yCoord, controller.zCoord));
+            JsonArray attached = attached(w, te);
+            if (attached.size() > 0) c.add("attached", attached);
+            // What the covers on its faces hold is not among its own slots: listed with it, face by face.
+            JsonArray covers = Machines.coversJson(te, kinds);
+            if (covers.size() > 0) c.add("covers", covers);
+            Place p = Stores.isStore(te) ? stores.get(storeKey(te)) : null;
+            if (p != null && !p.readBy.isEmpty()) c.add("readBy", strings(p.readBy));
+            list.add(c);
+        }
+        JsonObject o = new JsonObject();
+        o.add("containers", list);
+        o.addProperty("total", all.size());
+        o.addProperty("offset", Math.max(0, offset));
+        return o;
+    }
+
+    /**
+     * A store the listed networks reach that is not among the containers here: a block, described as any container,
+     * or a network read through an interface (kind me_network), at the terminal of the network that reads it, with
+     * what it keeps in its own storage.
+     */
+    private static JsonObject describeReached(World w, Place p, int kinds) {
+        if (p.network == null) {
+            JsonObject c = describeContainer(w, p.te, kinds);
+            // Not near where the question was asked: listed because a bus of a network listed here reaches it.
+            c.addProperty("outOfRange", true);
+            JsonArray attached = attached(w, p.te);
+            if (attached.size() > 0) c.add("attached", attached);
+            if (!p.readBy.isEmpty()) c.add("readBy", strings(p.readBy));
+            return c;
+        }
+        JsonObject c = J.pos(p.te.xCoord, p.te.yCoord, p.te.zCoord);
+        c.addProperty("id", Names.blockId(p.te.getBlockType()));
+        c.addProperty("name", "ME network");
+        c.addProperty("kind", "me_network");
+        c.addProperty("side", SIDE_NAMES[p.view.side]);
+        c.addProperty("network", p.network);
+        if (p.through != null) c.addProperty("through", p.through);
+        Map<String, JsonObject> merged = new LinkedHashMap<>();
+        for (MeNetworks.Stored st : p.items) tallyKind(merged, st.prototype, st.count);
+        listMostFirst(c, merged, kinds);
+        return c;
+    }
+
+    /** {@code merged} into c's items, most first, at most {@code kinds} of them; kinds and moreKinds say how many. */
+    private static void listMostFirst(JsonObject c, Map<String, JsonObject> merged, int kinds) {
+        List<JsonObject> sorted = new ArrayList<>(merged.values());
+        Collections.sort(
+            sorted,
+            (a, b) -> Long.compare(
+                b.get("count")
+                    .getAsLong(),
+                a.get("count")
+                    .getAsLong()));
+        JsonArray items = new JsonArray();
+        for (JsonObject item : sorted) {
+            if (items.size() >= kinds) break;
+            items.add(item);
+        }
+        c.add("items", items);
+        c.addProperty("kinds", merged.size());
+        if (merged.size() > items.size()) c.addProperty("moreKinds", merged.size() - items.size());
+    }
+
+    /**
+     * What world.containers lists, told over everything found rather than over the page asked for: the containers in
+     * range, nearest first, then the stores the listed networks reach that are not among them. Reading the networks
+     * is the costly part, and every page needs all of it; a later page of the same question (offset above 0) asked
+     * within a second reuses the last one, which also keeps the pages of one listing to one moment.
+     */
+    private static final class Survey {
+
+        final String key;
+        final long made;
+        final List<Object> all;
+        final Map<Long, TileEntity> controllerOf;
+        final Map<Object, TileEntity> lists;
+        final Map<TileEntity, MeNetworks.View> views;
+        final Map<String, Place> stores;
+
+        Survey(String key, long made, List<Object> all, Map<Long, TileEntity> controllerOf, Map<Object, TileEntity> lists,
+            Map<TileEntity, MeNetworks.View> views, Map<String, Place> stores) {
+            this.key = key;
+            this.made = made;
+            this.all = all;
+            this.controllerOf = controllerOf;
+            this.lists = lists;
+            this.views = views;
+            this.stores = stores;
+        }
+    }
+
+    private static Survey last;
+
+    private static Survey survey(World w, int cx, int cy, int cz, int radius, List<int[]> areas, boolean laterPage) {
+        StringBuilder k = new StringBuilder().append(w.provider.dimensionId)
+            .append(':')
+            .append(cx)
+            .append(',')
+            .append(cy)
+            .append(',')
+            .append(cz)
+            .append('/')
+            .append(radius);
+        if (areas != null) for (int[] a : areas) k.append('|')
+            .append(java.util.Arrays.toString(a));
+        String key = k.toString();
+        Survey s = last;
+        if (laterPage && s != null && s.key.equals(key) && w.getTotalWorldTime() - s.made <= 20) return s;
         int[] range = cube(cx, cy, cz, radius);
         if (areas == null) areas = Collections.singletonList(range);
         List<TileEntity> found = new ArrayList<>();
@@ -601,82 +731,10 @@ public final class WorldQueries {
         for (MeNetworks.View v : views.values()) if (v.networkId != null) listedHere.add("me:" + v.networkId);
         readNetworks(w, range, areas, read, stores);
         List<Object> all = new ArrayList<Object>(found);
-        for (Map.Entry<String, Place> e : stores.entrySet()) if (!listedHere.contains(e.getKey())) all.add(e.getValue());
-        JsonArray list = new JsonArray();
-        for (int i = Math.max(0, offset); i < all.size() && list.size() < limit; i++) {
-            Object o = all.get(i);
-            if (o instanceof Place) {
-                list.add(describeReached(w, (Place) o, kinds));
-                continue;
-            }
-            TileEntity te = (TileEntity) o;
-            if (MeNetworks.isTerminalHost(te)) {
-                list.add(describeTerminal(te, kinds, lists, views, stores));
-                continue;
-            }
-            JsonObject c = describeContainer(w, te, kinds);
-            TileEntity controller = controllerOf.get(packed(te.xCoord, te.yCoord, te.zCoord));
-            if (controller != null) c.add("controller", J.pos(controller.xCoord, controller.yCoord, controller.zCoord));
-            JsonArray attached = attached(w, te);
-            if (attached.size() > 0) c.add("attached", attached);
-            // What the covers on its faces hold is not among its own slots: listed with it, face by face.
-            JsonArray covers = Machines.coversJson(te, kinds);
-            if (covers.size() > 0) c.add("covers", covers);
-            Place p = Stores.isStore(te) ? stores.get(storeKey(te)) : null;
-            if (p != null && !p.readBy.isEmpty()) c.add("readBy", strings(p.readBy));
-            list.add(c);
-        }
-        JsonObject o = new JsonObject();
-        o.add("containers", list);
-        o.addProperty("total", all.size());
-        o.addProperty("offset", Math.max(0, offset));
-        return o;
-    }
-
-    /**
-     * A store the listed networks reach that is not among the containers here: a block, described as any container,
-     * or a network read through an interface (kind me_network), at the terminal of the network that reads it, with
-     * what it keeps in its own storage.
-     */
-    private static JsonObject describeReached(World w, Place p, int kinds) {
-        if (p.network == null) {
-            JsonObject c = describeContainer(w, p.te, kinds);
-            JsonArray attached = attached(w, p.te);
-            if (attached.size() > 0) c.add("attached", attached);
-            if (!p.readBy.isEmpty()) c.add("readBy", strings(p.readBy));
-            return c;
-        }
-        JsonObject c = J.pos(p.te.xCoord, p.te.yCoord, p.te.zCoord);
-        c.addProperty("id", Names.blockId(p.te.getBlockType()));
-        c.addProperty("name", "ME network");
-        c.addProperty("kind", "me_network");
-        c.addProperty("side", SIDE_NAMES[p.view.side]);
-        c.addProperty("network", p.network);
-        if (p.through != null) c.addProperty("through", p.through);
-        Map<String, JsonObject> merged = new LinkedHashMap<>();
-        for (MeNetworks.Stored st : p.items) tallyKind(merged, st.prototype, st.count);
-        listMostFirst(c, merged, kinds);
-        return c;
-    }
-
-    /** {@code merged} into c's items, most first, at most {@code kinds} of them; kinds and moreKinds say how many. */
-    private static void listMostFirst(JsonObject c, Map<String, JsonObject> merged, int kinds) {
-        List<JsonObject> sorted = new ArrayList<>(merged.values());
-        Collections.sort(
-            sorted,
-            (a, b) -> Long.compare(
-                b.get("count")
-                    .getAsLong(),
-                a.get("count")
-                    .getAsLong()));
-        JsonArray items = new JsonArray();
-        for (JsonObject item : sorted) {
-            if (items.size() >= kinds) break;
-            items.add(item);
-        }
-        c.add("items", items);
-        c.addProperty("kinds", merged.size());
-        if (merged.size() > items.size()) c.addProperty("moreKinds", merged.size() - items.size());
+        // Radius 0 looks at one container in full: what its network reaches elsewhere is not asked for.
+        if (radius > 0) for (Map.Entry<String, Place> e : stores.entrySet()) if (!listedHere.contains(e.getKey())) all.add(e.getValue());
+        last = new Survey(key, w.getTotalWorldTime(), all, controllerOf, lists, views, stores);
+        return last;
     }
 
     private static long packed(int x, int y, int z) {
@@ -888,7 +946,11 @@ public final class WorldQueries {
         }
 
         static Place block(TileEntity te) {
-            return new Place(te, Stores.contents(te), null, null, null, null);
+            Place p = new Place(te, Stores.contents(te), null, null, null, null);
+            // Told from the block's neighbours, so that every answer reporting it says it: a machine an ME bus
+            // reads is stock, whichever answer read that bus's network.
+            p.readBy.addAll(MeNetworks.busesFacing(te));
+            return p;
         }
 
         static Place cover(TileEntity te, Machines.Cover cover) {
@@ -968,6 +1030,7 @@ public final class WorldQueries {
         }
         List<int[]> range1 = Collections.singletonList(range);
         Set<String> walked = new HashSet<>();
+        Set<String> sharedElsewhere = new HashSet<>();
         for (Object[] r : read) {
             TileEntity terminal = (TileEntity) r[0];
             MeNetworks.View v = (MeNetworks.View) r[1];
@@ -980,8 +1043,18 @@ public final class WorldQueries {
                 Place home = stores.get("me:" + net.id);
                 if (home == null) stores.put("me:" + net.id, home = Place.network(terminal, v, net.id, net.own));
                 for (TileEntity t : net.reaches) {
-                    // In another world: no answer about this one reads it, so it stays with the network.
+                    // In another world: no answer about this one reads it, so it stays with the network; but a
+                    // shared inventory there (an ender chest) is the same one as its twins here, counted once.
                     if (t.getWorldObj() != w) {
+                        String shared = SharedInventories.key(t);
+                        if (shared != null) {
+                            Place twin = stores.get("shared:" + shared);
+                            if (twin != null) {
+                                twin.readBy.add(net.id);
+                                continue;
+                            }
+                            if (!sharedElsewhere.add(shared)) continue;
+                        }
                         home.items.addAll(Stores.contents(t));
                         continue;
                     }
