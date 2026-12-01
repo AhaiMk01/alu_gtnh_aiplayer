@@ -2,7 +2,7 @@
 
 GTNH 2.9.0（Minecraft 1.7.10）服务器里的 AI 玩家。它是一个真的玩家实体，按生存规则走路、挖矿、盖房、开箱子、用 GT 机器，做什么由大模型决定。你不在线，它也能接着干活。
 
-*An AI player for GT New Horizons 2.9.0 servers, driven by an LLM. The docs are in Chinese. AI coding agents: start from [AGENTS.md](AGENTS.md).*
+*An AI player for GT New Horizons 2.9.0 servers, driven by an LLM. The docs are in Chinese. Install guide: [docs/INSTALL.md](docs/INSTALL.md). Development notes for coding agents: [AGENTS.md](AGENTS.md).*
 
 ![面板的对话页：左边是说了什么，右边是干了什么](docs/img/panel-chat.png)
 
@@ -33,7 +33,7 @@ GTNH 2.9.0（Minecraft 1.7.10）服务器里的 AI 玩家。它是一个真的�
 
 看 [docs/INSTALL.md](docs/INSTALL.md)。大致分四步：编译 mod 放进服务器，用 Node 24 启动大脑，在面板里填模型和游戏连接，让它上线。
 
-不想自己看，也可以把这个仓库的链接交给 Codex 这类编程 agent，它会从 [AGENTS.md](AGENTS.md) 开始，带你一步步装好。
+也可以把这个仓库的链接交给 Codex 这类编程 agent，让它照着安装说明带你装。
 
 ## 用自己的程序驱动身体
 
