@@ -6,12 +6,19 @@
 
 - 一台 GTNH 2.9.0 服务器，你能往 `mods/` 里放文件，也能重启。别的版本没试过。
 - 跑大脑的机器，装好 Node 24。和游戏服务器放在同一台最省事。
-- 编译 mod 用的 JDK 25，并且能联网：第一次编译要下载 Minecraft 和 Forge 的开发依赖，几百 MB。
+- 只有自己编译 mod 时才要：JDK 25，并且能联网。第一次编译要下载 Minecraft 和 Forge 的开发依赖，几百 MB。
 - 一个大模型接口：OpenAI 兼容（Chat Completions）或 Anthropic 兼容（Messages）都行，要支持工具调用，上下文越大越好。
 - 建议准备：GTNH 2.9.0 的客户端整合包 zip 和 Python 3，用来生成中文的任务书、物品名和配方。
 - 可选：大脑机器上装 Chrome 或 Chromium。只有“按她的眼睛看一眼”的看图功能要用，没有也不影响别的。
 
-## 第一步：编译并装上身体
+## 第一步：装上身体
+
+从 [Releases](https://github.com/aruru-project/alu_gtnh_aiplayer/releases) 下载最新版本：
+
+- `aiplayer-<版本>.jar`：身体，放进服务器的 `mods/`。
+- 源码压缩包（Source code）：解压后里面的 `brain/` 就是大脑，第二步用。
+
+想自己编译 mod 的话：
 
 ```bash
 git clone https://github.com/aruru-project/alu_gtnh_aiplayer.git
@@ -19,11 +26,9 @@ cd alu_gtnh_aiplayer/mod
 ./gradlew build
 ```
 
-先把 `JAVA_HOME` 指向 JDK 25。Windows 上请在 Git Bash 或 WSL 里运行这条命令。
+先把 `JAVA_HOME` 指向 JDK 25。Windows 上请在 Git Bash 或 WSL 里运行。产物在 `mod/build/libs/`，用名字里不带 `-dev`、`-sources` 的那个 jar。
 
-产物在 `mod/build/libs/`，用名字里不带 `-dev`、`-sources` 的那个 jar。
-
-停服，把这个 jar 放进服务器的 `mods/`，再启动。日志里出现下面这行就装好了：
+停服，把 jar 放进服务器的 `mods/`，再启动。日志里出现下面这行就装好了：
 
 ```
 Bridge listening on 127.0.0.1:25590
@@ -41,7 +46,7 @@ Bridge listening on 127.0.0.1:25590
 大脑不用编译，也不用 `npm install`：
 
 ```bash
-cd alu_gtnh_aiplayer/brain
+cd alu_gtnh_aiplayer/brain   # 用源码压缩包的话，是解压出来的那个目录下的 brain/
 npm start
 ```
 
@@ -100,7 +105,10 @@ API key、记忆和对话历史都存在 `brain/data/` 里。别把它提交到 
 - 在出生点保护范围内，它和普通玩家一样，点不了也挖不了。
 - 图纸：把 `.schematic` 放进服务器的 `config/aiplayer/schematics/`，或者在面板上传。箱子、楼梯、机器这类带朝向或内容的方块它还不放，会列出来留给人。
 - 它算一个在线玩家。服务器按在线人数跳过夜晚时，它也算在人数里。
-- 已知问题：打不开铁门这类红石门；不会疾跑；要进被栅栏围住的地方时，可能挖地道绕进去；AE2 的无线终端没有实测过；ME 网络的流体和下单合成还没做。
+- 已知问题：
+  - 库存统计不准。没上 AE 时，同一种东西分散在很多个箱子、抽屉里，备料和缺料检查可能少算；上了 AE 以后，ME 存储总线对着的箱子、JABBA 桶、末影箱、P2P 这些情况可能重复算或漏算。
+  - 打不开铁门这类红石门；不会疾跑；要进被栅栏围住的地方时，可能挖地道绕进去。
+  - AE2 的无线终端没有实测过；ME 网络的流体和下单合成还没做。
 
 ## 出问题时
 
@@ -120,6 +128,6 @@ API key、记忆和对话历史都存在 `brain/data/` 里。别把它提交到 
 拉取最新代码以后：
 
 - **只改了大脑**：重启大脑就行，不用停游戏。
-- **改了身体**：重新编译，替换服务器 `mods/` 里的 jar，再重启服务器。它没做完的任务会在重启后接着做。
+- **改了身体**：换上新版的 jar（从 Release 下载或自己编译），替换服务器 `mods/` 里的旧 jar，再重启服务器。它没做完的任务会在重启后接着做。
 
 我们自己在 Linux 正式服上用 `tools/live` 发布和回滚大脑，做法见 [DEPLOY.md](DEPLOY.md)。
