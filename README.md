@@ -31,7 +31,7 @@ GTNH 2.9.0（Minecraft 1.7.10）服务器里的 AI 玩家。它是一个真的�
 
 ## 怎么装
 
-看 [docs/INSTALL.md](docs/INSTALL.md)。大致分四步：编译 mod 放进服务器，用 Node 24 启动大脑，在面板里填模型和游戏连接，让它上线。
+看 [docs/INSTALL.md](docs/INSTALL.md)。大致分四步：从 [Releases](https://github.com/aruru-project/alu_gtnh_aiplayer/releases) 下载 mod 放进服务器，用 Node 24 启动大脑，在面板里填模型和游戏连接，让它上线。
 
 也可以把这个仓库的链接交给 Codex 这类编程 agent，让它照着安装说明带你装。
 
