@@ -21,11 +21,11 @@ describe('任务进度', () => {
     assert.equal(formatTask(processTask({ done: 1, phase: 'working' })), 't3 process [running] 1 round(s) done working')
   })
 
-  it('其它任务照旧：有总数写 done/total，进度的 done 不是轮数', () => {
+  it('其它任务：有总数写 done/total；没有总数（collect、deposit 只数搬了几个）只写做了多少，不写 3/0', () => {
     const haul: TaskInfo = { id: 't1', type: 'haul', state: 'running', progress: { done: 3, total: 8 } }
     assert.equal(formatTask(haul), 't1 haul [running] 3/8')
     const collect: TaskInfo = { id: 't2', type: 'collect', state: 'running', progress: { done: 3, total: 0 } }
-    assert.equal(formatTask(collect), 't2 collect [running] 3/0')
+    assert.equal(formatTask(collect), 't2 collect [running] 3 done')
   })
 
   it('结束的任务不写进度', () => {
