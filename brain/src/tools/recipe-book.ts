@@ -191,6 +191,9 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
   const exact = new Map<string, number>()
   const byId = new Map<string, number>()
   const byOre = new Map<string, { id: string; meta: number; count: number }[]>()
+  // 会损耗的东西身体一律报 meta 0，配方却按损耗值写（新散热片是 /1）：身体投料时两样都认，这里也一样
+  const byDamage = new Map<string, number>()
+  const damageable = new Map<string, number>()
   for (const it of inventory) {
     if (!it || typeof it.id !== 'string') continue
     const n = typeof it.count === 'number' ? it.count : 1
@@ -199,6 +202,10 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
     const first = !exact.has(key)
     exact.set(key, (exact.get(key) ?? 0) + n)
     byId.set(it.id, (byId.get(it.id) ?? 0) + n)
+    if (typeof it.rawDamage === 'number') {
+      byDamage.set(`${it.id}/${it.rawDamage}`, (byDamage.get(`${it.id}/${it.rawDamage}`) ?? 0) + n)
+      damageable.set(it.id, (damageable.get(it.id) ?? 0) + n)
+    }
     for (const ore of items?.get(it.id, meta)?.ores ?? []) {
       let list = byOre.get(ore)
       if (!list) byOre.set(ore, (list = []))
@@ -207,7 +214,8 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
       else list.push({ id: it.id, meta, count: n })
     }
   }
-  const of = (id: string, meta: number): number => (meta === ANY_META ? (byId.get(id) ?? 0) : (exact.get(`${id}/${meta}`) ?? 0))
+  const of = (id: string, meta: number): number =>
+    meta === ANY_META ? (byId.get(id) ?? 0) : (exact.get(`${id}/${meta}`) ?? 0) + (meta === 0 ? 0 : (byDamage.get(`${id}/${meta}`) ?? 0))
   const underOre = (ore: string) => [...(byOre.get(ore) ?? [])].sort((a, b) => b.count - a.count)
   const oreCount = (ore: string): number => (byOre.get(ore) ?? []).reduce((sum, x) => sum + x.count, 0)
   return {
@@ -218,6 +226,9 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
         const ore = unified ? unifiedOre(items?.get(slot.id, slot.meta)) : undefined
         return ore ? Math.max(of(slot.id, slot.meta), oreCount(ore)) : of(slot.id, slot.meta)
       }
+      // 同一样会损耗的东西的几种损耗，是 NEI 把“任何损耗都行”画成的几个样子（储电背包的满电和空包）
+      const one = slot.any[0]?.[0]
+      if (slot.kind === 'any' && one !== undefined && damageable.has(one) && slot.any.every(([id]) => id === one)) return damageable.get(one) ?? 0
       const listed = slot.any.reduce((sum, [id, meta]) => sum + of(id, meta), 0)
       // 矿辞名：列出来的只是前 12 种，身上的东西按物品表里它登记的矿辞名再认一遍，取多的
       return slot.kind === 'ore' ? Math.max(listed, oreCount(slot.ore)) : listed
