@@ -167,8 +167,8 @@ public final class Layout {
             if (real instanceof ItemStack && !ItemStack.areItemStackTagsEqual((ItemStack) real, chosen)) return this;
             if (real instanceof List) continue; // keep the caller's explicit choice
             ItemStack required = (ItemStack) real;
-            if (chosen.isItemStackDamageable() && chosen.getItemDamage() == 0
-                && required.getItemDamage() == OreDictionary.WILDCARD_VALUE) {
+            // NEI's example can be any damage: 0 for a tool, 1 (full) or 27 (empty) for an IC2 BatPack.
+            if (chosen.isItemStackDamageable() && required.getItemDamage() == OreDictionary.WILDCARD_VALUE) {
                 restored[i] = required.copy();
                 changed = true;
             } else if (!same(given, real)) return this;
