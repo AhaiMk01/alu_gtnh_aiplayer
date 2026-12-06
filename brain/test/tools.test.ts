@@ -1101,15 +1101,56 @@ describe('任务类工具', () => {
     assert.ok(res.content.indexOf('t2 fill') < res.content.indexOf('t1 goto'), 'newest first')
   })
 
-  it('cancel_task 可以取消单个任务或全部', async (t) => {
+  it('cancel_task 用 id 只取消那一个任务，用 all:true 才取消全部', async (t) => {
     const s = setup(t)
     s.game.handlers['task.cancel'] = (p) => (p.id ? { canceled: 1, ids: [p.id] } : { canceled: 2, ids: ['t5', 't6'] })
     const one = await s.run('cancel_task', { id: 't4' })
-    const all = await s.run('cancel_task')
+    const all = await s.run('cancel_task', { all: true })
     assert.deepEqual(s.game.callsOf('task.cancel'), [{ bot: 'Alu', id: 't4' }, { bot: 'Alu' }])
     assert.equal(one.content, 'Canceled 1 task(s): t4.')
     assert.equal(all.content, 'Canceled 2 task(s): t5, t6.')
     assert.deepEqual(s.cancels, [['t4'], ['t5', 't6']])
+  })
+
+  it('cancel_task 空着调用不取消任何东西：报错，列出在做的和排队的，让它给 id 或 all:true', async (t) => {
+    const s = setup(t)
+    s.game.handlers['task.list'] = () => ({
+      active: { id: 't3', type: 'clear', state: 'running', progress: { done: 10, total: 90 } },
+      queue: [{ id: 't4', type: 'deposit', state: 'queued' }, { id: 't5', type: 'goto', state: 'queued' }],
+    })
+    const res = await s.run('cancel_task', {})
+    assert.equal(res.isError, true)
+    assert.match(res.content, /id of the one task/)
+    assert.match(res.content, /all: true/)
+    assert.match(res.content, /Running: t3 clear \[running\] 10\/90/)
+    assert.match(res.content, /- t4 deposit \[queued\]/)
+    assert.match(res.content, /- t5 goto \[queued\]/)
+    assert.deepEqual(s.game.callsOf('task.cancel'), [])
+    assert.deepEqual(s.cancels, [])
+    assert.deepEqual(s.open(), { cancels: 0, commands: 0 })
+  })
+
+  it('cancel_task 没有任务时空调用也只是报错，不取消', async (t) => {
+    const s = setup(t)
+    s.game.handlers['task.list'] = () => ({ active: null, queue: [] })
+    const res = await s.run('cancel_task')
+    assert.equal(res.isError, true)
+    assert.match(res.content, /Running: nothing/)
+    assert.match(res.content, /Queue: empty/)
+    assert.deepEqual(s.game.callsOf('task.cancel'), [])
+  })
+
+  it('cancel_task 同时给 id 和 all:true 也不取消；all:false 等于没给', async (t) => {
+    const s = setup(t)
+    s.game.handlers['task.list'] = () => ({ active: { id: 't3', type: 'clear', state: 'running' }, queue: [] })
+    const both = await s.run('cancel_task', { id: 't3', all: true })
+    const no = await s.run('cancel_task', { all: false })
+    assert.equal(both.isError, true)
+    assert.match(both.content, /not both/)
+    assert.equal(no.isError, true)
+    assert.match(no.content, /all: true/)
+    assert.deepEqual(s.game.callsOf('task.cancel'), [])
+    assert.deepEqual(s.cancels, [])
   })
 
   it('任务被游戏拒绝后，“正在取消”的状态不会卡住', async (t) => {
