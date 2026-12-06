@@ -112,6 +112,10 @@ public final class ProcessTask extends Task {
         expect = J.has(params, "expect") ? Inventories.filters(J.array(params, "expect")) : new ArrayList<ItemFilter>();
         limitTicks = 20 * Math.max(5, Math.min(3600, J.i(params, "wait", 180)));
         leave = J.bool(params, "leave", false);
+        if (J.has(params, "rounds")) {
+            progressTotal = J.i(params, "rounds", 0);
+            if (progressTotal <= 0) throw new IllegalArgumentException("rounds is a whole number from 1 up");
+        }
         observing = inputs.isEmpty() && fluids.isEmpty();
         if (observing) for (ItemFilter f : expect) if (f.count <= 0) throw new IllegalArgumentException("observing existing work needs a count for each expected item");
     }
@@ -386,6 +390,7 @@ public final class ProcessTask extends Task {
             && (max == 0 || (progress >= 0 && progress < lastProgress) || (token != null && lastToken != null && token != lastToken))));
         if (ended) {
             rounds++;
+            progressDone = rounds;
             fluidReceipt.completed();
             if (lastMaking != null) for (com.google.gson.JsonElement e : lastMaking) made.add(e.getAsJsonObject());
         }
