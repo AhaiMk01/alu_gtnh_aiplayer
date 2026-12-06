@@ -52,6 +52,7 @@ public final class Bot implements BotConnection.Listener {
     public final TaskQueue tasks;
 
     private final BotManager manager;
+    private final StatusTag statusTag = new StatusTag(this);
     BotConnection conn;
     private final ArrayDeque<String> chatOut = new ArrayDeque<>();
     private int chatCooldown;
@@ -70,6 +71,11 @@ public final class Bot implements BotConnection.Listener {
 
     public boolean online() {
         return conn != null;
+    }
+
+    /** Takes what the bot's name tag says off the scoreboard. */
+    void clearStatusTag() {
+        statusTag.clear();
     }
 
     /** The current player entity. It changes on respawn, so never keep it across ticks. */
@@ -117,6 +123,7 @@ public final class Bot implements BotConnection.Listener {
         flushChat();
         tasks.tick();
         if (!online()) return; // a task or command may have logged the bot out
+        statusTag.tick();
         p = player();
         if (p.getHealth() <= 0.0F || p.isDead) return;
         motion.apply(p);
