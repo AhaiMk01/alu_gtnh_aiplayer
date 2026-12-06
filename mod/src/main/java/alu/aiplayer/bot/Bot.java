@@ -54,7 +54,7 @@ public final class Bot implements BotConnection.Listener {
     public final TaskQueue tasks;
 
     private final BotManager manager;
-    private final StatusTag statusTag = new StatusTag(this);
+    private final StatusTag statusTag;
     BotConnection conn;
     private final ArrayDeque<String> chatOut = new ArrayDeque<>();
     private int chatCooldown;
@@ -69,6 +69,7 @@ public final class Bot implements BotConnection.Listener {
         this.name = name;
         this.uuid = uuid;
         this.tasks = new TaskQueue(this, manager);
+        this.statusTag = new StatusTag(this);
     }
 
     public boolean online() {
