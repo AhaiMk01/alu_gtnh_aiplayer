@@ -632,7 +632,7 @@ Slot：`{slot, own?, item?:Item, x?, y?, class?, takesNothing?, takes?, accepts?
 | `give` | `{player, items:[ItemFilter]}` | 走到玩家面前，把物品扔给他 |
 | `blueprint` | `{name, x,y,z, 范围和方块选项, supply?, dropoff?, overflow?}`，一次最多 64×64 列 | 照图纸建：先把挡路又允许挖的方块从上往下挖掉，再由低到高放方块。见“图纸” |
 | `craft` | `{id, meta?=0, count?=1, recipe?=0, table?:{x,y,z}}`，或 `{grid:[9 格], gives?:{id,meta?,count?}, rounds?=1, table?}` | 手工合成：用身上的材料按配方摆好、取成品。第一种写法按服务器自己知道的配方：`count` 是想要的个数，`recipe` 是 `recipe.find` 里的 `index`。第二种写法由调用方把摆法说出来，见下 |
-| `process` | `{machine:{x,y,z}, inputs:[{id,meta?,count}], circuit?, fluids?:[{id,meta?,count}], expect?:[{id,meta?,count}], bus?:{x,y,z}, wait?=180, leave?=false}` | 用一台 GT 机器加工一批：把原料放进去，等它做完，把产物取回来。`machine` 是单方块机器，或多方块机器的主机。`wait` 是最多等多少秒（5–3600）。其余见下 |
+| `process` | `{machine:{x,y,z}, inputs:[{id,meta?,count}], circuit?, fluids?:[{id,meta?,count}], expect?:[{id,meta?,count}], bus?:{x,y,z}, wait?=180, leave?=false, rounds?}` | 用一台 GT 机器加工一批：把原料放进去，等它做完，把产物取回来。`machine` 是单方块机器，或多方块机器的主机。`wait` 是最多等多少秒（5–3600）。其余见下 |
 | `use` | `{item?:{id,meta?}, on?:{x,y,z}, entity?:{uuid,dim}, approach?:"walk"\|"current", side?, hit?:{x,y,z}, times?=1(≤64), every?=4(1–40 tick), sneak?=false, left?=false}` | 右键一下，像玩家那样：手里拿着 `item`（不给就是空手，这时必须给 `on` 或 `entity`），对着空中（不给目标：吃、喝、穿戴、打开它自己的界面）、方块 `on` 或实体 `entity`（会先走过去）。可以指定点哪个面、点面上的哪一点、连点几下。见下 |
 | `hold` | `{ticks(1–1200), jump?, sneak?, toward?:{x,z}, range?=1, y?, above?}` | 按住几个键一段时间，像玩家那样：`jump` 跳（空格）、`sneak` 潜行（Shift）、`toward` 朝那一列方块的中心按住前进（边走边转向它）。不找路、不挖不放，前面有什么就撞上什么。按了会怎样由世界和身上穿的东西决定（穿着开着的直升机背包，按住跳是往上升、按住潜行是往下降）。到 `ticks`、脚到 `y`（从下往上升到它，或从上往下降到它）、离地高度到 `above`（同样两个方向；0 是落地）、或者离 `toward` 水平不到 `range` 格时松手结束。见下 |
 | `wait` | `{ticks}` | 原地等待 |
@@ -734,6 +734,7 @@ Slot：`{slot, own?, item?:Item, x?, y?, class?, takesNothing?, takes?, accepts?
     - 产物、没消耗掉的模具都留在机器里，之后像从容器里取东西一样取：`withdraw` 的 `container` 给这台机器（产物格；`fromInputs:true` 是原料格，模具在那里）；多方块取输出总线。
     - 电路在任务结束时不恢复（一次放进去的几轮，每一轮开工都要用它）；结果里 `circuit:{now, was, setBack:true}`：身体在**这一批做完**后把它设回 `was`——机器不在跑配方、原料格里没有这一批放进去的要消耗的东西了（带 `stays` 的不算）。设回去了、或者设不回去（中途有人把它设成了别的，就不动它；机器或总线没了），都发一个 `machine.circuit` 事件。这件事记在 bot 的存档文件里，服务器重启后接着看。身体不走回去：电路是机器自己的一项设置，像玩家点界面那样直接设回去。同一个 bot 在同一处又放了一批、用的是同一个电路的，并进前一批一起等，最后设回最早的原值；这时不带 `leave` 的那一批结束时也不设回，留给前一批的。`was` 和 `now` 一样（没改过）时没有 `setBack`。
     - 未观察到开工时同样尝试回收、恢复电路并以invalid失败，实际退料仍按returnedInputs/inputsNotReturned报告。
+  - **进度**：`progress.done` 是这次看着机器做完了几轮（和结果里的 `rounds` 同一个数，每做完一轮就加一）；`rounds`（可选，正整数）是调用的人预计要做几轮，给了它 `progress.total` 就是它，`done/total` 才有意义，不给时 `total` 是 0，`done` 只是已经做完的轮数。`rounds` 只是进度的分母：身体不按它投料，也不在做满这个数时结束（原料放的是几轮由 `inputs` 定）。大脑只在照配方编号、按轮数算出原料、又不带 `leave` 时发它。
   - **调用的人自己带的字段**：任务参数里身体不认识的键原样留在任务的 `params` 里，任务信息和结束事件都带着它。大脑用它记“这一批是哪条配方的几轮”（`recipe:{ref, rounds, ticks?}`），身体不读它。
   - 多方块的总线和仓不按名单找：主机名下登记的所有总线和仓都算（蒸汽多方块的蒸汽总线也在内）。
   - process不自动代办单方块装液或额外按钮操作；已支持的流体格、按钮可通过screen.*按玩家方式另做，不是整台机器都不能用。

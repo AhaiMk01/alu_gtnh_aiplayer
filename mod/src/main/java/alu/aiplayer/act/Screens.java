@@ -164,7 +164,7 @@ public final class Screens {
                 // Where the screen draws it (pixels from its top left corner) and what kind of slot its code made it:
                 // a player reads a screen by its layout, and the kind's name often says what the slot is for.
                 // (Screens that lay their slots out themselves, GregTech's among them, leave these at a stand-in value.)
-                if (Math.abs(s.xDisplayPosition) < 10000 && Math.abs(s.yDisplayPosition) < 10000) {
+                if (s.xDisplayPosition > -10000 && s.xDisplayPosition < 10000 && s.yDisplayPosition > -10000 && s.yDisplayPosition < 10000) {
                     j.addProperty("x", s.xDisplayPosition);
                     j.addProperty("y", s.yDisplayPosition);
                 }
