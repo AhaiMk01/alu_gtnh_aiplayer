@@ -158,8 +158,12 @@ public final class Layout {
                 continue;
             }
             if (given instanceof List) {
-                // An ore choice must be the same registered list, not merely overlap a different ingredient.
-                if (given != real) return this;
+                if (given == real) continue;
+                // NEI can show a native single stack, wildcard included, as an ore list. Every choice must fit the
+                // native cell: overlapping a different ingredient is not enough.
+                if (!within((List<?>) given, real)) return this;
+                restored[i] = real instanceof ItemStack ? ((ItemStack) real).copy() : real;
+                changed = true;
                 continue;
             }
             ItemStack chosen = (ItemStack) given;
@@ -174,6 +178,12 @@ public final class Layout {
             } else if (!same(given, real)) return this;
         }
         return changed ? new Layout(width, height, restored, book) : this;
+    }
+
+    private static boolean within(List<?> choices, Object cell) {
+        if (choices.isEmpty()) return false;
+        for (Object o : choices) if (!(o instanceof ItemStack) || !matches(cell, (ItemStack) o)) return false;
+        return true;
     }
 
     /** Actual carried stacks of this item which do not match this ingredient's exact state. */
