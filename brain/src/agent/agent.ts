@@ -403,6 +403,16 @@ function closingNote(max: number, speaking: readonly string[], who?: string): st
   return `[系统] 这一轮到了每轮 ${max} 步的上限。再给你一步收尾，这一步之后这一轮就结束了，没做完的要等下次被叫醒才能接着做。${what}${who ? `\n${who}` : ''}`
 }
 
+const IDLE_STEPS_MAX = 3
+const IDLE_NOTE = `[系统] 你身上没有在做的事（没有你开的任务，也没有例程在跑），最近 ${IDLE_STEPS_MAX} 步只是汇报或看状态。再给你一步收尾：这一步调不了工具（调了也不会执行），写的字和一轮结束时留下的话一样，送给对话线。有新的事会再叫醒你。`
+const IDLE_REFUSAL = 'Not executed: you had nothing running and the last steps only reported or looked at your status, so this step was the closing one and no tools run in it. The turn ended after that step.'
+
+/** 只汇报（不是提问）或只看状态的一次调用：身上没有在做的事时，连着这样就是在空转。 */
+function isIdleCall(call: { name: string; input?: unknown }): boolean {
+  if (call.name === 'report') return !(typeof call.input === 'object' && call.input !== null && (call.input as { question?: unknown }).question === true)
+  return call.name === 'get_status' || call.name === 'task_status' || call.name === 'routine_status'
+}
+
 /** 收尾那一步里调的、不在 speaking 里的工具：不执行，结果里照实说。 */
 function closingRefusal(speaking: readonly string[]): string {
   return `Not executed: this was the one closing step given at the step limit, and in it ${speaking.length > 0 ? `only ${speaking.join(' and ')} run` : 'no tools run'}. The turn ended after that step.`
@@ -1208,6 +1218,9 @@ export class Agent {
     let hitLimit = false
     /** 到了步数上限：下一步是多给的收尾（只有 speaking 里的工具会执行，别的调了不执行），那一步之后这一轮结束。 */
     let closing = false
+    /** 干活线什么都没在做、却连着几步只汇报或看状态：到 IDLE_STEPS_MAX 步就像到了上限那样给它一步收尾。 */
+    let idleSteps = 0
+    let closedIdle = false
     let compactedForContext = false
 
     const saveTurn = () => {
@@ -1282,6 +1295,7 @@ export class Agent {
       // 后台写的交接记录回来了：从这一步起用新的历史。这一轮自己的消息不在历史里，不受影响
       if (this.adoptBackground()) prior = this.priorMessages()
 
+      const arrivedThisStep = this.unseenArrivals > 0
       let result: GenerateResult
       try {
         // 收尾那一步照旧发整份工具清单（历史里调过的工具都有定义，提示词缓存也还在），哪些会执行写在消息末尾；
@@ -1359,7 +1373,7 @@ export class Agent {
         if (signal.aborted) {
           res = { content: this.halting ? NOT_RUN_HALTED : NOT_RUN_SHUTDOWN, isError: true }
         } else if (closing && !speaking.includes(call.name)) {
-          res = { content: closingRefusal(speaking), isError: true }
+          res = { content: closedIdle ? IDLE_REFUSAL : closingRefusal(speaking), isError: true }
         } else if (result.stopReason === 'max_tokens') {
           res = {
             content:
@@ -1423,6 +1437,15 @@ export class Agent {
       if (closing) {
         finalText = text
         break
+      }
+      if (!talk) {
+        idleSteps = !arrivedThisStep && calls.every(isIdleCall) && this.stillGoing() === undefined ? idleSteps + 1 : 0
+        if (idleSteps >= IDLE_STEPS_MAX && steps < settings.maxSteps) {
+          closing = true
+          closedIdle = true
+          appendNote(IDLE_NOTE)
+          this.log.add({ kind: 'info', turn: turnId, text: `身上没有在做的事，它却连着 ${IDLE_STEPS_MAX} 步只汇报或看状态。再给它一步收尾（不能调工具，写的话送给对话线），之后这一轮结束。` })
+        }
       }
       // 到了步数上限：不再让它干活，但再给一步收尾——不然它做到一半、甚至做完了，人却一句话都收不到
       // （对话线的字进不了游戏，说话要靠 say、whisper；干活线写的字送给对话线）。上限本身不动
