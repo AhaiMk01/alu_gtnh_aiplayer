@@ -5,6 +5,8 @@
 // 丙（压模机，2 钛板，基地里没有钛）；电路底座 = 任何 circuitBasic + 钢锭。
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 import { BridgeApi } from '../src/bridge/api.ts'
 import { loadPackData } from '../src/packdata/index.ts'
@@ -19,10 +21,13 @@ import { P, R, chest, installBase, stack, writePlanFixture } from './fixture-pla
 import type { Box } from './fixture-plan.ts'
 import { tmpDir } from './helpers.ts'
 
-function setup(t: { after(fn: () => void): void }, boxes: Box[]) {
+function setup(t: { after(fn: () => void): void }, boxes: Box[], extra: { items?: object[]; recipes?: object[] } = {}) {
   const tmp = tmpDir()
   t.after(tmp.cleanup)
   writePlanFixture(tmp.dir)
+  for (const [file, rows] of [['items.jsonl', extra.items], ['recipes.jsonl', extra.recipes]] as const) {
+    for (const row of rows ?? []) fs.appendFileSync(path.join(tmp.dir, file), `${JSON.stringify(row)}\n`)
+  }
   const packdata = loadPackData(tmp.dir)
   t.after(() => packdata.recipes?.close())
   useLocalNames(packdata.items)
@@ -83,6 +88,25 @@ describe('任何 xxx 的几种并排摆出来', () => {
     const res = await run('find_recipes', { ...P.steelPlate })
     assert.equal(res.ok, true)
     assert.doesNotMatch(res.text, /different kinds fit/)
+  })
+
+  it('GregTech 机器配方点名“任意 LV 电路板”（一样东西，统一在 circuitBasic 下）：同样摆出几种电路，各数各的库存', async (t) => {
+    const anyLv = { id: 'dreamcraft:CircuitLV', meta: 0 }
+    const hull = { id: 'demo:hull', meta: 0 }
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3), stack(P.circuit(2), 5)])], {
+      items: [
+        { ...anyLv, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
+        { ...hull, name: '机壳', en: 'Hull' },
+      ],
+      recipes: [{ h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }], eut: 24, ticks: 100 }],
+    })
+    const res = await run('find_recipes', { ...hull })
+    assert.equal(res.ok, true)
+    const at = res.lines.findIndex((l) => /^"任意LV电路板" — 4 different kinds fit/.test(l))
+    assert.notEqual(at, -1, res.text)
+    const kinds = res.lines.slice(at + 1, at + 5)
+    assert.equal(kinds[0], '- 电路板丙 [demo:circuit/2]: 5 in storage (enough)')
+    assert.ok(kinds.some((l) => l.startsWith('- 电路板甲 [demo:circuit]: none in storage;')), res.text)
   })
 
   it('total_materials：没定做法的“任何 circuitBasic”下面同样摆出三种的现状，data 里也有', async (t) => {

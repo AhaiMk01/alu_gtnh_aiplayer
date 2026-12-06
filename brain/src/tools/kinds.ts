@@ -7,11 +7,12 @@
 
 import { ANY_META } from '../packdata/index.ts'
 import type { Recipe, RecipeSlot } from '../packdata/index.ts'
+import type { ItemTable } from '../packdata/items.ts'
 import { lookIntoStorage } from './materials.ts'
 import type { Held } from './materials.ts'
 import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
-import { availability, circuitOf, isTool, isUnifiedOre, lookAround, mergedSlots, namer, quantity, signature, slotName, wayKind } from './recipe-book.ts'
+import { availability, circuitOf, isMaterialForm, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, unifiedOre, wayKind } from './recipe-book.ts'
 import type { ToolContext } from './types.ts'
 
 /** 最多比这么多种；每种最多读这么多条配方、摆这么多条。 */
@@ -23,24 +24,41 @@ const SHORT_SHOWN = 4
 /** 一次查询最多比这么多格。 */
 export const SLOTS_COMPARED = 2
 
-/** 这一格值不值得比：几种不同的东西都放得进去。 */
-export function comparable(slot: RecipeSlot): boolean {
-  if (slot.kind === 'item' || isTool(slot)) return false
-  if (slot.kind === 'ore' && isUnifiedOre(slot.ore)) return false
-  return true
+/** 这一格按哪个矿辞名放：配方写的矿辞名，或点名的那样东西的统一矿辞名（任意 LV 电路板 → circuitBasic）。 */
+function oreOf(items: ItemTable | undefined, slot: RecipeSlot): string | undefined {
+  if (slot.kind === 'ore') return slot.ore
+  return slot.kind === 'item' && slot.meta !== ANY_META ? unifiedOre(items?.get(slot.id, slot.meta)) : undefined
+}
+
+/**
+ * 这一格值不值得比：放得进去的有几样叫法不同的东西。一定量的同一种材料（不同 mod 的钢锭）和同名的几样，
+ * 对模型来说没得挑；几种电路、电阻和贴片电阻各有各的做法，才值得并排摆。
+ */
+export function comparable(slot: RecipeSlot, items: ItemTable | undefined): boolean {
+  if (isTool(slot)) return false
+  const ore = oreOf(items, slot)
+  if (ore !== undefined && isMaterialForm(ore)) return false
+  return new Set(kindsOf(items, slot).map((k) => items?.get(k.id, k.meta)?.name ?? `${k.id}/${k.meta}`)).size > 1
 }
 
 /** 一格能放的那几种：配方里列出来的在前，再加物品表里登记在那个矿辞名下的。 */
-function kindsOf(ctx: ToolContext, slot: Exclude<RecipeSlot, { kind: 'item' }>): { id: string; meta: number }[] {
+function kindsOf(items: ItemTable | undefined, slot: RecipeSlot): { id: string; meta: number }[] {
   const out = new Map<string, { id: string; meta: number }>()
-  for (const [id, meta] of slot.any) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
-  if (slot.kind === 'ore') for (const item of ctx.packdata?.items?.withOre(slot.ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
+  const listed: [string, number][] = slot.kind === 'item' ? [[slot.id, slot.meta]] : slot.any
+  for (const [id, meta] of listed) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
+  const ore = oreOf(items, slot)
+  if (ore !== undefined) for (const item of items?.withOre(ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
   return [...out.values()]
 }
 
 /** 查库存用的“一样东西”：只要 key 和 slot（lookIntoStorage 只看这两样）。 */
 function probe(key: string, slot: RecipeSlot): TreeThing {
   return { key, slot, members: [], level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
+}
+
+/** 只数这一样东西（不并上和它统一的别的）：库存按 id/meta 查，身上的也只数它。 */
+function exactProbe(k: { id: string; meta: number }): TreeThing {
+  return probe(`${k.id}/${k.meta}`, { kind: 'any', any: [[k.id, k.meta]], more: 0, n: 1 })
 }
 
 interface Option {
@@ -68,8 +86,8 @@ interface Kind {
 export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: number): Promise<string[]> {
   const book = ctx.packdata?.recipes
   const items = ctx.packdata?.items
-  if (!book || !comparable(slot) || slot.kind === 'item') return []
-  const all = kindsOf(ctx, slot)
+  if (!book || !comparable(slot, items)) return []
+  const all = kindsOf(items, slot)
   if (all.length < 2) return []
   const kinds = all.slice(0, KINDS_MAX)
   const nm = namer(items)
@@ -103,7 +121,11 @@ export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: num
     return p
   }
   const kindProbe = new Map<string, TreeThing>()
-  for (const k of kinds) kindProbe.set(`${k.id}/${k.meta}`, add({ kind: 'item', id: k.id, meta: k.meta, n: 1 }))
+  for (const k of kinds) {
+    const p = exactProbe(k)
+    probes.set(`kind:${p.key}`, p)
+    kindProbe.set(p.key, p)
+  }
   for (const list of recipesOf.values()) for (const r of list) for (const s of r.in) if (circuitOf(s) === undefined) add(s)
   const around = await lookAround(ctx)
   const storage = around.error ? undefined : await lookIntoStorage(ctx, [...probes.values()], around)

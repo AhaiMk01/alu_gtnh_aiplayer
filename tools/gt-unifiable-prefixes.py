@@ -21,7 +21,7 @@ DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'br
 
 
 def read_prefixes(jar):
-    """[(prefix name, unifiable)] for every OrePrefixBuilder block in OrePrefixes.<clinit>."""
+    """[(prefix name, unifiable, has a material amount)] for every OrePrefixBuilder block in OrePrefixes.<clinit>."""
     with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile(jar) as z:
             target = z.extract(CLASS, tmp)
@@ -31,7 +31,7 @@ def read_prefixes(jar):
     blocks, current = [], None
     for line in javap.stdout.split('\n'):
         if 'class gregtech/api/enums/OrePrefixBuilder' in line and ' new ' in line:
-            current = {'name': None, 'unifiable': False}
+            current = {'name': None, 'unifiable': False, 'amount': False}
             continue
         if current is None:
             continue
@@ -40,10 +40,12 @@ def read_prefixes(jar):
             current['name'] = named.group(1)
         if re.search(r'OrePrefixBuilder\.unifiable:', line):
             current['unifiable'] = True
+        if re.search(r'OrePrefixBuilder\.materialAmount:', line):
+            current['amount'] = True
         if 'putstatic' in line:
-            blocks.append((current['name'], current['unifiable']))
+            blocks.append((current['name'], current['unifiable'], current['amount']))
             current = None
-    if not blocks or any(name is None for name, _ in blocks):
+    if not blocks or any(name is None for name, _, _ in blocks):
         sys.exit('no OrePrefixBuilder blocks found, or one has no name: the class layout changed, fix this script')
     return blocks
 
@@ -53,8 +55,9 @@ def extends(longer, shorter):
 
 
 def render(jar_name, blocks):
-    unifiable = sorted({name for name, flag in blocks if flag})
-    shadowing = sorted({name for name, flag in blocks if not flag and any(extends(name, p) for p in unifiable)})
+    unifiable = sorted({name for name, flag, _ in blocks if flag})
+    shadowing = sorted({name for name, flag, _ in blocks if not flag and any(extends(name, p) for p in unifiable)})
+    forms = sorted({name for name, flag, amount in blocks if flag and amount})
 
     def body(names):
         return ''.join(f"  '{n}',\n" for n in names)
@@ -68,6 +71,9 @@ def render(jar_name, blocks):
         '\n'
         '/** Prefixes that are not unifiable but extend a unifiable one (blockGlass under block): the longer prefix decides. */\n'
         f'export const GT_SHADOWING_PREFIXES: ReadonlySet<string> = new Set([\n{body(shadowing)}])\n'
+        '\n'
+        '/** Unifiable prefixes with a `materialAmount`: an amount of one material (ingot, dust, plate), the same thing whichever mod made it. */\n'
+        f'export const GT_MATERIAL_FORM_PREFIXES: ReadonlySet<string> = new Set([\n{body(forms)}])\n'
     )
 
 

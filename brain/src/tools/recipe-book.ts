@@ -7,7 +7,7 @@
 
 import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, BlockPos, ContainerInfo, FindMatch, InventoryItem, MachineInfo } from '../bridge/protocol.ts'
-import { GT_SHADOWING_PREFIXES, GT_UNIFIABLE_PREFIXES } from '../packdata/gt-unifiable.ts'
+import { GT_MATERIAL_FORM_PREFIXES, GT_SHADOWING_PREFIXES, GT_UNIFIABLE_PREFIXES } from '../packdata/gt-unifiable.ts'
 import { ANY_META, CIRCUIT_ID } from '../packdata/index.ts'
 import { VENDING_HANDLER } from '../packdata/recipes.ts'
 import type { CarvingBook, FluidInfo, FluidTable, GuideBook, PackData, Recipe, RecipeBook, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
@@ -108,19 +108,24 @@ export function namer(items: ItemTable | undefined): Namer {
 // 机器配方写的是其中一个，放哪个都行；高炉出的也是其中一个）。哪些前缀这样办，以 GregTech 自己给 OrePrefixes 标的 unifiable 为准
 // （packdata/gt-unifiable.ts，从它的 jar 里读出来的），不是我们列的。
 // 矿辞名 = 前缀 + 材料名，取最长的前缀。“Any”加大写开头的材料名（wireGt01AnyCopper、frameGtAnyIron）是 GregTech 的材料组，不是统一。
-export function isUnifiedOre(ore: string): boolean {
-  if (GT_SHADOWING_PREFIXES.has(ore)) return false
+function unifiedPrefix(ore: string): string | undefined {
+  if (GT_SHADOWING_PREFIXES.has(ore)) return undefined
   for (let i = ore.length - 1; i > 0; i--) {
     if (!/[A-Z]/.test(ore[i]!)) continue
     const prefix = ore.slice(0, i)
-    if (GT_SHADOWING_PREFIXES.has(prefix)) return false
-    if (GT_UNIFIABLE_PREFIXES.has(prefix)) return !/^Any[A-Z]/.test(ore.slice(i))
+    if (GT_SHADOWING_PREFIXES.has(prefix)) return undefined
+    if (GT_UNIFIABLE_PREFIXES.has(prefix)) return /^Any[A-Z]/.test(ore.slice(i)) ? undefined : prefix
   }
-  return false
+  return undefined
 }
 
-/** 这个矿辞名是不是“材料件”的（同名下的东西 GregTech 当成同一样）。 */
-export const isUnifiedOre = (ore: string): boolean => UNIFIED_ORE.test(ore)
+export const isUnifiedOre = (ore: string): boolean => unifiedPrefix(ore) !== undefined
+
+/** 统一的矿辞名里，是“一定量的某种材料”（锭、粉、板）的那些：哪个 mod 出的都是同一样东西，不是几种不同的东西。 */
+export function isMaterialForm(ore: string): boolean {
+  const prefix = unifiedPrefix(ore)
+  return prefix !== undefined && GT_MATERIAL_FORM_PREFIXES.has(prefix)
+}
 
 /** 这个物品的“材料件”矿辞名（有的话）：同名下的别的物品和它可以互换。 */
 export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
@@ -1154,7 +1159,7 @@ async function kindsNotes(ctx: ToolContext, recipes: readonly Recipe[]): Promise
   let compared = 0
   for (const r of recipes) {
     for (const s of mergedSlots(r.in)) {
-      if (compared >= SLOTS_COMPARED || !comparable(s)) continue
+      if (compared >= SLOTS_COMPARED || !comparable(s, ctx.packdata?.items)) continue
       const key = slotKey(s)
       if (tried.has(key)) continue
       tried.add(key)
