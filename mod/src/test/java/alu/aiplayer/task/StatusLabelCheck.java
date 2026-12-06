@@ -2,7 +2,7 @@ package alu.aiplayer.task;
 
 /**
  * Checks what the name tag says about a task. StatusLabel touches no game classes, so this runs without the game or a
- * test framework (none is available offline in this build):
+ * test framework (none is available offline in this build). {@code ./gradlew test} runs it; by hand:
  *
  * <pre>
  * javac -encoding UTF-8 -d "$OUT" mod/src/main/java/alu/aiplayer/task/StatusLabel.java \
