@@ -977,6 +977,22 @@ describe('任务类工具', () => {
     assert.match(t1!, /set out to make 4× gregtech:gt\.metaitem\.01\/29804 "Obsidian Foil": NOT what this batch was for/)
   })
 
+  it('机器加工：会损耗的东西身体报 meta 0，配方按损耗值写（高级散热片是 /1），损耗值对上就是这批要的', async (t) => {
+    const s = setup(t)
+    const M = { x: 178, y: 56, z: 422 }
+    const vent = { id: 'IC2:reactorVentDiamond', meta: 0, name: 'Advanced Heat Vent', rawDamage: 1, maxDamage: 10000, count: 1 }
+    s.game.handlers['task.list'] = () => ({
+      active: null,
+      queue: [],
+      recent: [
+        { id: 't1', type: 'process', state: 'done', finishedAt: 100, params: { type: 'process', machine: M, inputs: [{ id: 'IC2:reactorVent', meta: 1, count: 1 }], expect: [{ id: 'IC2:reactorVentDiamond', meta: 1, count: 1 }], leave: true }, result: { put: 1, left: true, making: [vent], freeSlots: 20 } },
+      ],
+    })
+    const last = (await s.run('task_status')).content.split('\n').at(-1)!
+    assert.match(last, /when it started it set out to make 1× IC2:reactorVentDiamond/)
+    assert.equal(last.includes('NOT what'), false)
+  })
+
   it('放下就走：电路这批做完后由身体改回原值，结果里照实说；原料没放全时说哪样没放进去、原料格里当时有什么（意见簿 f1：压模机里有别人的模头）', async (t) => {
     const s = setup(t)
     const M = { x: -538, y: 69, z: 40 }
