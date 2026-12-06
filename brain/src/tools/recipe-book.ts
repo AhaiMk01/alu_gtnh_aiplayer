@@ -7,6 +7,7 @@
 
 import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, BlockPos, ContainerInfo, FindMatch, InventoryItem, MachineInfo } from '../bridge/protocol.ts'
+import { GT_SHADOWING_PREFIXES, GT_UNIFIABLE_PREFIXES } from '../packdata/gt-unifiable.ts'
 import { ANY_META, CIRCUIT_ID } from '../packdata/index.ts'
 import { VENDING_HANDLER } from '../packdata/recipes.ts'
 import type { CarvingBook, FluidInfo, FluidTable, GuideBook, PackData, Recipe, RecipeBook, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
@@ -104,15 +105,26 @@ export function namer(items: ItemTable | undefined): Namer {
 }
 
 // GregTech 把登记在同一个“材料件”矿辞名下的物品当成同一种东西（玄钢锭有 EnderIO 的和 GregTech 的两个 id，
-// 机器配方写的是其中一个，放哪个都行；高炉出的也是其中一个）。只有这些前缀的矿辞名是这样。
-const UNIFIED_ORE = /^(ingot|ingotHot|plate|plateDouble|plateDense|dust|dustSmall|dustTiny|gem|nugget|block|stick|stickLong|bolt|screw|ring|gear|gearGt|gearGtSmall|foil|rotor|spring|springSmall|round|wireFine|lens)[A-Z]/
+// 机器配方写的是其中一个，放哪个都行；高炉出的也是其中一个）。哪些前缀这样办，以 GregTech 自己给 OrePrefixes 标的 unifiable 为准
+// （packdata/gt-unifiable.ts，从它的 jar 里读出来的），不是我们列的。
+// 矿辞名 = 前缀 + 材料名，取最长的前缀。“Any”加大写开头的材料名（wireGt01AnyCopper、frameGtAnyIron）是 GregTech 的材料组，不是统一。
+export function isUnifiedOre(ore: string): boolean {
+  if (GT_SHADOWING_PREFIXES.has(ore)) return false
+  for (let i = ore.length - 1; i > 0; i--) {
+    if (!/[A-Z]/.test(ore[i]!)) continue
+    const prefix = ore.slice(0, i)
+    if (GT_SHADOWING_PREFIXES.has(prefix)) return false
+    if (GT_UNIFIABLE_PREFIXES.has(prefix)) return !/^Any[A-Z]/.test(ore.slice(i))
+  }
+  return false
+}
 
 /** 这个矿辞名是不是“材料件”的（同名下的东西 GregTech 当成同一样）。 */
 export const isUnifiedOre = (ore: string): boolean => UNIFIED_ORE.test(ore)
 
 /** 这个物品的“材料件”矿辞名（有的话）：同名下的别的物品和它可以互换。 */
 export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
-  return info?.ores?.find((o) => UNIFIED_ORE.test(o))
+  return info?.ores?.find(isUnifiedOre)
 }
 
 /** 和它可以互换的别的物品（同一个材料件矿辞名下的）。 */

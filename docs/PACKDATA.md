@@ -677,7 +677,7 @@ tools/make-packdata.py textures \
 
 **查用途**（库函数 `find_uses`，NEI 的 U：不在发给模型的工具清单里，程序里调，见 `docs/SCRIPTS.md` 的“库函数”）同样按页汇总、可筛可翻页。
 
-**同一种东西两个 id。** GregTech 把登记在同一个“材料件”矿辞名下的物品当成一种（`ingotDarkSteel` 下有 EnderIO 的和 GregTech 的两个玄钢锭；机器配方点名的、高炉产出的常常是 EnderIO 那个）。只对 `ingot`、`plate`、`dust`、`gem`、`stick`、`bolt`、`screw`、`ring`、`gear`、`foil`、`rotor`、`spring`、`round`、`wireFine`、`lens`、`nugget`、`block` 这些前缀的矿辞名这样办（`UNIFIED_ORE`）：查其中一个的做法时把做另一个的配方也算上并说明；机器配方里点名的那格标 `(or any 矿辞名)`；`process_items` 身上是哪种就放哪种。手工合成里点名某个 id 的格子不这样办。
+**同一种东西两个 id。** GregTech 把登记在同一个“材料件”矿辞名下的物品当成一种（`ingotDarkSteel` 下有 EnderIO 的和 GregTech 的两个玄钢锭；机器配方点名的、高炉产出的常常是 EnderIO 那个）。哪些矿辞名这样办，以 GregTech 自己为准：矿辞名 = 前缀 + 材料名（取最长的前缀），前缀在 `gregtech.api.enums.OrePrefixes` 里标了 `.unifiable()` 的才算（GT 5.09.54.277 里 309 个前缀有 162 个，除了 `ingot`、`plate`、`dust`、`gem`、`bolt`、`screw`、`gearGt`、`foil`、`rotor`，还有 `circuit`、`componentCircuit`、`itemCasing`、`cell`、`crushed`、`ore`、`wireGt01` 这些）。`gear`（别的 mod 的齿轮，如 `gearIron`）GregTech 不统一，`gearGt` 才是；材料名是 `Any` 加大写字母（`wireGt01AnyCopper`、`frameGtAnyIron`）的是 GregTech 的材料组，不是统一，不算。这份前缀表是生成的 `brain/src/packdata/gt-unifiable.ts`，换了 GregTech 版本就重新生成：`python tools/gt-unifiable-prefixes.py <gregtech-*.jar>`。判断在 `isUnifiedOre`。统一的物品：查其中一个的做法时把做另一个的配方也算上并说明；机器配方里点名的那格标 `(or any 矿辞名)`；`process_items` 身上是哪种就放哪种。手工合成里点名某个 id 的格子不这样办。
 
 **做法规划**（原来的 `brain/src/tools/planner.ts`）曾经拿这本配方册替模型把整棵树走完、挑好每一步；它已经不是给模型的工具了（原因见 `brain/README.md` 的“做一样东西”），代码和测试也删了。现在模型自己一层层查，要算总原料时用库函数 `total_materials`（只做乘法，路线由模型给）。
 
