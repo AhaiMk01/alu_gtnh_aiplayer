@@ -1,0 +1,164 @@
+// 机器配方里点名的物品，同一个矿辞名下的别的物品放进去行不行：以 GregTech 自己的“统一”（OrePrefixes 里标了 unifiable 的前缀）为准。
+// 入口是模型用的工具（find_recipes、find_uses、process_items）和 total_materials 靠的“这一格是哪样东西”；
+// 资料是一本自造的小配方册（只有这里用），游戏是按方法名应答的假服务器。
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, it } from 'node:test'
+import { BridgeApi } from '../src/bridge/api.ts'
+import { loadPackData } from '../src/packdata/index.ts'
+import type { RecipeSlot } from '../src/packdata/index.ts'
+import { ManualStore } from '../src/store/manuals.ts'
+import { MemoryStore } from '../src/store/memory.ts'
+import { useLocalNames } from '../src/tools/format.ts'
+import { ALL_TOOLS, runTool } from '../src/tools/index.ts'
+import type { ToolContext, ToolResult } from '../src/tools/index.ts'
+import { thingKeyOfSlot } from '../src/tools/material-tree.ts'
+import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
+import { tmpDir } from './helpers.ts'
+
+const NOW = 1_800_000_000_000
+const MACHINE = { x: 16, y: 64, z: -4 }
+const X = {
+  resistor: { id: 'gregtech:gt.metaitem.01', meta: 32716 },
+  smdResistor: { id: 'gregtech:gt.metaitem.03', meta: 32011 },
+  anyLvCircuit: { id: 'dreamcraft:CircuitLV', meta: 0 },
+  lvCircuit: { id: 'gregtech:gt.metaitem.03', meta: 32078 },
+  gtGear: { id: 'gregtech:gt.metaitem.02', meta: 31032 },
+  buildcraftGear: { id: 'BuildCraft|Core:ironGearItem', meta: 0 },
+  wire: { id: 'demo:wire', meta: 0 },
+  otherWire: { id: 'demo:otherwire', meta: 0 },
+  resistorBoard: { id: 'demo:board', meta: 1 },
+  circuitBoard: { id: 'demo:board', meta: 2 },
+  gearBox: { id: 'demo:board', meta: 3 },
+  buildcraftGearBox: { id: 'demo:board', meta: 5 },
+  wireBox: { id: 'demo:board', meta: 4 },
+  glue: { id: 'demo:glue', meta: 0 },
+}
+const ITEMS = [
+  { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
+  { ...X.smdResistor, name: '贴片电阻', en: 'SMD Resistor', ores: ['componentCircuitResistor'] },
+  { ...X.anyLvCircuit, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
+  { ...X.lvCircuit, name: '电子电路板', en: 'Electronic Circuit', ores: ['circuitBasic'] },
+  { ...X.gtGear, name: '铁齿轮', en: 'Iron Gear', ores: ['gearGtIron', 'gearIron'] },
+  { ...X.buildcraftGear, name: '铁齿轮（BC）', en: 'Iron Gear (BC)', ores: ['gearIron'] },
+  { ...X.wire, name: '线', en: 'Wire', ores: ['wireGt01AnyCopper'] },
+  { ...X.otherWire, name: '别的线', en: 'Other Wire', ores: ['wireGt01AnyCopper'] },
+  { ...X.resistorBoard, name: '电阻板', en: 'Resistor Board' },
+  { ...X.circuitBoard, name: '电路板', en: 'Circuit Board' },
+  { ...X.gearBox, name: '齿轮盒', en: 'Gear Box' },
+  { ...X.buildcraftGearBox, name: '齿轮盒（BC）', en: 'Gear Box (BC)' },
+  { ...X.wireBox, name: '线盒', en: 'Wire Box' },
+  { ...X.glue, name: '胶', en: 'Glue' },
+]
+const ASSEMBLER = 'gt.recipe.assembler'
+const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 6, read: 'gregtech' }]
+const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
+const RECIPES = [
+  { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.anyLvCircuit, 1)], out: [slot(X.circuitBoard, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.gtGear, 1)], out: [slot(X.gearBox, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.wire, 1)], out: [slot(X.wireBox, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.glue, 1)], out: [slot(X.resistor, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.buildcraftGear, 1)], out: [slot(X.buildcraftGearBox, 1)], eut: 16, ticks: 100 },
+]
+const RESISTOR_RECIPE = 0
+const CIRCUIT_RECIPE = 1
+const GEAR_RECIPE = 2
+const WIRE_RECIPE = 3
+const BUILDCRAFT_GEAR_RECIPE = 5
+
+function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = []) {
+  const tmp = tmpDir()
+  t.after(tmp.cleanup)
+  fs.mkdirSync(tmp.dir, { recursive: true })
+  fs.writeFileSync(path.join(tmp.dir, 'items.jsonl'), `${ITEMS.map((i) => JSON.stringify(i)).join('\n')}\n`)
+  fs.writeFileSync(path.join(tmp.dir, 'handlers.json'), JSON.stringify(HANDLERS))
+  fs.writeFileSync(path.join(tmp.dir, 'recipes.jsonl'), `${RECIPES.map((r) => JSON.stringify(r)).join('\n')}\n`)
+  const packdata = loadPackData(tmp.dir)
+  t.after(() => packdata.recipes?.close())
+  useLocalNames(packdata.items)
+  t.after(() => useLocalNames(undefined))
+  const game = new FakeGame()
+  const status = game.handlers['bot.status']!
+  game.handlers['bot.status'] = (p) => ({ ...(status(p) as object), inventory: inventory.map((i, s) => ({ slot: s, name: 'whatever the server calls it', ...i })) })
+  game.handlers['world.machines'] = () => ({ machines: [], total: 0 })
+  game.handlers['world.find'] = () => ({ matches: [], total: 0 })
+  const ctx: ToolContext = {
+    botName: 'Alu',
+    bridge: new BridgeApi(game),
+    memory: new MemoryStore(tmp.dir, () => 300),
+    manuals: new ManualStore(DEFAULT_MANUALS_DIR, `${tmp.dir}/manuals`),
+    packdata,
+    reminders: { add: (dueAt) => ({ id: 'r1', dueAt }) },
+    hooks: {},
+    now: () => NOW,
+  }
+  const run = (name: string, input: unknown = {}): Promise<ToolResult> => runTool(ALL_TOOLS, ctx, name, input, { maxResultChars: 6000 })
+  const fed = async (recipe: number, rounds = 1) => {
+    await run('process_items', { machine: MACHINE, recipe, rounds })
+    return (game.callsOf('task.start').at(-1)!.task as { inputs: unknown[] }).inputs
+  }
+  const recipeLine = async (target: { id: string; meta: number }, ref: number) => (await run('find_recipes', target)).content.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`#${ref}:`))
+  return { packdata, run, fed, recipeLine }
+}
+
+describe('机器配方里的材料件：GregTech 统一的才可以互换', () => {
+  it('配方点名普通电阻，贴片电阻在同一个矿辞名（componentCircuitResistor）下：配方里标出“或任何这个矿辞名”', async (t) => {
+    const s = setup(t)
+    assert.match((await s.recipeLine(X.resistorBoard, RESISTOR_RECIPE))!, /^#0: 2× 电阻 \[gregtech:gt\.metaitem\.01\/32716\] \(or any componentCircuitResistor\) → /)
+  })
+
+  it('查贴片电阻的做法、用途时，把普通电阻那边的也算上，并说明', async (t) => {
+    const s = setup(t)
+    assert.match((await s.run('find_recipes', X.smdResistor)).content, /Recipes that make 电阻 \[gregtech:gt\.metaitem\.01\/32716\] are included: under the ore name componentCircuitResistor it is the same thing/)
+    assert.match((await s.run('find_uses', X.smdResistor)).content, /^贴片电阻 \[gregtech:gt\.metaitem\.03\/32011\] is an ingredient of 1 recipe\(s\), in 1 way\(s\)[^\n]*\n- 组装机: 1 recipe\(s\), e\.g\. makes 电阻板/)
+  })
+
+  it('身上只有贴片电阻时，process_items 放贴片电阻', async (t) => {
+    const s = setup(t, [{ ...X.smdResistor, count: 4 }])
+    assert.deepEqual(await s.fed(RESISTOR_RECIPE, 2), [{ ...X.smdResistor, count: 4 }])
+  })
+
+  it('“任意LV电路板”这种占位物品（dreamcraft:CircuitLV，矿辞名 circuitBasic）：配方里标出“或任何这个矿辞名”', async (t) => {
+    const s = setup(t)
+    assert.match((await s.recipeLine(X.circuitBoard, CIRCUIT_RECIPE))!, /^#1: 1× 任意LV电路板 \[dreamcraft:CircuitLV\] \(or any circuitBasic\) → /)
+  })
+
+  it('身上只有真的 LV 电路板时，process_items 放真的', async (t) => {
+    const s = setup(t, [{ ...X.lvCircuit, count: 3 }])
+    assert.deepEqual(await s.fed(CIRCUIT_RECIPE, 3), [{ ...X.lvCircuit, count: 3 }])
+  })
+
+  it('GregTech 的齿轮（gearGt）统一，别的 mod 的铁齿轮（gearIron）不统一：配方点名别的 mod 的齿轮时，不标“或任何”，身上只有 GregTech 的齿轮也不放它', async (t) => {
+    const s = setup(t, [{ ...X.gtGear, count: 1 }])
+    assert.doesNotMatch((await s.recipeLine(X.buildcraftGearBox, BUILDCRAFT_GEAR_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(BUILDCRAFT_GEAR_RECIPE), [{ ...X.buildcraftGear, count: 1 }])
+  })
+
+  it('配方点名 GregTech 的齿轮时同样：身上只有别的 mod 的铁齿轮，不放它', async (t) => {
+    const s = setup(t, [{ ...X.buildcraftGear, count: 1 }])
+    assert.doesNotMatch((await s.recipeLine(X.gearBox, GEAR_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(GEAR_RECIPE), [{ ...X.gtGear, count: 1 }])
+  })
+
+  it('“任何铜”这类材料组（wireGt01AnyCopper）只是分组，不是统一：共用它的两种线不互换', async (t) => {
+    const s = setup(t, [{ ...X.otherWire, count: 1 }])
+    assert.doesNotMatch((await s.recipeLine(X.wireBox, WIRE_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(WIRE_RECIPE), [{ ...X.wire, count: 1 }])
+  })
+
+  it('total_materials 算“同一样东西”的键：占位电路板和真电路板合成一样（circuitBasic），别的 mod 的齿轮不并进 GregTech 的', (t) => {
+    const s = setup(t)
+    const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
+    const key = (p: { id: string; meta: number }) => thingKeyOfSlot(slotOf(p), s.packdata.items)
+    assert.equal(key(X.anyLvCircuit), 'ore:circuitBasic')
+    assert.equal(key(X.lvCircuit), 'ore:circuitBasic')
+    assert.equal(key(X.resistor), 'ore:componentCircuitResistor')
+    assert.equal(key(X.smdResistor), 'ore:componentCircuitResistor')
+    assert.equal(key(X.gtGear), 'ore:gearGtIron')
+    assert.equal(key(X.buildcraftGear), 'BuildCraft|Core:ironGearItem/0')
+    assert.equal(key(X.wire), 'demo:wire/0')
+  })
+})
