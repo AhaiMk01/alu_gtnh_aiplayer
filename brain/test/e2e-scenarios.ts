@@ -2002,11 +2002,11 @@ it('端到端：主人让它用旁边的熔炉（身体不认识的机器）烧�
   // find_machines：身体那边一台都没有，照配方册认出了这个熔炉
   const found = seen.find((x) => /other machine\(s\)/.test(x))!
   assert.match(found, new RegExp(`\\n- \\(${FURNACE.x},${FURNACE.y},${FURNACE.z}\\) "熔炉": runs "烧制" recipes$`))
-  // 两次 process：给身体的就是机器的位置和照配方算出来的原料，没有编程电路
+  // 两次 process：给身体的就是机器的位置、照配方算出来的原料和轮数，没有编程电路
   const tasks = bridge.requestsOf('task.start').map((p) => p.task)
   assert.deepEqual(tasks, [
-    { type: 'process', machine: FURNACE, inputs: [stack(P.steelDust, 2)], expect: [stack(P.steelIngot, 2)] },
-    { type: 'process', machine: FURNACE, inputs: [stack(P.steelDust, 2)], expect: [stack(P.steelIngot, 2)] },
+    { type: 'process', machine: FURNACE, inputs: [stack(P.steelDust, 2)], expect: [stack(P.steelIngot, 2)], rounds: 2 },
+    { type: 'process', machine: FURNACE, inputs: [stack(P.steelDust, 2)], expect: [stack(P.steelIngot, 2)], rounds: 2 },
   ])
   assert.deepEqual([...alu.recent].reverse().map((task) => [task.type, task.state]), [['process', 'failed'], ['process', 'done']])
   // 第一次失败时它被告知的原因，是身体对“不认识的机器”的说法：里面什么都没变
