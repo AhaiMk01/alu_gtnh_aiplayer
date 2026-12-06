@@ -247,7 +247,7 @@ describe('find_recipes：查做法', () => {
     )
     // 照这条配方用它：和别的机器一样，给机器的位置和配方编号（没有编程电路）
     await s.run('process_items', { machine: { x: 14, y: 64, z: -4 }, recipe: 24, rounds: 4 })
-    assert.deepEqual(s.lastTask(), { type: 'process', machine: { x: 14, y: 64, z: -4 }, inputs: [{ id: 'gregtech:gt.metaitem.01', meta: 2032, count: 4 }], expect: [{ id: 'minecraft:iron_ingot', meta: 0, count: 4 }] })
+    assert.deepEqual(s.lastTask(), { type: 'process', machine: { x: 14, y: 64, z: -4 }, inputs: [{ id: 'gregtech:gt.metaitem.01', meta: 2032, count: 4 }], expect: [{ id: 'minecraft:iron_ingot', meta: 0, count: 4 }], rounds: 4 })
     s.game.handlers['world.containers'] = () => ({ containers: [], total: 0, offset: 0 })
     // 要工具的配方照实说要工具
     assert.equal((await s.run('find_recipes', { id: 'adventurebackpack:backpackComponent', meta: 6 })).content.split('\n')[1], '1. 有序合成 — 1 recipe(s); needs a crafting table: none within 88 blocks; uses hand tools (may wear out or be consumed)')
@@ -467,6 +467,7 @@ describe('process_items：照配方册里的配方用机器加工', () => {
       circuit: 11,
       expect: [{ id: 'EnderIO:itemAlloy', meta: 6, count: 3 }],
       wait: 600,
+      rounds: 3,
     })
     // 模具这类不消耗的只放 1 个，不乘轮数，并告诉身体它留在机器里（放下就走的那一批做完时，原料格里剩着它不算没做完）
     assert.doesNotMatch((await s.run('process_items', { machine: { x: 1, y: 64, z: 1 }, recipe: 4, rounds: 5 })).content, /also needs/)
@@ -507,9 +508,22 @@ describe('process_items：照配方册里的配方用机器加工', () => {
       expect: [{ id: 'gregtech:gt.metaitem.01', meta: 17305, count: 1 }],
       leave: true,
     })
-    // 不带 leave：和以前一样，这两项都没有
+    // 不带 leave：没有 leave 和 recipe 这两项，几轮另有 rounds（任务自己等这几轮做完，进度才有分母）
     await s.run('process_items', { machine: { x: 16, y: 64, z: -4 }, recipe: 0, rounds: 5 })
-    assert.deepEqual(Object.keys(s.lastTask()).sort(), ['circuit', 'expect', 'inputs', 'machine', 'type'])
+    assert.deepEqual(Object.keys(s.lastTask()).sort(), ['circuit', 'expect', 'inputs', 'machine', 'rounds', 'type'])
+    assert.equal(s.lastTask().rounds, 5)
+  })
+
+  it('rounds 只在大脑知道任务自己要等几轮时才发：没给 rounds 当 1 轮；自己写 inputs、放下就走、不用配方都不发', async (t) => {
+    const s = setup(t)
+    await s.run('process_items', { machine: { x: 16, y: 64, z: -4 }, recipe: 0 })
+    assert.equal(s.lastTask().rounds, 1)
+    await s.run('process_items', { machine: { x: 16, y: 64, z: -4 }, recipe: 0, rounds: 5, inputs: [{ id: 'gregtech:gt.metaitem.01', meta: 11305, count: 7 }] })
+    assert.equal('rounds' in s.lastTask(), false)
+    await s.run('process_items', { machine: { x: 16, y: 64, z: -4 }, recipe: 0, rounds: 5, leave: true })
+    assert.equal('rounds' in s.lastTask(), false)
+    await s.run('process_items', { machine: { x: 16, y: 64, z: -4 }, inputs: [{ id: 'gregtech:gt.metaitem.01', meta: 11305, count: 7 }], rounds: 5 })
+    assert.equal('rounds' in s.lastTask(), false)
   })
 
   it('配方点名的那个 id 身上没有、同一种东西的另一个 id 有：放身上有的那种', async (t) => {
