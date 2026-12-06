@@ -501,7 +501,7 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   const drawers = c.kind === 'drawers' || c.kind === 'drawer_controller'
   // ME 终端（Applied Energistics）：电缆某个面上的一个部件，列的是它那个网络里存着的东西，没有格子
   const terminal = c.kind === 'me_terminal'
-  const kind = c.kind === 'drawers' ? ' [drawers]' : c.kind === 'drawer_controller' ? ' [drawer controller]' : c.kind === 'deep_storage' ? ' [barrel]' : terminal ? ` [ME terminal${c.side ? ` on the ${c.side} face` : ''}]` : c.kind ? ` [${c.kind}]` : ''
+  const kind = c.kind === 'drawers' ? ' [drawers]' : c.kind === 'drawer_controller' ? ' [drawer controller]' : terminal ? ` [ME terminal${c.side ? ` on the ${c.side} face` : ''}]` : c.kind ? ` [${c.kind}]` : ''
   // GregTech 的机器：原料格、产物格分开数（整个物品栏的大小还算上了玩家不放东西的格子，说明不了能放几样料）
   const ms = c.machineSlots
   const machineSlotText =
@@ -517,8 +517,6 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   const notes: string[] = []
   // 抽屉管理器自己不装东西：它管的东西用 list_drawers 看
   if (c.kind === 'drawer_controller') notes.push(`manages ${c.drawers ?? '?'} drawer block(s); the library function list_drawers lists what they hold, given this position`)
-  // 桶：只装一种东西，数量是真实存量（它的格子只露出输出格那一组）
-  if (c.kind === 'deep_storage') notes.push(`holds one kind of item in bulk; real count${typeof c.capacity === 'number' ? `, room for ${c.capacity} in all` : ''}`)
   if (c.controller) notes.push(`managed by the drawer controller at ${formatPos(c.controller)}`)
   if (terminal && c.online !== false && !c.sameNetworkAs) notes.push(`what its ME network stores${typeof c.kinds === 'number' ? `, ${c.kinds} kind(s)` : ''}; real counts`)
   if (ms !== undefined && typeof ms.circuit === 'number') notes.push(ms.circuit > 0 ? `programmed circuit ${ms.circuit} set (a setting of its own, not in a slot)` : 'no programmed circuit set')
@@ -541,7 +539,7 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   return `${head}${note}: ${merged.length === 0 && hidden === 0 ? 'empty' : `${listed}${hidden > 0 ? `${listed ? ', ' : ''}… and ${hidden} more kinds` : ''}`}${covers}`
 }
 
-const SEEN_KINDS: Record<string, string> = { container: 'container', drawers: 'drawers', deep_storage: 'barrel', drawer_controller: 'drawer controller', machine: 'machine', me_terminal: 'ME terminal' }
+const SEEN_KINDS: Record<string, string> = { container: 'container', drawers: 'drawers', drawer_controller: 'drawer controller', machine: 'machine', me_terminal: 'ME terminal' }
 
 /** 一个玩家站在哪、朝哪看、准星指着什么、面前有哪些容器（world.player）。给模型看的英文。 */
 export function formatPlayerView(name: string, view: PlayerView): string {
@@ -1339,7 +1337,7 @@ export function formatStock(res: StockResult, radius: number, from: { of: string
         continue
       }
       // 在 ME 网络里：从那个终端取，container 就是终端的位置
-      const kind = p.kind === 'me_terminal' ? ' [ME network, through this terminal]' : p.kind === 'deep_storage' ? ' [barrel]' : p.kind ? ` [${p.kind}]` : ''
+      const kind = p.kind === 'me_terminal' ? ' [ME network, through this terminal]' : p.kind ? ` [${p.kind}]` : ''
       lines.push(`  - ${formatPos(p)} ${nameOf({ name: p.container }) ?? 'container'}${kind}: ${p.count}${exact ? ` (${exact})` : ''}`)
     }
     if (count(it.morePlaces) > 0) lines.push(`  - … and ${it.morePlaces} more place(s) holding less`)

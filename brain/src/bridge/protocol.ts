@@ -350,12 +350,9 @@ export interface ContainerInfo {
    * 没有：普通容器。"drawers"：抽屉（Storage Drawers），items 的 count 是抽屉里真实的数量，slots 是抽屉格数。
    * "drawer_controller"：抽屉管理器，自己不装东西，drawers 是它管着几个抽屉方块。"machine"：GregTech 机器。
    * "me_terminal"：ME 网络（Applied Energistics）的一个终端，items 是它那个网络里存着的东西（真实数量），没有 slots。
-   * "deep_storage"：桶一类只装一种东西的大容量存储（JABBA 更好的桶等），items 的 count 是真实存量，capacity 是一共能装多少。
    */
-  kind?: 'drawers' | 'drawer_controller' | 'machine' | 'me_terminal' | 'deep_storage' | (string & {})
+  kind?: 'drawers' | 'drawer_controller' | 'machine' | 'me_terminal' | (string & {})
   drawers?: number
-  /** deep_storage：一共能装多少个。 */
-  capacity?: number
   /** ME 终端：它在这个方块的哪个面上（down/up/north/south/west/east）。 */
   side?: string
   /** ME 终端：false 是黑的（没电、没频道），这时 items 是空的，不代表网络里没东西。 */
@@ -685,7 +682,7 @@ export interface StockPlace {
    * "cover"：东西在这个方块某个面的覆盖板里（cover 是覆盖板的名字，side 是哪个面），不在它自己的格子里。
    * "me_terminal"：东西在 ME 网络里，从这个位置的终端取（side 是终端在哪个面，network 是哪个网络）。
    */
-  kind?: 'drawers' | 'deep_storage' | 'cover' | 'me_terminal' | (string & {})
+  kind?: 'drawers' | 'cover' | 'me_terminal' | (string & {})
   cover?: string
   side?: string
   network?: string

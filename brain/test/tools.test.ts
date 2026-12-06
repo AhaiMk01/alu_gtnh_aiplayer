@@ -393,19 +393,6 @@ describe('观察', () => {
     assert.match(around.content, /^- \(-45,99,-83\) Oak Drawers 1x2 \[StorageDrawers:fullDrawers2\] \[drawers\] .*12800× minecraft:cobblestone/m)
   })
 
-  it('JABBA 桶在 list_containers 里标成 [barrel]，数量是桶里的真实存量，不是输出格那一组', async (t) => {
-    // 反馈 f2：桶里有 914 个钢锭，只报了输出格的 64 个
-    const s = setup(t)
-    s.game.handlers['world.containers'] = () => ({
-      containers: [
-        { x: 176, y: 58, z: 406, id: 'JABBA:barrel', name: '更好的桶', kind: 'deep_storage', capacity: 4096, slots: 1, usedSlots: 1, items: [{ id: 'gregtech:gt.metaitem.01', meta: 11305, count: 914, name: 'Steel Ingot' }] },
-      ],
-      total: 1,
-    })
-    const listed = (await s.run('list_containers')).content.split('\n')
-    assert.equal(listed[1], '- (176,58,406) 更好的桶 [JABBA:barrel] [barrel] 1/1 slots used (holds one kind of item in bulk; real count, room for 4096 in all): 914× gregtech:gt.metaitem.01/11305 "Steel Ingot"')
-  })
-
   it('模型看到的工具说明里写明：存取、搬运、补给和卸货的位置都可以是抽屉', () => {
     // 用户实测时模型说“抽屉不一定能识别成容器”，根本没去试；它只能从这些说明里知道行不行
     const tool = (name: string) => programTools(ALL_TOOLS).find((x) => x.name === name)!
