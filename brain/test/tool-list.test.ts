@@ -131,7 +131,7 @@ describe('模型拿到的工具清单', () => {
       ['start_routine', { code: `await tool('go_to', { x: 1, y: 64, z: 1 })` }],
       ['click_slot', { slot: 0 }],
       ['publish_draft', { name: 'hut' }],
-      ['cancel_task', {}],
+      ['cancel_task', { all: true }],
       ['haul_items', haul],
       ['set_home', { name: 'base' }],
     ]

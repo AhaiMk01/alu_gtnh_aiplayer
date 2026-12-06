@@ -565,17 +565,24 @@ export const useItem: Tool = {
 
 // ── 任务管理 ──
 
+type TaskList = Awaited<ReturnType<ToolContext['bridge']['taskList']>>
+
+function runningAndQueued(list: TaskList): string[] {
+  const lines: string[] = []
+  lines.push(`Running: ${list.active ? formatTask(list.active, { params: true }) : 'nothing'}`)
+  const queued = list.queue ?? []
+  lines.push(queued.length > 0 ? `Queue (${queued.length}):` : 'Queue: empty')
+  for (const t of queued.slice(0, 20)) lines.push(`- ${formatTask(t, { params: true })}`)
+  return lines
+}
+
 export const taskStatus: Tool = {
   name: 'task_status',
   description: 'Your running task with its progress, the queue, and the tasks that ended recently with their results or errors.',
   inputSchema: obj({}),
   async run(ctx) {
     const list = await ctx.bridge.taskList(ctx.botName)
-    const lines: string[] = []
-    lines.push(`Running: ${list.active ? formatTask(list.active, { params: true }) : 'nothing'}`)
-    const queued = list.queue ?? []
-    lines.push(queued.length > 0 ? `Queue (${queued.length}):` : 'Queue: empty')
-    for (const t of queued.slice(0, 20)) lines.push(`- ${formatTask(t, { params: true })}`)
+    const lines = runningAndQueued(list)
     const recent = list.recent ?? []
     if (recent.length > 0) {
       lines.push('Recently ended (newest first):')
@@ -588,9 +595,18 @@ export const taskStatus: Tool = {
 
 export const cancelTask: Tool = {
   name: 'cancel_task',
-  description: 'Cancel one task by id, or (without id) the running task and the whole queue.',
-  inputSchema: obj({ id: str('Task id, e.g. "t42". Omit to cancel everything.') }),
-  async run(ctx, i: { id?: string }) {
+  description: 'Cancel one task (id) or everything: the running task and the queue (all: true). Needs one of the two.',
+  inputSchema: obj({
+    id: str('Task id, e.g. "t42".'),
+    all: bool('true: cancel everything.'),
+  }),
+  async run(ctx, i: { id?: string; all?: boolean }) {
+    const everything = i.all === true
+    if (everything === (i.id !== undefined)) {
+      const list = await ctx.bridge.taskList(ctx.botName)
+      const why = everything ? 'Give either id or all: true, not both.' : 'cancel_task needs the id of the one task to cancel, or all: true to cancel everything.'
+      return fail([`${why} Nothing was canceled.`, ...runningAndQueued(list)].join('\n'))
+    }
     let ids: readonly string[] = []
     let n = 0
     ctx.hooks.cancelStart?.()

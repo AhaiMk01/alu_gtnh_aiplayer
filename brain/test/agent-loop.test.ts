@@ -792,7 +792,7 @@ describe('agent 的一轮决策', () => {
       h.agent.handleEvent(taskEnded('t5', 'canceled'))
       return { canceled: 1, ids: ['t5'] }
     }
-    h.llm.enqueue(reply('', [{ name: 'cancel_task' }]), reply(''))
+    h.llm.enqueue(reply('', [{ name: 'cancel_task', input: { all: true } }]), reply(''))
     h.agent.handleEvent(told('把手上的任务取消'))
     await h.agent.whenIdle()
     assert.equal(h.llm.requests.length, 2)

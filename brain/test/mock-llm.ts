@@ -493,7 +493,7 @@ export const demoResponder: Responder = (req) => {
     }
   }
   if (/跟/.test(todo)) return { toolCalls: [{ name: 'follow_player', input: { player: 'Steve' } }] }
-  if (/停/.test(todo)) return { toolCalls: [{ name: 'cancel_task', input: {} }] }
+  if (/停/.test(todo)) return { toolCalls: [{ name: 'cancel_task', input: { all: true } }] }
   if (/看看|周围/.test(todo)) return { toolCalls: [{ name: 'look_around', input: {} }] }
   return { text: '我是模拟模型，只认得“平”“跟”“停”“看看”这几个字。' }
 }

@@ -195,7 +195,7 @@ interface ProviderConfig {
 | `set_home(name)` `list_homes()` | `bot.command`（指令字符串集中定义在一个常量文件里，方便以后按服务器实际情况改） |
 | `flatten_area` `clear_area` `fill_area` `dig_blocks` `place_blocks` | 同名任务 |
 | `deposit_items` `withdraw_items` `haul_items` `collect_items` | 同名任务 |
-| `task_status()` `cancel_task(id?)` | `task.list` / `task.cancel` |
+| `task_status()` `cancel_task(id)` / `cancel_task(all:true)` | `task.list` / `task.cancel` |
 | `remember(key, text, always)` `recall(key? \| query?)` `forget(key)` | 记忆（`always`：常驻还是按需；`recall` 读全文、按词找） |
 | `set_reminder(minutes, note)` | 到点产生一个提醒事件，落盘，进程重启不丢 |
 

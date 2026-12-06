@@ -841,7 +841,7 @@ async function main(): Promise<number> {
       await idle()
       mark = events.length
       script(
-        { toolCalls: [{ name: 'cancel_task', input: {} }] },
+        { toolCalls: [{ name: 'cancel_task', input: { all: true } }] },
         (text) => {
           assert.match(text, /Canceled 1 task\(s\): t\w+\./, `cancel_task 的结果：${text.slice(0, 200)}`)
           return { text: '不跟了。' }
