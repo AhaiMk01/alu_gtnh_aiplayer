@@ -1230,6 +1230,47 @@ describe('一轮到了步数上限：再给一步收尾', () => {
     assert.deepEqual(h.game.said, [])
   })
 
+  it('干活线什么都没在做，却一步接一步只汇报、看状态（2026-12-06 opencode 第 1538 轮：连着 32 步 report“idle”）：第 3 步之后给它一步收尾，它写的话照常送给对话线', async (t) => {
+    const h = makeAgent()
+    t.after(h.cleanup)
+    h.llm.enqueue(
+      reply('原地待命', [{ name: 'report', input: { text: '原地待命，等主人终装结果' } }]),
+      reply('', [{ name: 'get_status' }]),
+      reply('Idle standby', [{ name: 'report', input: { text: 'idle standby' } }]),
+      reply('待命，等主人终装结果。', [{ id: 'c_again', name: 'report', input: { text: 'idle' } }]),
+    )
+    h.agent.handleEvent(told('原地等主人终装结果'))
+    await h.agent.whenIdle()
+
+    assert.equal(h.llm.requests.length, 4)
+    assert.ok(
+      h.llm.lastUserText(3).endsWith('[系统] 你身上没有在做的事（没有你开的任务，也没有例程在跑），最近 3 步只是汇报或看状态。再给你一步收尾：这一步调不了工具（调了也不会执行），写的字和一轮结束时留下的话一样，送给对话线。有新的事会再叫醒你。'),
+      h.llm.lastUserText(3),
+    )
+    const turn = h.history.get().turns[0]!
+    assertToolPairs(turn.messages)
+    assert.deepEqual(resultIn(turn.messages, 'c_again'), { isError: true, content: 'Not executed: you had nothing running and the last steps only reported or looked at your status, so this step was the closing one and no tools run in it. The turn ended after that step.' })
+    assert.equal(sentToTalk(h).at(-1), '待命，等主人终装结果。')
+    assert.deepEqual(relays(h).filter((e) => e.relay?.type === 'trouble'), [])
+  })
+
+  it('干活线开的任务还在跑时查几次状态，不算空转：这一轮照常走下去', async (t) => {
+    const h = makeAgent()
+    t.after(h.cleanup)
+    h.llm.enqueue(
+      reply('', [{ name: 'flatten_area', input: { x1: 0, z1: 0, x2: 7, z2: 7, y: 64 } }]),
+      reply('', [{ name: 'task_status' }]),
+      reply('', [{ name: 'get_status' }]),
+      reply('', [{ name: 'task_status' }]),
+      reply('', [{ name: 'get_status' }]),
+      reply('平地开了，等它做完。'),
+    )
+    h.agent.handleEvent(told('把这块地平一下'))
+    await h.agent.whenIdle()
+    assert.equal(h.llm.requests.length, 6)
+    assert.equal(h.llm.requests.some((_, n) => h.llm.lastUserText(n).includes('最近 3 步只是汇报或看状态')), false)
+  })
+
   it('到了上限时今天的模型用量也到了上限：不再调模型收尾，照实写没有收尾；对话线拿到的是它这一轮最后写的话', async (t) => {
     const h = makeAgent({ settings: { maxSteps: 2, dailyTokenLimit: 10_000 } })
     t.after(h.cleanup)
