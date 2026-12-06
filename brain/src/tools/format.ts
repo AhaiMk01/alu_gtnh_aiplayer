@@ -1798,7 +1798,7 @@ function makingText(making: unknown, params: Record<string, unknown> | undefined
   let text = `; when it started it set out to make ${list.map((o) => kindText(o.count, o)).join(', ')}`
   const expect = Array.isArray(params?.expect) ? (params.expect as unknown[]).filter(isRecord) : []
   if (expect.length > 0) {
-    const same = (e: Record<string, unknown>, m: Record<string, unknown>): boolean => e.id === m.id && (typeof e.meta !== 'number' || e.meta === m.meta)
+    const same = (e: Record<string, unknown>, m: Record<string, unknown>): boolean => e.id === m.id && (typeof e.meta !== 'number' || e.meta === m.meta || e.meta === m.rawDamage)
     if (!expect.some((e) => list.some((m) => same(e, m)))) {
       text += `: NOT what this batch was for (${kindList(expect).map((o) => kindText(o.count, o)).join(', ')}). Something else was in the machine (a pipe or cover feeding it), or it ran with the circuit it had`
     }

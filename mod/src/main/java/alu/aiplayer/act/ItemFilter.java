@@ -32,7 +32,17 @@ public final class ItemFilter {
     }
 
     public boolean matches(ItemStack stack) {
-        return stack != null && stack.getItem() == item && (meta < 0 || Names.meta(stack) == meta);
+        if (stack == null || stack.getItem() != item) return false;
+        if (meta < 0 || Names.meta(stack) == meta) return true;
+        // A damageable item still reports meta 0, but a recipe may name its exact damage: a fresh IC2 reactor vent is damage 1.
+        return stack.isItemStackDamageable() && stack.getItemDamage() == meta;
+    }
+
+    /** The same test on an item as the bridge describes it ({@link Names#describe}). */
+    public boolean matches(JsonObject described) {
+        if (!id.equals(J.str(described, "id", ""))) return false;
+        if (meta < 0 || meta == J.i(described, "meta", 0)) return true;
+        return described.has("rawDamage") && meta == J.i(described, "rawDamage", -1);
     }
 
     /** The id, with ":meta" when only one meta matches: how messages name what is wanted. */

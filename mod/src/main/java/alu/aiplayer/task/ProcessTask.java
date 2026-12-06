@@ -446,7 +446,7 @@ public final class ProcessTask extends Task {
             JsonArray items = new JsonArray();
             for (Map.Entry<String, JsonObject> e : alu.aiplayer.world.WorldQueries.holds(w, t)
                 .entrySet()) {
-                if (plain ? isInput(e.getKey()) : !kinds.contains(e.getKey())) continue;
+                if (plain ? isInput(e.getValue()) : !kinds.contains(e.getKey())) continue;
                 JsonObject had = was.get(e.getKey());
                 int more = e.getValue()
                     .get("count")
@@ -475,8 +475,8 @@ public final class ProcessTask extends Task {
         return out;
     }
 
-    private boolean isInput(String key) {
-        for (ItemFilter f : inputs) if (f.meta < 0 ? key.startsWith(f.id + "@") : key.equals(f.id + "@" + f.meta)) return true;
+    private boolean isInput(JsonObject item) {
+        for (ItemFilter f : inputs) if (f.matches(item)) return true;
         return false;
     }
 
@@ -751,7 +751,7 @@ public final class ProcessTask extends Task {
         } else idle++;
         watchRounds(te);
         boolean matchesCurrent = expect.isEmpty() || making == null || making.size() == 0;
-        if (making != null) for (com.google.gson.JsonElement e : making) if (isExpected(Kinds.key(e.getAsJsonObject()))) matchesCurrent = true;
+        if (making != null) for (com.google.gson.JsonElement e : making) if (isExpected(e.getAsJsonObject())) matchesCurrent = true;
         if (!matchesCurrent) {
             if (trip != null) trip.stop();
             fail("invalid", "the existing machine recipe does not make the expected items; no inputs or circuit were changed; observed: " + kindsText(making));
@@ -794,7 +794,7 @@ public final class ProcessTask extends Task {
             return;
         }
         boolean available = false;
-        for (com.google.gson.JsonElement e : outputContents()) if (isExpected(Kinds.key(e.getAsJsonObject()))) available = true;
+        for (com.google.gson.JsonElement e : outputContents()) if (isExpected(e.getAsJsonObject())) available = true;
         if (!expect.isEmpty() && !unloadAt.isEmpty() && (available || observationStopped)) {
             unloadIndex = 0;
             collectObserved();
@@ -853,19 +853,19 @@ public final class ProcessTask extends Task {
     private JsonArray otherRecipe() {
         if (plain || expect.isEmpty()) return null;
         Kinds seen = new Kinds();
-        for (String k : made.keys()) if (isExpected(k)) return null;
+        for (com.google.gson.JsonElement e : made.toJson()) if (isExpected(e.getAsJsonObject())) return null;
         for (com.google.gson.JsonElement e : made.toJson()) seen.add(e.getAsJsonObject());
         if (making != null) for (com.google.gson.JsonElement e : making) {
             JsonObject o = e.getAsJsonObject();
-            if (isExpected(Kinds.key(o))) return null;
+            if (isExpected(o)) return null;
             if (!seen.keys()
                 .contains(Kinds.key(o))) seen.add(o);
         }
         return seen.isEmpty() ? null : seen.toJson();
     }
 
-    private boolean isExpected(String key) {
-        for (ItemFilter f : expect) if (f.meta < 0 ? key.startsWith(f.id + "@") : key.equals(f.id + "@" + f.meta)) return true;
+    private boolean isExpected(JsonObject item) {
+        for (ItemFilter f : expect) if (f.matches(item)) return true;
         return false;
     }
 
@@ -961,7 +961,7 @@ public final class ProcessTask extends Task {
             int got = 0;
             for (com.google.gson.JsonElement e : received) {
                 JsonObject item = e.getAsJsonObject();
-                if (f.id.equals(J.str(item, "id", "")) && (f.meta < 0 || f.meta == J.i(item, "meta", 0))) got += J.i(item, "count", 0);
+                if (f.matches(item)) got += J.i(item, "count", 0);
             }
             int want = f.count <= 0 ? 64 : f.count - got;
             if (want > 0) out.add(new ItemFilter(f.id, f.meta, want));
