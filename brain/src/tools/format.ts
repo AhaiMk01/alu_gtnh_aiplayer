@@ -316,9 +316,7 @@ export function formatTask(task: TaskInfo, opts: { params?: boolean } = {}): str
   let s = `${task.id} ${task.type} [${task.state}]`
   const p = task.progress
   if (p && (task.state === 'running' || task.state === 'queued')) {
-    const roundsOnly = task.type === 'process' && !(typeof p.total === 'number' && p.total > 0)
-    if (typeof p.done === 'number' && roundsOnly) s += ` ${p.done} round(s) done`
-    else if (typeof p.done === 'number' && typeof p.total === 'number') s += ` ${p.done}/${p.total}`
+    if (typeof p.done === 'number') s += typeof p.total === 'number' && p.total > 0 ? ` ${p.done}/${p.total}` : ` ${p.done}${task.type === 'process' ? ' round(s)' : ''} done`
     if (p.phase) s += ` ${p.phase}`
     if (p.note) s += ` (${p.note})`
   }
