@@ -16,6 +16,8 @@ const SLOTS_SHOWN = 80
 /** 文字里最多列这么多个控件（data 里是全的；身体自己最多给 200 个）。 */
 const CONTROLS_SHOWN = 80
 
+const NUMBER_TEXT = /^(-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?|NaN|-?Infinity)$/i
+
 /** 一个控件现在的样子：种类、当前值，只是显示用的标明。名字是界面自己起的，原样给。 */
 function controlLine(c: ScreenControl): string {
   const shown = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : compactJson(v, 120))
@@ -34,8 +36,14 @@ function controlLine(c: ScreenControl): string {
     }
     case 'choice':
       return `- ${c.key} [choice${fixed}]: ${shown(c.value)}${c.options && c.options.length > 0 ? ` of ${c.options.join(', ')}` : ''}`
-    case 'number':
     case 'text':
+      // 只显示用的文字常常是界面把一个数转成的字（GregTech 这一轮做了几成：0.11333333333333333，空着时 0/0 是 NaN）
+      if (c.readOnly === true && typeof c.value === 'string' && NUMBER_TEXT.test(c.value.trim())) {
+        const n = Number(c.value)
+        return `- ${c.key} [number${fixed}]: ${Number.isFinite(n) ? String(Number(n.toFixed(3))) : 'no value now'}`
+      }
+      return `- ${c.key} [${c.kind}${fixed}]: ${shown(c.value)}`
+    case 'number':
       return `- ${c.key} [${c.kind}${fixed}]: ${shown(c.value)}`
     case 'button':
       return `- ${c.key} [button]${c.label ? `: "${c.label}"` : ''}`
@@ -49,7 +57,10 @@ function controlLine(c: ScreenControl): string {
 }
 
 /** 界面上格子以外的东西，按它们所在的面板分开列。 */
-function controlLines(controls: readonly ScreenControl[]): string[] {
+function controlLines(all: readonly ScreenControl[]): string[] {
+  // GregTech 的电路格旁边那个只读的 ghostCircuitIndex 总是电路号减一：电路控件已经写着号，再列它只会让模型以为有两个设置
+  const shadow = (c: ScreenControl) => c.readOnly === true && c.key.split(':')[0] === 'ghostCircuitIndex' && all.some((o) => o.kind === 'circuit' && o.panel === c.panel)
+  const controls = all.filter((c) => !shadow(c))
   const lines: string[] = [`Its controls besides slots (${controls.length}; the names are the screen's own, use_control works them):`]
   let panel: string | undefined
   for (const c of controls.slice(0, CONTROLS_SHOWN)) {
