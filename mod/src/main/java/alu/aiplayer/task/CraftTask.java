@@ -66,6 +66,8 @@ public final class CraftTask extends Task {
     private int cell;
     private int completedRounds;
     private int made;
+    /** What the last round really gave, which can be a charge state other than the named one. */
+    private ItemStack lastMade;
     private String failCode, failMessage;
     private JsonObject failDetail;
 
@@ -408,7 +410,8 @@ public final class CraftTask extends Task {
         Slot result = grid.getSlot(resultSlot);
         ItemStack out = result.getStack();
         if (expected == null && out != null) expected = out.copy();
-        if (out == null || out.getItem() != expected.getItem() || Names.meta(out) != Names.meta(expected)) {
+        if (out == null || out.getItem() != expected.getItem()
+            || Names.meta(out) != Names.meta(expected) && !namedRecipeOnGrid(p)) {
             failCode = "invalid";
             failMessage = "laid out as the recipe says, the grid gives "
                 + (out == null ? "nothing" : Names.displayName(out))
@@ -432,9 +435,22 @@ public final class CraftTask extends Task {
             return;
         }
         made += taken.stackSize;
+        lastMade = taken.copy();
         completedRounds++;
         progressDone = completedRounds;
         stowCursor(p);
+    }
+
+    /**
+     * Whether a recipe listed under the named output is the one on the grid. Its result can still differ by
+     * the inputs' state: a GT electric tool made from an empty battery is the "(Empty)" tool, damage 121 for 120.
+     */
+    private boolean namedRecipeOnGrid(EntityPlayerMP p) {
+        InventoryCrafting matrix = (InventoryCrafting) grid.getSlot(gridSlots[0]).inventory;
+        RecipeBook.Entry entry = itemId == null ? null : RecipeBook.get().entry(itemId, meta);
+        if (entry == null) return false;
+        for (IRecipe r : entry.crafting) if (r.matches(matrix, p.worldObj)) return true;
+        return false;
     }
 
     private static boolean canStow(EntityPlayerMP p, ItemStack out) {
@@ -484,11 +500,12 @@ public final class CraftTask extends Task {
         o.addProperty("crafted", Math.max(0, made));
         o.addProperty("rounds", completedRounds);
         o.addProperty("requestedRounds", crafts);
-        if (expected != null) {
+        ItemStack shown = lastMade != null ? lastMade : expected;
+        if (shown != null) {
             JsonObject item = new JsonObject();
-            item.addProperty("id", Names.itemId(expected.getItem()));
-            item.addProperty("meta", Names.meta(expected));
-            item.addProperty("name", Names.displayName(expected));
+            item.addProperty("id", Names.itemId(shown.getItem()));
+            item.addProperty("meta", Names.meta(shown));
+            item.addProperty("name", Names.displayName(shown));
             o.add("item", item);
         }
         if (bot != null && bot.online()) o.addProperty("freeSlots", Inventories.freeSlots(bot.player()));
