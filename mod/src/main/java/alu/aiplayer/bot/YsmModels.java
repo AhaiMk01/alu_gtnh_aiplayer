@@ -7,6 +7,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -30,6 +34,8 @@ public final class YsmModels {
     private static final String MOD = "ysmu";
     private static final String PKG = "com.fox.ysmu.";
     private static final String PNG = ".png";
+    private static final String ENCODED = "_name_";
+    private static final int FILL_SECONDS = 60;
 
     private YsmModels() {}
 
@@ -37,11 +43,15 @@ public final class YsmModels {
         return Loader.isModLoaded(MOD);
     }
 
-    /** What the server has loaded: model name to its texture names, without the ".png". */
+    /**
+     * What the server has loaded: model name to its texture names, without the ".png". A name is the model's path
+     * under the mod's model folders ("claude_chan", "wine_fox/07_jk"), not the mod's own spelling of it.
+     */
     public static Map<String, List<String>> loaded() {
         Map<String, List<String>> out = new LinkedHashMap<>();
         if (!present()) return out;
         try {
+            fillNameTable();
             Map<?, ?> infos = (Map<?, ?>) Class.forName(PKG + "model.ServerModelManager")
                 .getField("CACHE_NAME_INFO")
                 .get(null);
@@ -53,12 +63,37 @@ public final class YsmModels {
                     .getMethod("getTextures")
                     .invoke(info)) textures.add(bare(String.valueOf(t)));
                 Collections.sort(textures);
-                out.put(String.valueOf(e.getKey()), textures);
+                out.put(readable(String.valueOf(e.getKey())), textures);
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e);
         }
         return out;
+    }
+
+    /**
+     * The 1.9 line of the mod (the wufe8 builds) keeps its models in another index and fills the table read above
+     * only when a client of the old protocol asks for it. Asks for it, and waits: the work runs on the mod's own
+     * threads. The 1.0 line has no such step and fills the table when it loads its models.
+     */
+    private static void fillNameTable() throws ReflectiveOperationException {
+        Object filling;
+        try {
+            filling = Class.forName(PKG + "model.format.OpenYsmFormat")
+                .getMethod("ensureLegacyCacheBuilt")
+                .invoke(null);
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            return;
+        }
+        if (!(filling instanceof Future)) return;
+        try {
+            ((Future<?>) filling).get(FILL_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                .interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e);
+        }
     }
 
     /**
@@ -68,7 +103,7 @@ public final class YsmModels {
      */
     public static JsonObject checked(JsonObject model) {
         if (!present()) throw RpcException.badRequest("this server does not have the " + MOD + " mod");
-        String id = J.str(model, "id", "");
+        String id = readable(J.str(model, "id", ""));
         if (id.isEmpty()) throw RpcException.badRequest("model needs an id");
         Map<String, List<String>> all = loaded();
         List<String> textures = all.get(id);
@@ -90,7 +125,7 @@ public final class YsmModels {
         Class<?> ids = Class.forName(PKG + "util.ModelIdUtil");
         String id = J.str(model, "id", "");
         // The mod's own spelling of a name as a resource path; one it has already spelled stays as it is.
-        String path = id.startsWith("_name_") ? id
+        String path = id.startsWith(ENCODED) ? id
             : (String) ids.getMethod("getInternalModelId", String.class)
                 .invoke(null, id);
         ResourceLocation modelId = new ResourceLocation(MOD, path);
@@ -103,6 +138,21 @@ public final class YsmModels {
         if (mine == null) throw new IllegalStateException(MOD + " keeps no model record for " + player);
         Method set = record.getMethod("setModelAndTexture", ResourceLocation.class, ResourceLocation.class);
         set.invoke(mine, modelId, texture);
+    }
+
+    /**
+     * A model's name as people write it. The mod spells a name that is not plain lower-case ASCII (Chinese, or a
+     * path with a slash) as "_name_" and its bytes in hex, and that is what its tables are keyed by.
+     */
+    private static String readable(String id) {
+        if (!id.startsWith(ENCODED)) return id;
+        try {
+            return (String) Class.forName(PKG + "util.ModelIdUtil")
+                .getMethod("getModelDisplayName", String.class)
+                .invoke(null, id);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return id;
+        }
     }
 
     private static String bare(String texture) {
