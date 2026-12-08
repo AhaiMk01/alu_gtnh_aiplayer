@@ -34,6 +34,8 @@ public final class ModConfig {
      * scoreboard team of its own, which a client without this mod draws too.
      */
     public boolean statusTag = true;
+    /** Whether a bot runs along straight, level stretches of its way, as a player holding sprint would. */
+    public boolean sprint = true;
     /**
      * Commands a bot may run. An entry is one or more words; a command is allowed when it begins with all the words
      * of some entry ("team join" allows "team join base" but not "team leave").
@@ -124,6 +126,7 @@ public final class ModConfig {
         c.defaultInvulnerable = J.bool(o, "defaultInvulnerable", c.defaultInvulnerable);
         c.defaultHunger = J.bool(o, "defaultHunger", c.defaultHunger);
         c.statusTag = J.bool(o, "statusTag", c.statusTag);
+        c.sprint = J.bool(o, "sprint", c.sprint);
         c.allowedCommands = stringSet(o, "allowedCommands", c.allowedCommands);
         c.maxTravel = Math.max(16, J.i(o, "maxTravel", c.maxTravel));
         c.excludedTools = stringSet(o, "excludedTools", c.excludedTools);
@@ -172,6 +175,7 @@ public final class ModConfig {
         o.addProperty("defaultInvulnerable", defaultInvulnerable);
         o.addProperty("defaultHunger", defaultHunger);
         o.addProperty("statusTag", statusTag);
+        o.addProperty("sprint", sprint);
         o.add("allowedCommands", toArray(new java.util.TreeSet<>(allowedCommands)));
         o.addProperty("maxTravel", maxTravel);
         o.add("excludedTools", toArray(new java.util.TreeSet<>(excludedTools)));

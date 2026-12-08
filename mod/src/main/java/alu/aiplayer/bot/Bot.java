@@ -513,6 +513,7 @@ public final class Bot implements BotConnection.Listener {
         o.addProperty("yaw", J.round(MathHelper.wrapAngleTo180_float(p.rotationYaw)));
         o.addProperty("pitch", J.round(p.rotationPitch));
         o.addProperty("onGround", p.onGround);
+        o.addProperty("sprinting", p.isSprinting());
         o.addProperty("inWater", p.isInWater());
         o.addProperty("health", J.round(p.getHealth()));
         o.addProperty("maxHealth", J.round(p.getMaxHealth()));
