@@ -113,6 +113,35 @@ describe('方块贴图', { skip: pythonMissing() }, () => {
     assert.equal(meta.textures.generatedAt, index.generatedAt)
   })
 
+  it('生成器：资源包的贴图换掉 mod 和原版的；资源包里那张读不了时用下一个里的', (t) => {
+    const tmp = tmpDir()
+    t.after(tmp.cleanup)
+    const f = writeFixture(tmp.dir)
+    const pack = path.join(tmp.dir, 'Fancy-Pack.zip')
+    fs.writeFileSync(
+      pack,
+      makeZip([
+        // 资源包把泥土画成了另一个样子（这里借用草顶的像素）
+        { name: 'assets/minecraft/textures/blocks/dirt.png', data: png('grass_top') },
+        { name: 'assets/minecraft/textures/blocks/stone.png', data: 'not a png either' },
+      ]),
+    )
+    const run = generate(['--pack', pack, '--client', f.client, '--jar', f.vanilla, '--out', f.out])
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stderr, /the texture stone came from a later archive, the first one's copy is unreadable: not a PNG file/)
+    const index = JSON.parse(fs.readFileSync(path.join(f.out, 'textures', 'atlas.json'), 'utf8'))
+    const atlas = decodePng(fs.readFileSync(path.join(f.out, 'textures', 'atlas.png')))
+    const tile = (n: number): string => {
+      const out = Buffer.alloc(16 * 16 * 4)
+      for (let y = 0; y < 16; y++) atlas.rgba.copy(out, y * 64, (y * atlas.width + n * 16) * 4, (y * atlas.width + n * 16 + 16) * 4)
+      return out.toString('base64')
+    }
+    assert.equal(tile(index.tiles.dirt), TEXTURE_FIXTURES.grass_top.rgba)
+    assert.equal(tile(index.tiles.stone), TEXTURE_FIXTURES.stone.rgba)
+    assert.equal(tile(index.tiles['chisel:marble/raw']), TEXTURE_FIXTURES['chisel:marble/raw'].rgba)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(f.out, 'meta.json'), 'utf8')).textures.source, 'Fancy-Pack.zip + Fixture-client.zip + minecraft-client.jar')
+  })
+
   it('生成器：只给一个 jar 也行；没有颜色表、一张贴图都找不到时说清楚，不留下半截文件', (t) => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)

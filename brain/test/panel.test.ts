@@ -9,10 +9,11 @@ import { BridgeError } from '../src/bridge/protocol.ts'
 import type { ProviderConfig, RemoteModelsResult, TestConnectionResult } from '../src/llm/index.ts'
 import { LlmError } from '../src/llm/index.ts'
 import { DesignWorkspace, decodePng } from '../src/design/index.ts'
+import { GUI_PARTS } from '../src/packdata/gui.ts'
 import { itemLines, parseItemIcons } from '../src/packdata/icons.ts'
 import type { ItemIcons } from '../src/packdata/icons.ts'
 import { ItemTable, StructureBook, TooltipTable, loadPackData } from '../src/packdata/index.ts'
-import type { GuideBook, PackData, TextureAtlas } from '../src/packdata/index.ts'
+import type { GuideBook, GuiLook, PackData, TextureAtlas } from '../src/packdata/index.ts'
 import { PanelLive } from '../src/panel/live.ts'
 import { PanelServer } from '../src/panel/server.ts'
 import { PlannerEngine } from '../src/planner/engine.ts'
@@ -43,7 +44,7 @@ const FULL_KEY = 'sk-live-ABCDEFGHIJKLMNOP-9876'
  * lines：给了就接上真的两条线（agent-harness 的 makeAgent 造的：真的 Lines、两份历史、假的游戏和假的模型），
  * 不给就是只记下收到什么的桩。
  */
-async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { textures?: TextureAtlas; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
+async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { textures?: TextureAtlas; gui?: GuiLook; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
   const tmp = opts.dir ?? (opts.lines ? { dir: opts.lines.dir, cleanup: opts.lines.cleanup } : tmpDir())
   const config = new ConfigStore(tmp.dir, overridesFromEnv(env))
   const game = opts.lines?.game ?? new FakeGame()
@@ -73,6 +74,7 @@ async function setup(t: { after(fn: () => void | Promise<void>): void }, env: No
     feedback,
     pictures,
     ...(opts.textures ? { textures: opts.textures } : {}),
+    ...(opts.gui ? { gui: opts.gui } : {}),
     ...(opts.structures ? { structures: opts.structures } : {}),
     ...(opts.guide ? { guide: opts.guide } : {}),
     ...(opts.tooltips ? { tooltips: opts.tooltips } : {}),
@@ -205,7 +207,7 @@ describe('面板：鉴权', () => {
     assert.match(page.text, /<title>AI 玩家/)
     assert.equal((await s.call('GET', '/app.js')).status, 200)
     assert.equal((await s.call('GET', '/style.css')).status, 200)
-    for (const route of ['/api/overview', '/api/providers', '/api/bot', '/api/memory', '/api/manuals', '/api/blueprints', '/api/drafts', '/api/drafts/view?name=x', '/api/drafts/picture?name=x', '/api/drafts/model?name=x', '/api/pictures/file?id=x', '/api/pictures/model?id=x', '/api/structures', '/api/structures/model?id=x', '/api/textures/atlas.png', '/api/images', '/api/images/file?name=x', '/api/feedback', '/api/feedback/view?id=f1', '/api/feedback/export', '/api/production', '/api/production/record?id=x', '/api/production/export?id=x', '/api/events', '/api/log', '/api/log?before=5', '/api/status', '/api/runs', '/api/runs/records?id=r1', '/api/blueprints/read?name=x', '/api/blueprints/view?name=x', '/api/blueprints/picture?name=x', '/api/blueprints/model?name=x', '/api/live', '/api/minimap', '/api/icons/sheet?n=0', '/api/items/names?q=minecraft:dirt/0']) {
+    for (const route of ['/api/overview', '/api/providers', '/api/bot', '/api/memory', '/api/manuals', '/api/blueprints', '/api/drafts', '/api/drafts/view?name=x', '/api/drafts/picture?name=x', '/api/drafts/model?name=x', '/api/pictures/file?id=x', '/api/pictures/model?id=x', '/api/structures', '/api/structures/model?id=x', '/api/textures/atlas.png', '/api/images', '/api/images/file?name=x', '/api/feedback', '/api/feedback/view?id=f1', '/api/feedback/export', '/api/production', '/api/production/record?id=x', '/api/production/export?id=x', '/api/events', '/api/log', '/api/log?before=5', '/api/status', '/api/runs', '/api/runs/records?id=r1', '/api/blueprints/read?name=x', '/api/blueprints/view?name=x', '/api/blueprints/picture?name=x', '/api/blueprints/model?name=x', '/api/live', '/api/minimap', '/api/icons/sheet?n=0', '/api/gui/slot.png', '/api/items/names?q=minecraft:dirt/0']) {
       assert.equal((await s.call('GET', route)).status, 401, route)
     }
     assert.equal((await s.call('POST', '/api/command', { text: '回家' })).status, 401)
@@ -1813,6 +1815,31 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     assert.equal(without.looks.icons, null)
     assert.equal(without.inventory[0].item.look.icon, undefined)
     assert.equal((await bare.call('GET', '/api/icons/sheet?n=0')).status, 404)
+    assert.equal(without.looks.gui, null)
+  })
+
+  it('游戏界面的图（gui/）：面板知道去哪取、带着版本号；每张图原样给，不认识的名字和没有这套图的大脑都是 404', async (t) => {
+    const dir = tmpDir()
+    t.after(dir.cleanup)
+    const files = new Map(GUI_PARTS.map((part) => {
+      const file = path.join(dir.dir, `${part}.png`)
+      fs.writeFileSync(file, `png of ${part}`)
+      return [part, file] as const
+    }))
+    const s = await setup(t, {}, { gui: { files, version: '2026-12-08T00:00:00Z', source: 'Modernity-GTNH-UI.zip' } })
+    await s.login()
+    s.game.handlers['bot.status'] = () => ({ name: 'Alu', online: true, dim: 0, pos: { x: 0.5, y: 64, z: 0.5 }, block: { x: 0, y: 64, z: 0 }, inventory: [] })
+    const live = (await s.call('GET', '/api/live')).json
+    assert.deepEqual(live.looks.gui, { base: '/api/gui/', v: '2026-12-08T00:00:00Z' })
+    const slot = await s.call('GET', `/api/gui/slot.png?v=${encodeURIComponent(live.looks.gui.v)}`)
+    assert.deepEqual([slot.status, slot.headers.get('content-type'), slot.text], [200, 'image/png', 'png of slot'])
+    assert.match(slot.headers.get('cache-control') ?? '', /immutable/)
+    assert.equal((await s.call('GET', '/api/gui/heart-half.png')).text, 'png of heart-half')
+    for (const bad of ['/api/gui/../config.png', '/api/gui/nope.png', '/api/gui/slot']) assert.equal((await s.call('GET', bad)).status, 404, bad)
+
+    const bare = await setup(t)
+    await bare.login()
+    assert.equal((await bare.call('GET', '/api/gui/slot.png')).status, 404)
   })
 
   it('图集在大脑运行期间被重新导出了：不再用旧的行号去指新的图（宁可没图也不能错位）', async (t) => {

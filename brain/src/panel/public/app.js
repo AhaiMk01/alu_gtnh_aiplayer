@@ -2,6 +2,7 @@
 // 手写的原生 JS，没有框架和构建步骤；各页在各自的文件里（page-*.js）。
 
 import { bodyAgent, envTone, environmentOf, startPolling, state, stopPolling } from './data.js'
+import { applyGui } from './items.js'
 import { clearLog, startLog } from './logstore.js'
 import { tickClocks } from './logview.js'
 import { SLOW_STEP_MS, STALE_TASK_MS, renderSide, taskStaleMs } from './side.js'
@@ -183,6 +184,8 @@ bus.on('status', paintSide)
 bus.on('status', setTitle)
 bus.on('overview', setTitle)
 bus.on('overview', paintSide)
+// 界面图要在画侧栏和“现在”页之前换好；图片到了以后再画一遍
+bus.on('live', () => applyGui(state.live?.looks?.gui, () => state.live && bus.emit('live', state.live)))
 bus.on('live', paintSide)
 bus.on('status-error', paintSide)
 bus.on('todo', paintSide)

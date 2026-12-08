@@ -4,6 +4,7 @@
   make-packdata.py quests --client CLIENT.zip --out brain/packdata
   make-packdata.py textures --client CLIENT.zip --jar minecraft-1.7.10-client.jar --out brain/packdata
   make-packdata.py guide --client CLIENT.zip --out brain/packdata
+  make-packdata.py gui --pack RESOURCEPACK.zip --jar minecraft-1.7.10-client.jar --out brain/packdata
 
 quests    the quest book (BetterQuesting) in Chinese: quests.jsonl, questlines.json and the "quests" section
           of meta.json
@@ -12,6 +13,8 @@ textures  the block textures that blocks.jsonl names (and every vanilla block te
           section of meta.json
 guide     the pages of the in-game guide (GuideNH, the book a player opens with G), as they are written:
           guide.jsonl and the "guide" section of meta.json
+gui       the look of the game's screens (a slot, the panel's corners and edges, hearts and food), from a resource
+          pack or the vanilla jar: gui/*.png, gui/gui.json and the "gui" section of meta.json
 
 The client pack is only read. Each output file is replaced in one step, and meta.json keeps the sections that
 other subcommands wrote.
@@ -676,15 +679,15 @@ def texture_path(name):
 
 
 def block_textures(sources):
-    """Every block texture in the given archives: "assets/<domain>/textures/blocks/<path>.png" -> a function that
-    reads it. The first archive that has a file wins."""
+    """Every block texture in the given archives: "assets/<domain>/textures/blocks/<path>.png" -> functions that
+    read it, one per archive that has it, in the order the archives were given (the first one wins)."""
     found = {}
     marker = "/textures/blocks/"
 
     def add(archive):
         for name in archive.namelist():
-            if name.startswith("assets/") and marker in name and name.lower().endswith(".png") and name not in found:
-                found[name] = lambda archive=archive, name=name: archive.read(name)
+            if name.startswith("assets/") and marker in name and name.lower().endswith(".png"):
+                found.setdefault(name, []).append(lambda archive=archive, name=name: archive.read(name))
 
     for label, opener in sources:
         try:
@@ -718,6 +721,11 @@ def cmd_textures(args):
                     wanted.append(name)
 
     sources = []
+    # A resource pack replaces the mods' textures, as in the game; the first pack given is the top one there.
+    for zip_path in args.pack or []:
+        if not os.path.isfile(zip_path):
+            fail("no such file: " + zip_path)
+        sources.append((zip_path, lambda zip_path=zip_path: zipfile.ZipFile(zip_path)))
     pack = None
     if args.client:
         if not os.path.isfile(args.client):
@@ -758,16 +766,24 @@ def cmd_textures(args):
     for name in wanted:
         domain, rest = texture_path(name)
         path = "assets/%s/textures/blocks/%s.png" % (domain, rest)
-        read = files.get(path) or files.get(any_case.get(path.lower()))
-        if read is None:
+        readers = files.get(path) or files.get(any_case.get(path.lower()))
+        if readers is None:
             missing.append(name)
             continue
-        try:
-            pixels.append(tile_of(*decode_png(read()), size))
-        except (BadImage, KeyError, OSError, zlib.error, struct.error, IndexError) as e:
+        # The first archive that has it, unless its copy cannot be read: then the next one's.
+        problems = []
+        for read in readers:
+            try:
+                pixels.append(tile_of(*decode_png(read()), size))
+                break
+            except (BadImage, KeyError, OSError, zlib.error, struct.error, IndexError) as e:
+                problems.append(str(e))
+        else:
             unreadable.append(name)
-            print("make-packdata: cannot read the texture %s: %s" % (name, e), file=sys.stderr)
+            print("make-packdata: cannot read the texture %s: %s" % (name, "; ".join(problems)), file=sys.stderr)
             continue
+        if problems:
+            print("make-packdata: the texture %s came from a later archive, the first one's copy is unreadable: %s" % (name, problems[0]), file=sys.stderr)
         tiles[name] = len(pixels) - 1
     if pack is not None:
         pack.close()
@@ -795,7 +811,7 @@ def cmd_textures(args):
         os.path.join(out_dir, "atlas.json"),
         dump({"format": TEXTURES_FORMAT, "generatedAt": generated, "tile": size, "columns": columns, "rows": rows, "tiles": tiles, "missing": missing + unreadable}) + "\n",
     )
-    source = " + ".join(os.path.basename(p) for p in ([args.client] if args.client else []) + (args.jar or []))
+    source = " + ".join(os.path.basename(p) for p in (args.pack or []) + ([args.client] if args.client else []) + (args.jar or []))
     update_meta(args.out, "textures", {"format": TEXTURES_FORMAT, "source": source, "generatedAt": generated, "tile": size, "tiles": len(tiles), "missing": len(missing) + len(unreadable)})
     print(
         "textures: %d tiles of %d px in a %dx%d image (%d of the %d named in %s, %d more vanilla ones; %d not found, %d unreadable) -> %s"
@@ -813,6 +829,100 @@ def cmd_textures(args):
             out_dir,
         )
     )
+
+
+# ── Screen look ──
+# The panel draws the bot's inventory like the game's screens. These parts of the game's own screen images give
+# it that look; with a resource pack first, the pack's look. Coordinates are those of the vanilla 256x256 images,
+# which resource packs keep: an inventory slot, the inventory's corners and edges, the hearts and food of icons.png.
+GUI_FORMAT = 1
+GUI_INVENTORY = "assets/minecraft/textures/gui/container/inventory.png"
+GUI_ICONS = "assets/minecraft/textures/gui/icons.png"
+GUI_PANEL = (176, 166)
+# The second row of the main inventory: in some packs the first one touches a frame drawn around all the rows.
+GUI_SLOT = (25, 101)
+GUI_PIPS = {"heart": 0, "food": 27}
+
+
+def crop(image, left, top, width, height):
+    w, _, rgba = image
+    out = bytearray()
+    for y in range(top, top + height):
+        out += rgba[(y * w + left) * 4 : (y * w + left + width) * 4]
+    return bytearray(out)
+
+
+def over(under, top):
+    """top drawn over under, both RGBA of one size."""
+    out = bytearray(under)
+    for o in range(0, len(top), 4):
+        a = top[o + 3]
+        if a == 255:
+            out[o : o + 4] = top[o : o + 4]
+        elif a:
+            for c in range(3):
+                out[o + c] = (top[o + c] * a + out[o + c] * (255 - a)) // 255
+            out[o + 3] = max(out[o + 3], a)
+    return out
+
+
+def cmd_gui(args):
+    sources = []
+    for path in (args.pack or []) + (args.jar or []):
+        if not os.path.isfile(path):
+            fail("no such file: " + path)
+        try:
+            sources.append((path, zipfile.ZipFile(path)))
+        except (zipfile.BadZipFile, OSError) as e:
+            fail("cannot read %s: %s" % (path, e))
+    if not sources:
+        fail("give --pack (a resource pack), --jar (minecraft-1.7.10-client.jar for the plain look), or both")
+
+    def image(name):
+        for path, archive in sources:
+            if name in archive.namelist():
+                width, height, rgba = decode_png(archive.read(name))
+                # A pack drawn at k times the size: take every k-th pixel, the parts stay where they are.
+                k = width // 256
+                if k > 1:
+                    rgba = bytes(b for y in range(0, height, k) for x in range(0, width, k) for b in rgba[(y * width + x) * 4 : (y * width + x) * 4 + 4])
+                    width, height = width // k, height // k
+                return path, (width, height, rgba)
+        fail("none of the given archives has " + name)
+
+    inventory_from, inventory = image(GUI_INVENTORY)
+    icons_from, icons = image(GUI_ICONS)
+    parts = {}
+    # Nine slices of 9x9: 4-pixel corners and one pixel of each edge and of the middle.
+    pw, ph = GUI_PANEL
+    xs = [0, 1, 2, 3, pw // 2, pw - 4, pw - 3, pw - 2, pw - 1]
+    ys = [0, 1, 2, 3, 4, ph - 4, ph - 3, ph - 2, ph - 1]
+    panel = bytearray()
+    for y in ys:
+        for x in xs:
+            panel += crop(inventory, x, y, 1, 1)
+    parts["panel"] = (9, 9, panel)
+    parts["slot"] = (18, 18, crop(inventory, GUI_SLOT[0], GUI_SLOT[1], 18, 18))
+    for name, top in GUI_PIPS.items():
+        empty = crop(icons, 16, top, 9, 9)
+        parts[name + "-empty"] = (9, 9, empty)
+        parts[name] = (9, 9, over(empty, crop(icons, 52, top, 9, 9)))
+        parts[name + "-half"] = (9, 9, over(empty, crop(icons, 61, top, 9, 9)))
+    for _, archive in sources:
+        archive.close()
+
+    out_dir = os.path.join(args.out, "gui")
+    os.makedirs(out_dir, exist_ok=True)
+    for name, (width, height, rgba) in parts.items():
+        path = os.path.join(out_dir, name + ".png")
+        with open(path + ".tmp", "wb") as fh:
+            fh.write(encode_png(width, height, bytes(rgba)))
+        os.replace(path + ".tmp", path)
+    generated = now_utc()
+    source = " + ".join(sorted({os.path.basename(inventory_from), os.path.basename(icons_from)}))
+    write_atomic(os.path.join(out_dir, "gui.json"), dump({"format": GUI_FORMAT, "generatedAt": generated, "source": source, "parts": sorted(parts)}) + "\n")
+    update_meta(args.out, "gui", {"format": GUI_FORMAT, "source": source, "generatedAt": generated})
+    print("gui: %d parts from %s -> %s" % (len(parts), source, out_dir))
 
 
 # ── the in-game guide (GuideNH) ──
@@ -1037,10 +1147,16 @@ def main():
     textures = commands.add_parser("textures", help="the block textures: textures/atlas.png, textures/atlas.json")
     textures.add_argument("--client", metavar="ZIP", help="the client pack (only read): the mod jars inside it are searched")
     textures.add_argument("--jar", action="append", metavar="JAR", help="one more jar to search, e.g. the vanilla minecraft-1.7.10-client.jar; may be given several times")
+    textures.add_argument("--pack", action="append", metavar="ZIP", help="a resource pack whose textures replace the jars' ones; may be given several times, the first is the top one as in the game's list")
     textures.add_argument("--blocks", metavar="FILE", help="the block colour table that names the textures (default OUT/blocks.jsonl)")
     textures.add_argument("--out", required=True, metavar="DIR", help="where the pack data goes, e.g. brain/packdata")
     textures.add_argument("--tile", type=int, default=16, choices=(16, 32), help="pixels along the side of one texture in the image (default 16)")
     textures.set_defaults(run=cmd_textures)
+    gui = commands.add_parser("gui", help="the look of the game's screens for the panel's inventory: gui/")
+    gui.add_argument("--pack", action="append", metavar="ZIP", help="a resource pack to take the look from; may be given several times, the first is the top one as in the game's list")
+    gui.add_argument("--jar", action="append", metavar="JAR", help="minecraft-1.7.10-client.jar, for the parts no pack replaces")
+    gui.add_argument("--out", required=True, metavar="DIR", help="where the pack data goes, e.g. brain/packdata")
+    gui.set_defaults(run=cmd_gui)
     guide = commands.add_parser("guide", help="the pages of the in-game guide (GuideNH): guide.jsonl")
     guide.add_argument("--client", metavar="ZIP", help="the client pack (only read): the guide packs in its config/guidenh/ are taken")
     guide.add_argument("--pack", action="append", metavar="ZIP", help="a guide pack to read instead of the ones in the client pack; may be given several times, a later one's pages replace an earlier one's")
