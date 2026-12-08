@@ -619,6 +619,26 @@ tools/make-packdata.py gui \
 
 物品图标（`icons/`）是游戏自己画的，资源包要在导出图标时开着才会体现在图标上：在导出用的客户端的 `options.txt` 里把资源包写进 `resourcePacks`，再 `tools/export-packdata --only icons`。
 
+### 几套外观
+
+顶层的 `icons/`、`textures/`、`gui/` 是一套，面板默认用它。`looks/<id>/` 下面每个目录是另一套，比如没开资源包时导出的那套：
+
+```
+packdata/
+  look.json                    {"name": "Modernity"}，顶层这套在面板上的名字；没有就叫“原版”
+  icons/ textures/ gui/
+  looks/vanilla/
+    look.json                  {"name": "原版"}；没有就用目录名
+    icons/ textures/ gui/      格式和顶层的一样，缺哪样就用顶层的那样
+```
+
+- 目录名只能用字母、数字、`-` 和 `_`，最长 32 个字符。
+- 生成办法和顶层一样，把 `--out` 换成 `looks/<id>`。图标的序号跟着 `items.jsonl` 的行号走，所以 `looks/<id>/icons/` 要和顶层的 `items.jsonl` 一起导出（`icons.json` 的 `itemsSha1` 对不上时不用它）。
+- 有不止一套时，面板“现在”页物品栏下面有个“外观”下拉框。选的是哪套记在这个机器人的设置里（`config.json` 的 `panel.look`，空串是顶层那套），所有开着这个面板的页面下次取数据时都换过去。也可以直接 `PUT /api/looks {"id": "vanilla"}`。
+- 图的地址里带着 `look=<id>`，换了外观以后，页面上还没重画的旧地址取到的仍是旧那套的图，不会一半新一半旧。
+
+大脑启动时读 `looks/`，运行中加的新目录要重启才看得到。
+
 ## 配方
 
 配方册是 NEI 里能翻到的全部内容：每个“配方页”（一种加工方式，NEI 里的一个标签页）和它下面的每条配方。

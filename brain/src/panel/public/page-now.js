@@ -612,10 +612,28 @@ function renderLive(el) {
   }
   put(el, 
     h('div', { class: 'card game' }, hud(live)),
-    h('div', { class: 'mc-wrap' }, inventoryPanel(live, pick('inv')), live.screen ? screenPanel(live.screen, live.looks, pick('screen')) : null, detail),
+    h('div', { class: 'mc-wrap' }, inventoryPanel(live, pick('inv')), live.screen ? screenPanel(live.screen, live.looks, pick('screen')) : null, detail, lookChooser(live.looks)),
     playersBlock(live),
     map,
   )
+}
+
+/** 换外观（本地资料里不止一套时才有）：原版、资源包导出的那套…… 记在这个机器人的设置里。
+ *  页面两秒重画一次，下拉框留着同一个（不然点开的列表会被关掉）。 */
+let lookBox = { key: '', el: null }
+function lookChooser(looks) {
+  const choices = looks?.choices ?? []
+  if (choices.length < 2) return null
+  const key = JSON.stringify([looks.active, choices])
+  if (lookBox.key === key) return lookBox.el
+  const select = h('select', { 'aria-label': '面板外观' }, choices.map((c) => h('option', { value: c.id, text: c.name })))
+  select.value = looks.active
+  select.addEventListener('change', () => act(select, async () => {
+    await api('PUT', '/looks', { id: select.value })
+    await refresh()
+  }))
+  lookBox = { key, el: h('label', { class: 'look-choice muted' }, '外观 ', select) }
+  return lookBox.el
 }
 
 // ── 进出这一页 ──

@@ -128,10 +128,12 @@ export function parseItemIcons(raw: unknown, dir: string, lines: ItemLines): Ite
   }
 }
 
-/** 读 packdata 目录下的 icons/。没有、读不了、和物品表对不上时返回 undefined，原因交给 log。图本身不读，只看文件在不在。 */
-export function loadItemIcons(packdataDir: string, log: (message: string) => void = () => {}): ItemIcons | undefined {
+/**
+ * 读 packdata 目录下的 icons/（或者 dir 给的那个图标目录，例如另一套外观的）。图标按 packdata 目录里的 items.jsonl 对行号。
+ * 没有、读不了、和物品表对不上时返回 undefined，原因交给 log。图本身不读，只看文件在不在。
+ */
+export function loadItemIcons(packdataDir: string, log: (message: string) => void = () => {}, dir = path.join(packdataDir, 'icons')): ItemIcons | undefined {
   const fallback = '面板的物品栏用替代的画法（方块贴图，或者色块加一个字）'
-  const dir = path.join(packdataDir, 'icons')
   const read = (file: string): string | undefined => {
     try {
       return fs.readFileSync(file, 'utf8')

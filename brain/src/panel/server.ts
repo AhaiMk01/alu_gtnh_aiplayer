@@ -24,6 +24,8 @@ import { listAdapters } from '../llm/index.ts'
 import type { ProviderConfig, RemoteModelsResult, TestConnectionResult } from '../llm/index.ts'
 import { StructureBook } from '../packdata/index.ts'
 import { isGuiPart } from '../packdata/gui.ts'
+import { BASE_LOOK } from '../packdata/looks.ts'
+import type { PanelLooks } from '../packdata/looks.ts'
 import type { GuideBook, GuiLook, TextureAtlas, TooltipTable } from '../packdata/index.ts'
 import { PlannerStoreError } from '../planner/store.ts'
 import { pictureMediaType } from '../store/pictures.ts'
@@ -82,6 +84,8 @@ export interface PanelDeps {
   textures?: TextureAtlas
   /** 游戏界面的样子（本地资料里的 gui/）。没提供时物品栏用面板自己画的灰底。 */
   gui?: GuiLook
+  /** 另外几套外观（本地资料里的 looks/）。面板里可以切换；没有的那样用上面几样。 */
+  looks?: PanelLooks
   /** 多方块机器怎么搭（本地资料里的 structures.jsonl）。没提供时“多方块结构”一块说明没有这份资料。 */
   structures?: StructureBook
   /** 游戏内指南（本地资料里的 guide.jsonl）。没提供时 /api/guide 说没有这份资料。 */
@@ -450,11 +454,11 @@ export class PanelServer {
       return
     }
     if (route === '/textures/atlas.png' && method === 'GET') {
-      this.textureAtlas(res)
+      this.textureAtlas(res, url)
       return
     }
     if (route.startsWith('/gui/') && route.endsWith('.png') && method === 'GET') {
-      this.guiPart(res, route.slice('/gui/'.length, -'.png'.length))
+      this.guiPart(res, url, route.slice('/gui/'.length, -'.png'.length))
       return
     }
     if (route === '/production/export' && method === 'GET') {
@@ -482,6 +486,10 @@ export class PanelServer {
       : uploadsBlueprint
         ? await this.readBody(req, BLUEPRINT_BODY_MAX_BYTES, `文件太大，图纸最大 ${BLUEPRINT_MAX_BYTES / 1024 / 1024} MiB`)
         : await this.readBody(req)
+    if (route === '/looks' && method === 'PUT') {
+      this.json(res, 200, this.chooseLook(body))
+      return
+    }
     if (route === '/settings/password' && method === 'PUT') {
       this.changePassword(req, res, body)
       return
@@ -1320,10 +1328,13 @@ export class PanelServer {
 
   /** 三维预览要的数据：盒子里每一格是什么，每种方块怎么画（贴图在图集第几格，或者什么颜色）。nameOf 不给就用本地资料里的名字。 */
   private model(grid: VoxelGrid, nameOf?: (kind: BlockKind) => string | undefined): Scene {
-    const textures = this.deps.textures
+    // 地址里写明是哪套外观的图集：留在缓存里的旧预览，换了外观以后也还是对得上自己那张图
+    const look = this.live.look()
+    const textures = look.textures
+    const which = look.id === BASE_LOOK ? '' : `look=${encodeURIComponent(look.id)}&`
     return sceneOf(grid, this.blockLooks(), {
       nameOf: nameOf ?? ((kind) => this.deps.design.nameOf(kind)),
-      ...(textures ? { textures, atlasUrl: `/api/textures/atlas.png?v=${encodeURIComponent(textures.version)}` } : {}),
+      ...(textures ? { textures, atlasUrl: `/api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}` } : {}),
     })
   }
 
@@ -1372,8 +1383,8 @@ export class PanelServer {
   }
 
   /** 贴图图集那张图，原样给。地址里带着版本，所以可以让浏览器一直留着。 */
-  private textureAtlas(res: http.ServerResponse): void {
-    const file = this.deps.textures?.file
+  private textureAtlas(res: http.ServerResponse, url: URL): void {
+    const file = this.live.look(url.searchParams.get('look') ?? BASE_LOOK).textures?.file
     let png: Buffer | undefined
     try {
       if (file !== undefined) png = fs.readFileSync(file)
@@ -1385,9 +1396,21 @@ export class PanelServer {
     res.end(png)
   }
 
+  /** 换一套外观：{ id }，空串是顶层那一套。记在配置里，所有打开的面板下一次取数据时就换了。 */
+  private chooseLook(body: Record<string, unknown>): unknown {
+    const id = body.id
+    if (typeof id !== 'string' || (id !== BASE_LOOK && !this.deps.looks?.alts.some((l) => l.id === id))) {
+      throw new HttpError(400, 'bad_request', '没有这套外观')
+    }
+    this.deps.config.update((c) => {
+      c.panel.look = id
+    })
+    return { active: id }
+  }
+
   /** 游戏界面的一张图，原样给。地址里带着版本，所以可以让浏览器一直留着。 */
-  private guiPart(res: http.ServerResponse, name: string): void {
-    const file = isGuiPart(name) ? this.deps.gui?.files.get(name) : undefined
+  private guiPart(res: http.ServerResponse, url: URL, name: string): void {
+    const file = isGuiPart(name) ? this.live.look(url.searchParams.get('look') ?? BASE_LOOK).gui?.files.get(name) : undefined
     let png: Buffer | undefined
     try {
       if (file !== undefined) png = fs.readFileSync(file)
@@ -1401,7 +1424,7 @@ export class PanelServer {
 
   /** 物品图标图集的一张图，原样给。地址里带着版本，所以可以让浏览器一直留着。 */
   private iconSheet(res: http.ServerResponse, url: URL): void {
-    const png = this.live.iconSheet(Number(url.searchParams.get('n') ?? 0))
+    const png = this.live.iconSheet(Number(url.searchParams.get('n') ?? 0), url.searchParams.get('look') ?? BASE_LOOK)
     if (!png) throw new HttpError(404, 'not_found', '没有这张物品图标')
     res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'private, max-age=604800, immutable' })
     res.end(png)

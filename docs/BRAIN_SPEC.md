@@ -440,9 +440,14 @@ interface ProviderConfig {
                               "fluid": { "id": "molten.steel", "name": "熔融钢", "amount": 288, "capacity": 32000, "fills": false, "drains": true } } ] },   // 没开界面是 null
   "players": [ { "name": "阿露", "isBot": false, "dim": 0, "dist": 6.4, "dx": 4, "dy": 0, "dz": -5 } ],   // 同一个维度的按远近排；别的维度 dist 是 null
   "world": { "dayTime": 3000, "isDay": true, "raining": false, "tps": 20 },
-  "looks": { "icons": { "cell": 32, "columns": 64, "rows": 64, "sheets": [ "/api/icons/sheet?n=0&v=…" ] },   // 没有图集是 null
-             "textures": { "url": "/api/textures/atlas.png?v=…", "tile": 16, "columns": 64, "rows": 86 } } }
+  "looks": { "active": "modernity",   // 用的哪套外观，"" 是顶层那套（docs/PACKDATA.md 的“几套外观”）
+             "choices": [ { "id": "", "name": "原版" }, { "id": "modernity", "name": "Modernity" } ],   // 只有一套时是 []
+             "icons": { "cell": 32, "columns": 64, "rows": 64, "sheets": [ "/api/icons/sheet?look=modernity&n=0&v=…" ] },   // 没有图集是 null
+             "textures": { "url": "/api/textures/atlas.png?look=modernity&v=…", "tile": 16, "columns": 64, "rows": 86 },   // 没有是 null
+             "gui": { "v": "…", "urls": { "panel": "/api/gui/panel.png?look=modernity&v=…", "slot": "…", "heart": "…" } } } }   // 没有是 null
 ```
+
+- `looks` 里的地址都带着外观（原版不带 `look=`）。`PUT /api/looks {"id": "<id>"}` 换一套，记在 `panel.look`；没有这一套是 400。几套外观从哪来见 `docs/PACKDATA.md` 的“几套外观”。
 
 - `name` 是本地物品表的中文名，查不到是身体给的英文名，再没有是 id；`en` 是身体给的名字（和 `name` 不同时才有）。只靠附加数据区分的物品（匠魂、GregTech 的工具）名字以身体给的为准。
 - `look` 是这样东西的图标怎么画，按这个顺序找：`{ "icon": n }` 物品图标图集里的第 n 个（见 `docs/PACKDATA.md` 的“物品图标”）；`{ "tex": n, "tint"? }` 它是方块，方块贴图图集里的第 n 格；`{ "color": [r,g,b], "known": true }` 颜色表里的方块；`{ "color", "known": false }` 都不是，颜色由 id 算出来，只为了区分（面板画成色块加名字的头一个字）。

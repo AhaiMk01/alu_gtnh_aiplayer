@@ -20,6 +20,8 @@ import type { DesignWorkspace } from '../design/index.ts'
 import { itemIconsStillValid, loadItemIcons } from '../packdata/icons.ts'
 import type { ItemIcons } from '../packdata/icons.ts'
 import type { GuiLook, TextureAtlas } from '../packdata/index.ts'
+import { BASE_LOOK } from '../packdata/looks.ts'
+import type { PanelLook, PanelLooks } from '../packdata/looks.ts'
 import { BlockLooks, stableColor } from '../render/index.ts'
 import type { RGB } from '../render/index.ts'
 import type { ConfigStore } from '../store/config.ts'
@@ -86,6 +88,8 @@ export interface LiveDeps {
   textures?: TextureAtlas
   /** 游戏界面的样子（本地资料里的 gui/）。没有时面板用自己画的灰底。 */
   gui?: GuiLook
+  /** 另外几套外观（本地资料里的 looks/）。设置里选了哪套就用哪套，没有的那样用上面这几样。 */
+  looks?: PanelLooks
   /** 物品图标图集。false：没有，也不用去找；不给：自己到配置的 packdata 目录里找一次。 */
   icons?: ItemIcons | false
   now(): number
@@ -130,13 +134,25 @@ function controlView(raw: unknown): ControlView | undefined {
   return view
 }
 
+/** 正在用的一套外观，没有的几样已经用顶层的补上。 */
+export interface ActiveLook {
+  id: string
+  name: string
+  icons: ItemIcons | undefined
+  textures: TextureAtlas | undefined
+  gui: GuiLook | undefined
+}
+
 export class PanelLive {
   private readonly deps: LiveDeps
   private icons: ItemIcons | undefined
   private iconsLooked = false
   private iconsCheckedAt = 0
   private looks: { table: object; looks: BlockLooks } | undefined
-  private liveCache: { at: number; data: unknown } | undefined
+  private liveCache: { at: number; look: string; data: unknown } | undefined
+  /** 另几套外观的图标：上次看说明文件有没有被换过是什么时候；换过的记下来，不再用。 */
+  private altIconsCheckedAt = new Map<string, number>()
+  private altIconsStale = new Set<string>()
   private mapCache: { at: number; key: string; data: unknown } | undefined
 
   constructor(deps: LiveDeps) {
@@ -167,36 +183,63 @@ export class PanelLive {
     return this.icons
   }
 
+  private altIcons(look: PanelLook): ItemIcons | undefined {
+    if (!look.icons || this.altIconsStale.has(look.id)) return undefined
+    const now = this.deps.now()
+    if (now - (this.altIconsCheckedAt.get(look.id) ?? 0) > ICONS_RECHECK_MS) {
+      this.altIconsCheckedAt.set(look.id, now)
+      if (!itemIconsStillValid(look.icons)) {
+        this.altIconsStale.add(look.id)
+        console.log(`${new Date().toISOString()} [packdata] 外观「${look.name}」的物品图标在大脑运行期间被重新导出了：先用顶层的图标，重启大脑后再用新的。`)
+        return undefined
+      }
+    }
+    return look.icons
+  }
+
+  /**
+   * 一套外观（不给 id 就是设置里选的那套；那套没有了就用顶层的），没有的那几样用顶层的补上。
+   * 几套图标都是照同一份物品表画的，第几个图标是哪样东西在哪套里都一样。
+   */
+  look(id: string = this.deps.config.get().panel.look): ActiveLook {
+    const alt = id === BASE_LOOK ? undefined : this.deps.looks?.alts.find((l) => l.id === id)
+    const icons = this.itemIcons()
+    if (!alt) return { id: BASE_LOOK, name: this.deps.looks?.baseName ?? '', icons, textures: this.deps.textures, gui: this.deps.gui }
+    return { id: alt.id, name: alt.name, icons: this.altIcons(alt) ?? icons, textures: alt.textures ?? this.deps.textures, gui: alt.gui ?? this.deps.gui }
+  }
+
   private blockLooks(): BlockLooks {
     const table = this.deps.design.colors()
     if (this.looks?.table !== table) this.looks = { table, looks: new BlockLooks(table) }
     return this.looks.looks
   }
 
-  /** 面板画图标要的两张图集在哪、怎么切。哪张没有就是 null。 */
-  looksInfo(): { icons: unknown; textures: unknown; gui: unknown } {
-    const icons = this.itemIcons()
-    const textures = this.deps.textures
-    const gui = this.deps.gui
+  /** 面板画图标要的图集和界面图在哪、怎么切（哪样没有就是 null），和有哪几套外观可选。 */
+  looksInfo(look: ActiveLook = this.look()): { active: string; choices: { id: string; name: string }[]; icons: unknown; textures: unknown; gui: unknown } {
+    const { icons, textures, gui } = look
+    // 地址里带着外观和版本：换了外观、重新生成过，浏览器都不会接着用旧的
+    const which = look.id === BASE_LOOK ? '' : `look=${encodeURIComponent(look.id)}&`
+    const alts = this.deps.looks?.alts ?? []
     return {
-      // 每张界面图在 /api/gui/<名字>.png；版本号带在地址里
-      gui: gui ? { base: '/api/gui/', v: gui.version } : null,
+      active: look.id,
+      choices: alts.length > 0 ? [{ id: BASE_LOOK, name: this.deps.looks?.baseName ?? '' }, ...alts.map((l) => ({ id: l.id, name: l.name }))] : [],
+      gui: gui ? { v: gui.version, urls: Object.fromEntries([...gui.files.keys()].map((part) => [part, `/api/gui/${part}.png?${which}v=${encodeURIComponent(gui.version)}`])) } : null,
       // 第 n 个图标在第 floor(n / (columns*rows)) 张图里，张内第 n % (columns*rows) 格；面板用到哪张才取哪张
       icons: icons
         ? {
             cell: icons.cell,
             columns: icons.columns,
             rows: icons.rows,
-            sheets: icons.files.map((_, n) => `/api/icons/sheet?n=${n}&v=${encodeURIComponent(icons.version)}`),
+            sheets: icons.files.map((_, n) => `/api/icons/sheet?${which}n=${n}&v=${encodeURIComponent(icons.version)}`),
           }
         : null,
-      textures: textures ? { url: `/api/textures/atlas.png?v=${encodeURIComponent(textures.version)}`, tile: textures.tile, columns: textures.columns, rows: textures.rows } : null,
+      textures: textures ? { url: `/api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}`, tile: textures.tile, columns: textures.columns, rows: textures.rows } : null,
     }
   }
 
   /** 物品图标图集的第 n 张图，原样给。没有这张时返回 undefined。 */
-  iconSheet(n: number): Buffer | undefined {
-    const file = this.itemIcons()?.files[n]
+  iconSheet(n: number, look?: string): Buffer | undefined {
+    const file = this.look(look).icons?.files[n]
     if (file === undefined) return undefined
     try {
       return fs.readFileSync(file)
@@ -206,20 +249,20 @@ export class PanelLive {
   }
 
   /** 一样东西的图标怎么画。 */
-  lookOf(id: string, meta: number): ItemLook {
-    const icon = this.itemIcons()?.indexOf(id, meta)
+  lookOf(id: string, meta: number, look: ActiveLook = this.look()): ItemLook {
+    const icon = look.icons?.indexOf(id, meta)
     if (icon !== undefined) return { icon }
     // 物品的 meta 可以很大（GregTech 的元物品）；只有 0–15 的才可能是放下去的方块
     if (meta >= 0 && meta <= 15) {
-      const look = this.blockLooks().of({ id, meta })
-      if (look.source !== 'hash' && !look.marker) {
-        const name = look.texTop ?? look.tex
-        const tile = name !== undefined ? this.deps.textures?.tiles.get(name) : undefined
+      const block = this.blockLooks().of({ id, meta })
+      if (block.source !== 'hash' && !block.marker) {
+        const name = block.texTop ?? block.tex
+        const tile = name !== undefined ? look.textures?.tiles.get(name) : undefined
         if (tile !== undefined) {
-          const tint = look.tintTop ?? look.tint
+          const tint = block.tintTop ?? block.tint
           return tint ? { tex: tile, tint } : { tex: tile }
         }
-        return { color: look.top, known: true }
+        return { color: block.top, known: true }
       }
     }
     return { color: stableColor(id), known: false }
@@ -243,12 +286,12 @@ export class PanelLive {
   }
 
   /** 身体给的一样东西 → 面板画的一样东西。认不出来（没有 id）时返回 undefined。 */
-  itemView(raw: Item | InventoryItem | null | undefined): ItemView | undefined {
+  itemView(raw: Item | InventoryItem | null | undefined, look: ActiveLook = this.look()): ItemView | undefined {
     if (!raw || typeof raw.id !== 'string' || raw.id.length === 0) return undefined
     const meta = finite(raw.meta) ? raw.meta : 0
     const server = typeof raw.name === 'string' && raw.name.length > 0 ? raw.name : undefined
     const name = nameOf(raw) ?? server ?? raw.id
-    const view: ItemView = { id: raw.id, meta, count: finite(raw.count) ? raw.count : 1, name, look: this.lookOf(raw.id, meta) }
+    const view: ItemView = { id: raw.id, meta, count: finite(raw.count) ? raw.count : 1, name, look: this.lookOf(raw.id, meta, look) }
     if (server !== undefined && server !== name) view.en = server
     const durability = (raw as InventoryItem).durability
     if (finite(durability)) view.durability = Math.max(0, Math.min(1, durability))
@@ -261,15 +304,16 @@ export class PanelLive {
    */
   async live(): Promise<unknown> {
     const now = this.deps.now()
-    if (this.liveCache && now - this.liveCache.at < LIVE_CACHE_MS) return this.liveCache.data
-    const data = await this.build(now)
-    this.liveCache = { at: now, data }
+    const look = this.look()
+    if (this.liveCache && this.liveCache.look === look.id && now - this.liveCache.at < LIVE_CACHE_MS) return this.liveCache.data
+    const data = await this.build(now, look)
+    this.liveCache = { at: now, look: look.id, data }
     return data
   }
 
-  private async build(now: number): Promise<unknown> {
+  private async build(now: number, look: ActiveLook): Promise<unknown> {
     const name = this.deps.config.get().bot.name
-    const base = { time: now, name, looks: this.looksInfo() }
+    const base = { time: now, name, looks: this.looksInfo(look) }
     if (this.deps.bridgeStatus().state !== 'connected') return { ...base, connected: false, online: false, reason: '没连上游戏' }
 
     const [st, si] = await Promise.allSettled([this.deps.bridge.botStatus(name), this.deps.bridge.serverInfo()])
@@ -290,7 +334,7 @@ export class PanelLive {
 
     const inventory: SlotView[] = []
     for (const raw of status.inventory ?? []) {
-      const item = this.itemView(raw)
+      const item = this.itemView(raw, look)
       if (item && finite(raw.slot)) inventory.push({ slot: raw.slot, item })
     }
     return {
@@ -313,24 +357,24 @@ export class PanelLive {
       settings: status.settings ?? {},
       inventory,
       // 协议里盔甲的顺序是 1.7.10 的 armorInventory：0 靴子、1 护腿、2 胸甲、3 头盔
-      armor: [0, 1, 2, 3].map((n) => this.itemView(status.armor?.[n]) ?? null),
+      armor: [0, 1, 2, 3].map((n) => this.itemView(status.armor?.[n], look) ?? null),
       // 穿在盔甲格以外的东西（探险背包 mod 的背上那一格）：在哪一格、是什么，罐里多少写在提示里
       worn: (status.worn ?? []).flatMap((w) => {
-        const item = this.itemView(w)
+        const item = this.itemView(w, look)
         return item ? [{ slot: w.slot, item, tanks: w.tanks ?? [] }] : []
       }),
-      screen: screen?.open ? this.screenView(screen) : null,
+      screen: screen?.open ? this.screenView(screen, look) : null,
       players: this.players(server, name, status),
       world: server ? { dayTime: server.dayTime ?? null, isDay: server.isDay ?? null, raining: server.raining ?? null, tps: server.tps ?? null } : null,
     }
   }
 
-  private screenView(screen: ScreenState): unknown {
+  private screenView(screen: ScreenState, look: ActiveLook): unknown {
     const slots: SlotView[] = []
     for (const s of screen.slots ?? []) {
       if (!finite(s.slot)) continue
       const view: SlotView = { slot: s.slot }
-      const item = this.itemView(s.item)
+      const item = this.itemView(s.item, look)
       if (item) view.item = item
       if (s.own) view.own = true
       if (s.takesNothing) view.takesNothing = true
@@ -343,7 +387,7 @@ export class PanelLive {
       name: screen.screen ?? '',
       slotCount: screen.slotCount ?? slots.length,
       slots,
-      cursor: this.itemView(screen.cursor) ?? null,
+      cursor: this.itemView(screen.cursor, look) ?? null,
       controls,
       ...(Array.isArray(all) && all.length > controls.length ? { controlsTotal: all.length } : {}),
     }
