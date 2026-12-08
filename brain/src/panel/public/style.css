@@ -353,9 +353,28 @@ a.lane-note.helper-note:hover { text-decoration: underline; }
 #logout { align-self: flex-start; padding-left: 0; }
 
 /* ── “现在”页 ── */
-.page-now { display: grid; grid-template-columns: minmax(0, 1fr) 384px; gap: 20px; align-items: start; }
-.now-left { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.now-game { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* 正好一屏高，不整页滚：三块各自滚。宽屏三栏并排，窄一点状态和最近几步叠在左边（下面的 @media） */
+.page-now {
+  display: grid;
+  grid-template-columns: minmax(360px, 1fr) minmax(400px, 1.15fr) minmax(384px, 440px);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "status activity game";
+  gap: 16px;
+  height: 100%;
+  max-width: none;
+  padding: 16px 20px;
+  overflow: hidden;
+}
+.now-status, .now-activity, .now-game { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
+.now-status { grid-area: status; overflow-y: auto; padding-right: 2px; }
+.now-game { grid-area: game; overflow-y: auto; padding-right: 2px; }
+.now-activity { grid-area: activity; gap: 10px; }
+.now-status > :empty { display: none; }
+.now-feed { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.now-feed > .feed { flex: 1 1 0; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.now-feed > .empty, .now-feed > .empty-state { margin: auto; }
+.now-say { flex: none; }
+.now-game > .card.map { flex: none; }
 
 .now-head { padding: 2px 2px 0; }
 .now-headline { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -933,9 +952,21 @@ a.pick:hover { text-decoration: none; background: var(--raised); }
 .toast.bad { background: #4a1b19; border-color: #7a2e2a; }
 
 /* ── 窄一些的窗口（游戏开在旁边）：状态区挪到上面，各页一列 ── */
+/* 放不下三栏：状态在左上（最多占一半高），最近几步在它下面，游戏里的样子在右边 */
+@media (max-width: 1560px) {
+  .page-now {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 400px);
+    grid-template-rows: minmax(0, auto) minmax(260px, 1fr);
+    grid-template-areas: "status game" "activity game";
+  }
+  .now-status { max-height: 52vh; }
+}
 @media (max-width: 1100px) {
-  .page-now { grid-template-columns: minmax(0, 1fr); }
+  .page-now { display: flex; flex-direction: column; height: auto; overflow: visible; padding: 20px 24px 28px; }
+  .now-status, .now-game { overflow: visible; max-height: none; }
   .now-game { order: -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; }
+  .now-feed { flex: none; }
+  .now-feed > .feed { max-height: 420px; }
 }
 @media (max-width: 940px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
