@@ -112,7 +112,7 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
 3. 给它工具：把匠魂镐、铲、斧扔到它脚边。
 4. 基地在已认领的区块里的话，你执行 `/team status 名字 ally` 把它设成盟友。没设的话它在领地里挖、放、开箱子都会被拒绝，并如实告诉你“被拒绝”。
 5. 皮肤：配置了 `newBotCommands` 的话自动设好；否则控制台或管理员执行 `skin 名字 set 某个正版用户名`。
-   服务器装了 Yes Steve Model（`ysmu`）的话，它的模型用 `aiplayer model 名字 模型名 [贴图名]` 设，只写 `aiplayer model 名字` 列出服务器加载了哪些模型。模型放在 `$SERVER/config/ysmu/custom/`，改了以后 `/ysm reload`。看得见模型的客户端也要装同一版 `ysmu`，没装的连不上。
+   服务器装了 Yes Steve Model（`ysmu`）的话，它的模型用 `aiplayer model 名字 模型名 [贴图名]` 设，只写 `aiplayer model 名字` 列出服务器加载了哪些模型。模型放在 `$SERVER/config/ysmu/custom/`，改了以后 `/ysm reload`。`ysmu` 的 1.0 系列和 1.9 系列（wufe8 的构建）都认；1.9 系列自带的模型在 `builtin/` 下成包，名字带包名，如 `wine_fox/07_jk`。看得见模型的客户端也要装同一版 `ysmu`，没装的连不上。
 6. 在游戏里叫它的名字说话。
 
 ## 更新
