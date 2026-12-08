@@ -1,6 +1,8 @@
-// “现在”页：一眼看出它此刻在干什么、是不是卡住了，和游戏里的它是什么样子。
-//   左边：一句话的现状；每条线的细节（模型想到第几步、例程调到哪了、身体的任务和排队的）；最近几步；最近说的话，可以直接回它一句。
-//   右边：游戏里的样子——血量和饥饿、位置朝向、物品栏（和游戏里一样的格子）、开着的界面、附近的人、脚下的俯视图。
+// “现在”页：一眼看出它此刻在干什么、是不是卡住了，和游戏里的它是什么样子。整页正好一屏高，三块各自滚动：
+//   状态：一句话的现状；每条线的细节（模型想到第几步、例程调到哪了、身体的任务和排队的）；子思维；工作清单。
+//   最近几步：它做的、说的、听到的，最新的在最下面；底下一行可以直接回它一句。
+//   游戏里的样子：血量和饥饿、位置朝向、物品栏（和游戏里一样的格子）、开着的界面、附近的人、脚下的俯视图。
+// 宽屏三栏并排；窄一点状态和最近几步上下叠在左边；再窄（游戏开在旁边）回到一列、整页滚。
 
 import { actions, agentLabel, bodyAgent, presenceOf, refresh, serverNow, state, watchLiveClosely } from './data.js'
 import { foodBar, hearts, inventoryPanel, screenPanel, slotDetail } from './items.js'
@@ -337,17 +339,24 @@ function renderTodo(el) {
   )
 }
 
-// ── 左边：最近几步、最近说的话 ──
+// ── 最近几步、回它一句 ──
 
 const FEED_TAGS = { say: ['', 'say'], heard: ['', 'heard'], step: ['模型', 'model'], tool: ['', 'model'], run: ['', 'routine'], relay: ['', 'relay'], error: ['出错', 'bad'] }
+
+/** 最多列几行：这一块有一整栏高，自己滚。 */
+const FEED_ROWS = 60
 
 function renderFeed(el) {
   const { items } = getTimeline()
   const live = new Set((state.status?.agents ?? []).map((a) => a.turn?.id ?? a.model?.turn).filter((id) => id !== undefined))
   // 在想的子思维：它那一段的编号是 h:h3
   for (const r of state.status?.helpers?.running ?? []) live.add(`h:${r.id}`)
-  const rows = recentActivity(items, 14, live)
-  put(el, 
+  const rows = recentActivity(items, FEED_ROWS, live)
+  // 最新的在最下面：看着最底下的时候跟着往下走；往上翻着看的时候不动
+  const old = el.querySelector('.feed')
+  const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 24
+  const keptTop = old?.scrollTop ?? 0
+  put(el,
     h('div', { class: 'card-head' }, h('h3', { text: '最近几步' }), h('a', { class: 'more', href: '#chat', text: '去对话页看全部' })),
     rows.length === 0
       ? empty('还没有活动', '跟它说句话，或者在游戏里叫它的名字。')
@@ -366,6 +375,8 @@ function renderFeed(el) {
           }),
         ),
   )
+  const list = el.querySelector('.feed')
+  if (list) list.scrollTop = atBottom ? list.scrollHeight : keptTop
 }
 
 function renderSay(el) {
@@ -435,8 +446,8 @@ function playersBlock(live) {
   )
 }
 
-function drawMap(canvas, data) {
-  const scale = Math.max(2, Math.floor(344 / Math.max(data.width, data.depth)))
+function drawMap(canvas, data, room = 344) {
+  const scale = Math.max(2, Math.floor(room / Math.max(data.width, data.depth)))
   canvas.width = data.width * scale
   canvas.height = data.depth * scale
   canvas.style.width = `${canvas.width}px`
@@ -499,6 +510,19 @@ function drawMap(canvas, data) {
   canvas.dataset.scale = String(scale)
 }
 
+/**
+ * 俯视图画多大：这一栏有多宽画多宽；这一栏自己滚（一屏高的布局）时，也不超过它下面剩的高度，免得为了地图整栏要滚。
+ * 标题和底下的说明（可能折成两行）大约占 108 像素。
+ */
+function mapRoom(card) {
+  const col = card.parentElement
+  const wide = card.clientWidth > 120 ? card.clientWidth - 36 : 344
+  // 整页滚的窄布局：别比原来大太多，免得把下面的状态挤到很远
+  if (!col || getComputedStyle(col).overflowY !== 'auto') return Math.min(wide, 400)
+  const left = col.getBoundingClientRect().bottom - card.getBoundingClientRect().top - 108
+  return Math.max(160, Math.min(wide, left))
+}
+
 function mapBlock() {
   const el = h('div', { class: 'card map' })
   const paint = () => {
@@ -508,7 +532,7 @@ function mapBlock() {
     if (!data.available) return put(el, head, h('p', { class: 'muted', text: `看不到：${data.reason}` }))
     const canvas = h('canvas', { class: 'map-canvas', role: 'img', 'aria-label': '它周围地表的俯视图' })
     const note = h('p', { class: 'hint map-note', text: '白色箭头是它（朝着箭头的方向），黄点是玩家。鼠标移上去看是什么方块。' })
-    drawMap(canvas, data)
+    drawMap(canvas, data, mapRoom(el))
     canvas.addEventListener('mousemove', (ev) => {
       const scale = Number(canvas.dataset.scale)
       const rect = canvas.getBoundingClientRect()
@@ -531,6 +555,13 @@ let mapSeen
 let lastMapAt = 0
 /** 俯视图多久重取一次。 */
 const MAP_EVERY_MS = 10_000
+
+/** 窗口大小变了：俯视图照新的地方重画（数据不用重取）。 */
+let resizeFrame = 0
+function repaintMap() {
+  cancelAnimationFrame(resizeFrame)
+  resizeFrame = requestAnimationFrame(() => root?.querySelector('.card.map')?.paint?.())
+}
 
 async function pollMap() {
   if (!root || root.hidden || document.hidden || !mapVisible) return
@@ -636,7 +667,8 @@ export function enter(el) {
   unsubscribe = []
   if (el.childElementCount === 0) {
     el.append(
-      h('div', { class: 'now-left' }, h('div', { class: 'now-work' }), h('div', { class: 'now-helpers' }), h('div', { class: 'now-todo-wrap' }), h('div', { class: 'card now-feed' }), h('div', { class: 'card now-say' })),
+      h('div', { class: 'now-status', 'aria-label': '它在干什么' }, h('div', { class: 'now-work' }), h('div', { class: 'now-helpers' }), h('div', { class: 'now-todo-wrap' })),
+      h('div', { class: 'now-activity', 'aria-label': '最近几步' }, h('div', { class: 'card now-feed' }), h('div', { class: 'card now-say' })),
       h('div', { class: 'now-game', 'aria-label': '游戏里的它' }),
     )
   }
@@ -665,11 +697,14 @@ export function enter(el) {
   if (Date.now() - lastMapAt > MAP_EVERY_MS) pollMap()
   clearInterval(mapTimer)
   mapTimer = setInterval(pollMap, MAP_EVERY_MS)
+  window.removeEventListener('resize', repaintMap)
+  window.addEventListener('resize', repaintMap)
 }
 
 export function leave() {
   for (const off of unsubscribe) off()
   unsubscribe = []
   clearInterval(mapTimer)
+  window.removeEventListener('resize', repaintMap)
   watchLiveClosely(false)
 }
