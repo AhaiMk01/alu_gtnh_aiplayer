@@ -1008,7 +1008,21 @@ describe('任务类工具', () => {
     })
     const [t2, t1] = (await s.run('task_status')).content.split('\n').slice(-2)
     assert.match(t1!, /\. Programmed circuit: now 9, it was 1; it stays 9 for the rounds still to come, and the body sets it back to 1 once this batch is done \(the machine runs no recipe and nothing this batch uses up is left in its input slots\); you are told when it has, or why it could not/)
-    assert.match(t2!, /partial result: put 2 item\(s\) into the machine — NOT everything went in: 1× gregtech:gt\.metaitem\.01\/32350 "Extruder Shape \(Plate\)" did not go in \(you carry 1\)\. Its input slots then held 1× gregtech:gt\.metaitem\.01\/32351 "Extruder Shape \(Rod\)", 2× gregtech:gt\.metaitem\.01\/11305 "Steel Ingot"; net inventory gain: none/)
+    assert.match(t2!, /partial result: put 2 item\(s\) into the machine — NOT everything went in: 1× gregtech:gt\.metaitem\.01\/32350 "Extruder Shape \(Plate\)" did not go in \(you carry 1: its input slots had no room for it\)\. Its input slots then held 1× gregtech:gt\.metaitem\.01\/32351 "Extruder Shape \(Rod\)", 2× gregtech:gt\.metaitem\.01\/11305 "Steel Ingot"; net inventory gain: none/)
+  })
+
+  it('身上连一轮的料都不够：process 当场以 no_material 失败，像 craft 一样列出缺什么、身上有几个', async (t) => {
+    const s = setup(t)
+    s.game.handlers['task.list'] = () => ({
+      active: null,
+      queue: [],
+      recent: [
+        { id: 't1', type: 'process', state: 'failed', finishedAt: 100, params: { type: 'process', machine: { x: 1, y: 2, z: 3 }, inputs: [{ id: 'gregtech:gt.blockmachines', meta: 1246, count: 6 }] }, error: { code: 'no_material', message: 'you carry less than one round needs of the inputs listed; nothing was put in. Fetch them first (counts are what the whole batch still lacks)', detail: { missing: [{ id: 'gregtech:gt.blockmachines', meta: 1246, name: '1x Tin Cable', count: 6, have: 0 }] } } },
+      ],
+    })
+    const last = (await s.run('task_status')).content.split('\n').at(-1)!
+    assert.match(last, /no_material: you carry less than one round needs/)
+    assert.match(last, /missing \(not in your inventory, per ingredient\): 6× gregtech:gt\.blockmachines\/1246 "1x Tin Cable"[^;]*, you carry 0/)
   })
 
   it('机器做的不是要的东西（意见簿 f5：组装机带着电路 1，铁杆 + 铁环做成了铁栅栏、被自动输出推进箱子）：任务是失败，取回来的没用上的原料不说成“又一些产物”，铁栅栏在哪写着', async (t) => {
