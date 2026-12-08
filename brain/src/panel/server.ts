@@ -23,7 +23,8 @@ import type { DesignWorkspace } from '../design/index.ts'
 import { listAdapters } from '../llm/index.ts'
 import type { ProviderConfig, RemoteModelsResult, TestConnectionResult } from '../llm/index.ts'
 import { StructureBook } from '../packdata/index.ts'
-import type { GuideBook, TextureAtlas, TooltipTable } from '../packdata/index.ts'
+import { isGuiPart } from '../packdata/gui.ts'
+import type { GuideBook, GuiLook, TextureAtlas, TooltipTable } from '../packdata/index.ts'
 import { PlannerStoreError } from '../planner/store.ts'
 import { pictureMediaType } from '../store/pictures.ts'
 import type { PlannerWorkspace, PlannerReadSection } from '../planner/workspace.ts'
@@ -82,6 +83,8 @@ export interface PanelDeps {
   pictures?: { get(id: string): Buffer | undefined; blocks(id: string): unknown }
   /** 方块贴图的图集（本地资料里的 textures/）。没提供时三维预览按方块颜色画。 */
   textures?: TextureAtlas
+  /** 游戏界面的样子（本地资料里的 gui/）。没提供时物品栏用面板自己画的灰底。 */
+  gui?: GuiLook
   /** 多方块机器怎么搭（本地资料里的 structures.jsonl）。没提供时“多方块结构”一块说明没有这份资料。 */
   structures?: StructureBook
   /** 游戏内指南（本地资料里的 guide.jsonl）。没提供时 /api/guide 说没有这份资料。 */
@@ -453,6 +456,10 @@ export class PanelServer {
     }
     if (route === '/textures/atlas.png' && method === 'GET') {
       this.textureAtlas(res)
+      return
+    }
+    if (route.startsWith('/gui/') && route.endsWith('.png') && method === 'GET') {
+      this.guiPart(res, route.slice('/gui/'.length, -'.png'.length))
       return
     }
     if (route === '/production/export' && method === 'GET') {
@@ -1403,6 +1410,20 @@ export class PanelServer {
       /* 文件没了：当没有 */
     }
     if (!png) throw new HttpError(404, 'not_found', '没有方块贴图')
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'private, max-age=604800, immutable' })
+    res.end(png)
+  }
+
+  /** 游戏界面的一张图，原样给。地址里带着版本，所以可以让浏览器一直留着。 */
+  private guiPart(res: http.ServerResponse, name: string): void {
+    const file = isGuiPart(name) ? this.deps.gui?.files.get(name) : undefined
+    let png: Buffer | undefined
+    try {
+      if (file !== undefined) png = fs.readFileSync(file)
+    } catch {
+      /* 文件没了：当没有 */
+    }
+    if (!png) throw new HttpError(404, 'not_found', '没有这张界面图')
     res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length, 'Cache-Control': 'private, max-age=604800, immutable' })
     res.end(png)
   }

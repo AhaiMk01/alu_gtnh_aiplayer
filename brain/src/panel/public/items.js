@@ -425,6 +425,48 @@ function drawSprite(ctx, rows, colors, x0, scale, fill) {
   }
 }
 
+// 游戏界面的图（本地资料里的 gui/，可能是资源包的样子）。有就贴图，没有或者还没取到就用上面的像素画。
+const GUI_PARTS = ['heart', 'heart-half', 'heart-empty', 'food', 'food-half', 'food-empty']
+let gui = { key: null, images: new Map() }
+
+/**
+ * 用上 looks.gui 说的那套界面图：格子、面板边框交给 CSS（html 上的 data-gui 和两个变量），心和鸡腿取成图片。
+ * 图片都到了以后调一次 onReady（让页面重画）。同一套图只取一次。
+ */
+export function applyGui(info, onReady) {
+  const key = info ? `${info.base}|${info.v}` : null
+  if (key === gui.key) return
+  gui = { key, images: new Map() }
+  const root = document.documentElement
+  if (!info) {
+    delete root.dataset.gui
+    return
+  }
+  const url = (name) => `${info.base}${name}.png?v=${encodeURIComponent(info.v)}`
+  root.style.setProperty('--gui-panel', `url("${url('panel')}")`)
+  root.style.setProperty('--gui-slot', `url("${url('slot')}")`)
+  root.dataset.gui = 'on'
+  const mine = gui
+  let left = GUI_PARTS.length
+  for (const name of GUI_PARTS) {
+    const img = new Image()
+    img.onload = () => {
+      if (gui !== mine) return
+      mine.images.set(name, img)
+      if (--left === 0) onReady?.()
+    }
+    img.src = url(name)
+  }
+}
+
+function drawPip(ctx, kind, x0, scale, fill) {
+  const img = gui.images.get(fill === 1 ? kind : fill === 0.5 ? `${kind}-half` : `${kind}-empty`)
+  if (!img) return false
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(img, x0, 0, 9 * scale, 9 * scale)
+  return true
+}
+
 /** 一排心或者鸡腿。value 是 0–max 的点数（两点一个图标）。 */
 function pips(rows, colors, value, max, scale, label) {
   const n = Math.max(1, Math.ceil(max / 2))
@@ -437,7 +479,8 @@ function pips(rows, colors, value, max, scale, label) {
   if (!ctx) return canvas
   for (let i = 0; i < n; i++) {
     const left = value - i * 2
-    drawSprite(ctx, rows, colors, i * 8 * scale, scale, left >= 2 ? 1 : left >= 1 ? 0.5 : 0)
+    const fill = left >= 2 ? 1 : left >= 1 ? 0.5 : 0
+    if (!drawPip(ctx, rows === HEART ? 'heart' : 'food', i * 8 * scale, scale, fill)) drawSprite(ctx, rows, colors, i * 8 * scale, scale, fill)
   }
   return canvas
 }

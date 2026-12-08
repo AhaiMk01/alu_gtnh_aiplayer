@@ -17,6 +17,8 @@ import path from 'node:path'
 import { BUILTIN_BLOCK_COLORS, parseBlockColor } from './blocks.ts'
 import type { BlockColor } from './blocks.ts'
 import { RecipeBook } from './recipes.ts'
+import { parseGui } from './gui.ts'
+import type { GuiLook } from './gui.ts'
 import { parseAtlas } from './textures.ts'
 import type { TextureAtlas } from './textures.ts'
 import { ItemTable, parseItem } from './items.ts'
@@ -28,6 +30,7 @@ import { errorText, isRecord } from '../util.ts'
 export { BUILTIN_BLOCK_COLORS } from './blocks.ts'
 export type { BlockColor } from './blocks.ts'
 export type { TextureAtlas } from './textures.ts'
+export type { GuiLook } from './gui.ts'
 export { ANY_META, CIRCUIT_ID, RecipeBook } from './recipes.ts'
 export type { Recipe, RecipeFluid, RecipeHandler, RecipeSlot, RecipeStack } from './recipes.ts'
 export { ItemTable } from './items.ts'
@@ -56,6 +59,8 @@ export interface PackData {
   blocks?: BlockColor[]
   /** 方块贴图的图集（textures/）。没有时面板的三维预览按颜色画。 */
   textures?: TextureAtlas
+  /** 游戏界面的样子（gui/）：面板画物品栏用。没有时用面板自己画的灰底。 */
+  gui?: GuiLook
   /** 配方册（handlers.json、recipes.jsonl）。没有时查做法、合成退回去问服务器。 */
   recipes?: RecipeBook
   /** 多方块机器怎么搭（structures.jsonl）。没有时查不了结构。 */
@@ -202,6 +207,23 @@ function loadRecipes(dir: string, log: (message: string) => void): RecipeBook | 
   }
 }
 
+function loadGui(dir: string, log: (message: string) => void): GuiLook | undefined {
+  const flat = '面板的物品栏用自己画的灰底'
+  try {
+    const index = readText(path.join(dir, 'gui', 'gui.json'))
+    if (index === undefined) {
+      log(`没有游戏界面的图（gui/），${flat}。生成办法见 docs/PACKDATA.md。`)
+      return undefined
+    }
+    const gui = parseGui(JSON.parse(index), path.join(dir, 'gui'))
+    log(`游戏界面的图：取自 ${gui.source}。`)
+    return gui
+  } catch (e) {
+    log(`游戏界面的图读不了（${errorText(e)}），${flat}。`)
+    return undefined
+  }
+}
+
 function loadTextures(dir: string, log: (message: string) => void): TextureAtlas | undefined {
   const flat = '面板的三维预览按方块颜色画'
   try {
@@ -319,6 +341,8 @@ export function loadPackData(dir: string, log: (message: string) => void = () =>
   if (blocks) data.blocks = blocks
   const textures = loadTextures(dir, log)
   if (textures) data.textures = textures
+  const gui = loadGui(dir, log)
+  if (gui) data.gui = gui
   const recipes = loadRecipes(dir, log)
   if (recipes) {
     data.recipes = recipes

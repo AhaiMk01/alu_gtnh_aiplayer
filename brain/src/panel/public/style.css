@@ -508,6 +508,21 @@ ul.plain.helper-list > li:first-child { border-top: 0; }
 .slot.held { z-index: 1; outline: 2px solid #fff; outline-offset: 0; box-shadow: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff, 0 0 0 4px #222; }
 .slot.ghost .icon { opacity: 0.45; }
 .slot .mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; color: #6f6f6f; }
+/* 本地资料里有游戏界面的图（gui/，可能是资源包的样子）时，面板和格子贴那几张图，放大两倍 */
+:root[data-gui] .mc-panel {
+  border: 8px solid transparent;
+  border-radius: 0;
+  border-image: var(--gui-panel) 4 fill / 8px;
+  image-rendering: pixelated;
+  box-shadow: none;
+  background: none;
+  padding: 4px 6px 6px;
+}
+:root[data-gui] .slot { background: var(--gui-slot) 0 0 / 36px 36px no-repeat; box-shadow: none; image-rendering: pixelated; }
+:root[data-gui] .slot:hover:not(:disabled), :root[data-gui] .slot:focus-visible { background: var(--gui-slot) 0 0 / 36px 36px no-repeat; box-shadow: inset 0 0 0 18px rgba(255, 255, 255, 0.3); }
+:root[data-gui] .slot.output { box-shadow: inset 0 0 0 18px rgba(167, 120, 40, 0.25); }
+:root[data-gui] .slot.held { box-shadow: 0 0 0 4px #222; }
+:root[data-gui] .ctl-light, :root[data-gui] .ctl-tank { box-shadow: none; border: 2px solid rgba(0, 0, 0, 0.35); }
 .icon { display: block; }
 .icon.sprite { image-rendering: pixelated; background-repeat: no-repeat; }
 .icon.swatch { display: grid; place-items: center; font-weight: 700; line-height: 1; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.3); overflow: hidden; }

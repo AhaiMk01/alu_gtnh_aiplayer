@@ -26,6 +26,7 @@
 | `items.jsonl` | 物品表，见“物品” | `tools/export-packdata` |
 | `blocks.jsonl` | 方块颜色表，见“方块颜色” | `tools/export-packdata` |
 | `textures/atlas.png` `textures/atlas.json` | 方块贴图的图集，见“方块贴图” | `make-packdata.py textures` |
+| `gui/*.png` `gui/gui.json` | 游戏界面的样子（格子、面板边框、心和鸡腿），见“游戏界面的样子” | `make-packdata.py gui` |
 | `icons/icons.json` `icons/icons-000.png` … | 每个物品在物品栏里的样子，见“物品图标” | `tools/export-packdata` |
 | `tooltips.jsonl` | 每个物品的悬停提示文字（名字下面的那几行，以及按住 Shift 时的那一版），见“物品的提示文字” | `tools/export-packdata` |
 | `recipes.jsonl` `handlers.json` `structures.jsonl` `carving.jsonl` | 配方册、多方块结构、凿子的组，见“配方” | `tools/export-packdata` |
@@ -558,10 +559,12 @@ tools/make-packdata.py textures \
 - `--client`：客户端包。里面所有的 `*.jar`（mod 的 jar 是套在 zip 里的）都会翻一遍，不解压到磁盘。
 - `--jar`：另外再翻的 jar，可以给多个。原版的方块贴图在原版客户端 jar 里，客户端包里没有它，所以要单独给。
 - `--blocks`：方块颜色表在哪，默认是 `--out` 目录下的 `blocks.jsonl`。所以要先有 `blocks.jsonl`（并且带 `tex` 字段）。
+- `--pack`：资源包（zip），可以给多个。资源包里有的贴图换掉 mod 和原版的，和游戏里开着这个资源包一样；先给的在上面（游戏资源包列表的顺序）。
 - `--tile`：图集里一张贴图的边长，16（默认）或 32。
 
 取哪些贴图：`blocks.jsonl` 里 `tex` / `texTop` 点到的全部，加上原版的全部方块贴图（`assets/minecraft/textures/blocks/` 下面那一层；大脑给颜色表里没有的常见原版方块——草方块、水、树叶、玻璃——配贴图时要用）。
-贴图名 `chisel:marble/raw` 对应 jar 里的 `assets/chisel/textures/blocks/marble/raw.png`；没有冒号的（`stone`）在 `assets/minecraft/` 下。同一个文件好几个 jar 里都有时，客户端包里的 mod 先于 `--jar` 给的（mod 换掉原版贴图时用 mod 的，和游戏里一样），mod 之间按 jar 的文件名排。
+贴图名 `chisel:marble/raw` 对应 jar 里的 `assets/chisel/textures/blocks/marble/raw.png`；没有冒号的（`stone`）在 `assets/minecraft/` 下。同一个文件好几个 jar 里都有时，`--pack` 先于客户端包里的 mod，mod 先于 `--jar` 给的（mod 换掉原版贴图时用 mod 的，和游戏里一样），mod 之间按 jar 的文件名排。
+排在前面的那一份读不了（比如资源包里那个文件其实不是 PNG）时用下一份，并在 stderr 说一句。
 
 每张贴图变成图集里的一格：
 
@@ -588,6 +591,33 @@ tools/make-packdata.py textures \
 
 大脑启动时只读 `atlas.json`（建“贴图名 → 第几格”的表），`atlas.png` 不解码，原样交给面板（`GET /api/textures/atlas.png`）。
 没有这两个文件、或者读不了时，三维预览按方块颜色画，别的不受影响。大脑自己画给模型看的简图现在只用颜色，不用贴图。
+
+大脑运行期间换掉 `textures/` 不安全：大脑记着旧的“贴图名 → 第几格”，却按请求从磁盘读新的 `atlas.png`，到重启前三维预览的贴图对不上。换贴图在大脑停着的时候做。
+
+## 游戏界面的样子
+
+面板的物品栏照游戏的界面画。`gui/` 里是从游戏界面图上切下来的几张小图，面板贴上它们；用了资源包的话就是资源包的样子：
+
+```sh
+tools/make-packdata.py gui \
+  --pack Modernity-GTNH-UI.zip --pack Modernity-29x.zip \
+  --jar client/libraries/com/mojang/minecraft/1.7.10/minecraft-1.7.10-client.jar \
+  --out brain/packdata
+```
+
+- `--pack`：资源包，可以给多个，先给的在上面。
+- `--jar`：原版客户端 jar。资源包没换的图从这里取；不用资源包时只给它，就是原版的样子。
+
+从 `assets/minecraft/textures/gui/container/inventory.png` 和 `assets/minecraft/textures/gui/icons.png` 上按原版 256×256 的坐标切（资源包照原版的位置画；两倍、四倍大的图按倍数取点）：
+
+- `slot.png`：一个格子，18×18，取主物品栏第二行第二格 (25,101)。第一行有的资源包在几行外面画了一圈框，会切到。
+- `panel.png`：面板的九宫格，9×9。四个角是物品栏界面（176×166）的 4×4 角，四条边和中间各取一个像素。面板用 `border-image` 放大两倍贴。
+- `heart.png` `heart-half.png` `heart-empty.png`、`food.png` `food-half.png` `food-empty.png`：9×9。空的是底（`icons.png` 的 (16,0) 和 (16,27)），满的、半个是底上再盖 (52,·)、(61,·)，和游戏画血条的方法一样。
+- `gui.json`：`{format, generatedAt, source, parts}`；`source` 是实际取到图的包。`meta.json` 的 `gui` 一节是 `{format, source, generatedAt}`。
+
+大脑启动时检查这几张图都在，面板从 `GET /api/gui/<名字>.png?v=<generatedAt>` 取。没有 `gui/` 或缺图时面板用自己画的灰底和像素画的心，别的不受影响。
+
+物品图标（`icons/`）是游戏自己画的，资源包要在导出图标时开着才会体现在图标上：在导出用的客户端的 `options.txt` 里把资源包写进 `resourcePacks`，再 `tools/export-packdata --only icons`。
 
 ## 配方
 

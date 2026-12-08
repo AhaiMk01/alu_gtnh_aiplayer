@@ -406,6 +406,7 @@ async function main(): Promise<void> {
     feedback,
     pictures,
     ...(packdata.textures ? { textures: packdata.textures } : {}),
+    ...(packdata.gui ? { gui: packdata.gui } : {}),
     ...(packdata.structures ? { structures: packdata.structures } : {}),
     ...(packdata.guide ? { guide: packdata.guide } : {}),
     ...(packdata.tooltips ? { tooltips: packdata.tooltips } : {}),

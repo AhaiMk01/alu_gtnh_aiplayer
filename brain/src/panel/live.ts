@@ -19,7 +19,7 @@ import type { BotStatus, InventoryItem, Item, ScanResult, ScreenState, ServerInf
 import type { DesignWorkspace } from '../design/index.ts'
 import { itemIconsStillValid, loadItemIcons } from '../packdata/icons.ts'
 import type { ItemIcons } from '../packdata/icons.ts'
-import type { TextureAtlas } from '../packdata/index.ts'
+import type { GuiLook, TextureAtlas } from '../packdata/index.ts'
 import { BlockLooks, stableColor } from '../render/index.ts'
 import type { RGB } from '../render/index.ts'
 import type { ConfigStore } from '../store/config.ts'
@@ -84,6 +84,8 @@ export interface LiveDeps {
   bridgeStatus(): BridgeStatus
   design: DesignWorkspace
   textures?: TextureAtlas
+  /** 游戏界面的样子（本地资料里的 gui/）。没有时面板用自己画的灰底。 */
+  gui?: GuiLook
   /** 物品图标图集。false：没有，也不用去找；不给：自己到配置的 packdata 目录里找一次。 */
   icons?: ItemIcons | false
   now(): number
@@ -172,10 +174,13 @@ export class PanelLive {
   }
 
   /** 面板画图标要的两张图集在哪、怎么切。哪张没有就是 null。 */
-  looksInfo(): { icons: unknown; textures: unknown } {
+  looksInfo(): { icons: unknown; textures: unknown; gui: unknown } {
     const icons = this.itemIcons()
     const textures = this.deps.textures
+    const gui = this.deps.gui
     return {
+      // 每张界面图在 /api/gui/<名字>.png；版本号带在地址里
+      gui: gui ? { base: '/api/gui/', v: gui.version } : null,
       // 第 n 个图标在第 floor(n / (columns*rows)) 张图里，张内第 n % (columns*rows) 格；面板用到哪张才取哪张
       icons: icons
         ? {
