@@ -464,6 +464,8 @@ ul.plain.helper-list > li:first-child { border-top: 0; }
 
 /* ── 游戏里的界面：经典的灰底、凹槽格子 ── */
 .mc-wrap { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.look-choice { display: flex; align-items: center; gap: 6px; font-size: 0.85em; }
+.look-choice select { width: auto; margin: 0; }
 .mc-panel {
   width: 352px;
   max-width: 100%;

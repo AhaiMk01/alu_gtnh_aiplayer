@@ -434,7 +434,7 @@ let gui = { key: null, images: new Map() }
  * 图片都到了以后调一次 onReady（让页面重画）。同一套图只取一次。
  */
 export function applyGui(info, onReady) {
-  const key = info ? `${info.base}|${info.v}` : null
+  const key = info ? JSON.stringify(info.urls) : null
   if (key === gui.key) return
   gui = { key, images: new Map() }
   const root = document.documentElement
@@ -442,7 +442,7 @@ export function applyGui(info, onReady) {
     delete root.dataset.gui
     return
   }
-  const url = (name) => `${info.base}${name}.png?v=${encodeURIComponent(info.v)}`
+  const url = (name) => info.urls[name]
   root.style.setProperty('--gui-panel', `url("${url('panel')}")`)
   root.style.setProperty('--gui-slot', `url("${url('slot')}")`)
   root.dataset.gui = 'on'

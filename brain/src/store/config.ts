@@ -15,6 +15,8 @@ export interface PanelConfig {
   password: string
   /** 给会话 cookie 签名用。 */
   sessionSecret: string
+  /** 面板用哪一套外观（packdata 的 looks/ 下面的目录名）；空串是顶层那一套。 */
+  look: string
 }
 
 export interface BridgeConfig {
@@ -238,7 +240,7 @@ export const CONFIG_VERSION = 3
 export function defaultConfig(): BrainConfig {
   return {
     version: CONFIG_VERSION,
-    panel: { host: '127.0.0.1', port: 28765, password: '', sessionSecret: '' },
+    panel: { host: '127.0.0.1', port: 28765, password: '', sessionSecret: '', look: '' },
     bridge: { host: '127.0.0.1', port: DEFAULT_BRIDGE_PORT, token: '', tokenFile: '', requestTimeoutMs: 10_000 },
     bot: {
       name: 'Alu',
@@ -482,6 +484,7 @@ export function normalizeConfig(raw: unknown): BrainConfig {
       port: int(panel.port, d.panel.port, 0, 65535),
       password: str(panel.password, ''),
       sessionSecret: str(panel.sessionSecret, ''),
+      look: str(panel.look, '').trim().slice(0, 32),
     },
     bridge: {
       host: str(bridge.host, d.bridge.host).trim() || d.bridge.host,

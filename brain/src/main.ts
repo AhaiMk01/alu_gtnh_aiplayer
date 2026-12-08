@@ -22,6 +22,7 @@ import type { LlmClient } from './llm/index.ts'
 import { pruneSessionCursors } from './llm/subscription.ts'
 import { loadItemIcons } from './packdata/icons.ts'
 import { loadPackData } from './packdata/index.ts'
+import { loadLooks } from './packdata/looks.ts'
 import { useLocalNames } from './tools/format.ts'
 import { PanelServer } from './panel/server.ts'
 import { PlannerEngine } from './planner/engine.ts'
@@ -407,6 +408,7 @@ async function main(): Promise<void> {
     pictures,
     ...(packdata.textures ? { textures: packdata.textures } : {}),
     ...(packdata.gui ? { gui: packdata.gui } : {}),
+    looks: loadLooks(packdata.dir, (message) => info(`[packdata] ${message}`)),
     ...(packdata.structures ? { structures: packdata.structures } : {}),
     ...(packdata.guide ? { guide: packdata.guide } : {}),
     ...(packdata.tooltips ? { tooltips: packdata.tooltips } : {}),

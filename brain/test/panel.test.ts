@@ -11,6 +11,7 @@ import type { ProviderConfig, RemoteModelsResult, TestConnectionResult } from '.
 import { LlmError } from '../src/llm/index.ts'
 import { DesignWorkspace, decodePng } from '../src/design/index.ts'
 import { GUI_PARTS } from '../src/packdata/gui.ts'
+import type { PanelLooks } from '../src/packdata/looks.ts'
 import { itemLines, parseItemIcons } from '../src/packdata/icons.ts'
 import type { ItemIcons } from '../src/packdata/icons.ts'
 import { ItemTable, StructureBook, TooltipTable, loadPackData } from '../src/packdata/index.ts'
@@ -46,7 +47,7 @@ const FULL_KEY = 'sk-live-ABCDEFGHIJKLMNOP-9876'
  * lines：给了就接上真的两条线（agent-harness 的 makeAgent 造的：真的 Lines、两份历史、假的游戏和假的模型），
  * 不给就是只记下收到什么的桩。
  */
-async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { testConnection?: PanelDeps['testConnection']; textures?: TextureAtlas; gui?: GuiLook; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
+async function setup(t: { after(fn: () => void | Promise<void>): void }, env: NodeJS.ProcessEnv = {}, opts: { testConnection?: PanelDeps['testConnection']; textures?: TextureAtlas; gui?: GuiLook; looks?: PanelLooks; structures?: StructureBook; guide?: GuideBook; tooltips?: TooltipTable; log?: ActivityLog; dir?: { dir: string; cleanup(): void }; lines?: AgentHarness; icons?: ItemIcons; packdata?: PackData; planner?: PlannerWorkspace } = {}) {
   const tmp = opts.dir ?? (opts.lines ? { dir: opts.lines.dir, cleanup: opts.lines.cleanup } : tmpDir())
   const config = new ConfigStore(tmp.dir, overridesFromEnv(env))
   const game = opts.lines?.game ?? new FakeGame()
@@ -77,6 +78,7 @@ async function setup(t: { after(fn: () => void | Promise<void>): void }, env: No
     pictures,
     ...(opts.textures ? { textures: opts.textures } : {}),
     ...(opts.gui ? { gui: opts.gui } : {}),
+    ...(opts.looks ? { looks: opts.looks } : {}),
     ...(opts.structures ? { structures: opts.structures } : {}),
     ...(opts.guide ? { guide: opts.guide } : {}),
     ...(opts.tooltips ? { tooltips: opts.tooltips } : {}),
@@ -1947,8 +1949,11 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     await s.login()
     s.game.handlers['bot.status'] = () => ({ name: 'Alu', online: true, dim: 0, pos: { x: 0.5, y: 64, z: 0.5 }, block: { x: 0, y: 64, z: 0 }, inventory: [] })
     const live = (await s.call('GET', '/api/live')).json
-    assert.deepEqual(live.looks.gui, { base: '/api/gui/', v: '2026-12-08T00:00:00Z' })
-    const slot = await s.call('GET', `/api/gui/slot.png?v=${encodeURIComponent(live.looks.gui.v)}`)
+    assert.equal(live.looks.gui.urls.slot, '/api/gui/slot.png?v=2026-12-08T00%3A00%3A00Z')
+    assert.deepEqual(Object.keys(live.looks.gui.urls), [...GUI_PARTS])
+    // 只有一套外观：没得选
+    assert.deepEqual([live.looks.active, live.looks.choices], ['', []])
+    const slot = await s.call('GET', live.looks.gui.urls.slot)
     assert.deepEqual([slot.status, slot.headers.get('content-type'), slot.text], [200, 'image/png', 'png of slot'])
     assert.match(slot.headers.get('cache-control') ?? '', /immutable/)
     assert.equal((await s.call('GET', '/api/gui/heart-half.png')).text, 'png of heart-half')
@@ -1957,6 +1962,40 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     const bare = await setup(t)
     await bare.login()
     assert.equal((await bare.call('GET', '/api/gui/slot.png')).status, 404)
+  })
+
+  it('几套外观：面板里换一套，记在设置里；地址带着是哪一套，换了以后旧地址取到的还是旧的图；没有的那套换不过去', async (t) => {
+    const dir = tmpDir()
+    t.after(dir.cleanup)
+    const guiOf = (tag: string, version: string): GuiLook => ({
+      files: new Map(GUI_PARTS.map((part) => {
+        const file = path.join(dir.dir, `${tag}-${part}.png`)
+        fs.writeFileSync(file, `${tag} ${part}`)
+        return [part, file] as const
+      })),
+      version,
+      source: `${tag}.zip`,
+    })
+    const s = await setup(t, {}, { gui: guiOf('vanilla', 'v1'), looks: { baseName: '原版', alts: [{ id: 'modernity', name: 'Modernity', gui: guiOf('modern', 'm1') }] } })
+    await s.login()
+    s.game.handlers['bot.status'] = () => ({ name: 'Alu', online: true, dim: 0, pos: { x: 0.5, y: 64, z: 0.5 }, block: { x: 0, y: 64, z: 0 }, inventory: [] })
+    const before = (await s.call('GET', '/api/live')).json.looks
+    assert.deepEqual([before.active, before.choices], ['', [{ id: '', name: '原版' }, { id: 'modernity', name: 'Modernity' }]])
+    assert.equal((await s.call('GET', before.gui.urls.slot)).text, 'vanilla slot')
+
+    for (const bad of [{ id: 'nope' }, { id: 3 }, {}]) assert.equal((await s.call('PUT', '/api/looks', bad)).status, 400, JSON.stringify(bad))
+    assert.equal((await s.call('PUT', '/api/looks', { id: 'modernity' })).status, 200)
+    assert.equal(s.config.get().panel.look, 'modernity')
+    const after = (await s.call('GET', '/api/live')).json.looks
+    assert.equal(after.active, 'modernity')
+    assert.equal(after.gui.urls.slot, '/api/gui/slot.png?look=modernity&v=m1')
+    assert.equal((await s.call('GET', after.gui.urls.slot)).text, 'modern slot')
+    // 换了以后，页面上还没重画的旧地址照样取到原版的图，不会一半新一半旧
+    assert.equal((await s.call('GET', before.gui.urls.slot)).text, 'vanilla slot')
+
+    // 换回去
+    assert.equal((await s.call('PUT', '/api/looks', { id: '' })).status, 200)
+    assert.equal((await s.call('GET', '/api/live')).json.looks.active, '')
   })
 
   it('图集在大脑运行期间被重新导出了：不再用旧的行号去指新的图（宁可没图也不能错位）', async (t) => {

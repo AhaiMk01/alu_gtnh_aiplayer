@@ -207,7 +207,7 @@ function loadRecipes(dir: string, log: (message: string) => void): RecipeBook | 
   }
 }
 
-function loadGui(dir: string, log: (message: string) => void): GuiLook | undefined {
+export function loadGui(dir: string, log: (message: string) => void): GuiLook | undefined {
   const flat = '面板的物品栏用自己画的灰底'
   try {
     const index = readText(path.join(dir, 'gui', 'gui.json'))
@@ -224,7 +224,7 @@ function loadGui(dir: string, log: (message: string) => void): GuiLook | undefin
   }
 }
 
-function loadTextures(dir: string, log: (message: string) => void): TextureAtlas | undefined {
+export function loadTextures(dir: string, log: (message: string) => void): TextureAtlas | undefined {
   const flat = '面板的三维预览按方块颜色画'
   try {
     const index = readText(path.join(dir, 'textures', 'atlas.json'))
