@@ -224,6 +224,7 @@ public final class ProcessTask extends Task {
         if (inputs.isEmpty()) {
             beginPouring();
         } else {
+            if (!carriesOneRound()) return;
             phase = multi ? "going to the input bus" : "going to the machine";
             trip = new ContainerTrip(bot, loadAt[0], loadAt[1], loadAt[2]);
             inputsLeft = new int[inputs.size()];
@@ -242,6 +243,61 @@ public final class ProcessTask extends Task {
                 return true;
             }, "this " + (multi ? "input bus" : "machine") + " has no programmed-circuit setting; nothing was put in");
         }
+    }
+
+    /**
+     * Whether the bot carries one round's worth of every input. A machine given part of a recipe never starts:
+     * walking there, loading and waiting only to take it all back out would hide that the materials were never
+     * fetched. With no rounds given, one of each is enough.
+     */
+    private boolean carriesOneRound() {
+        int rounds = progressTotal;
+        if (rounds <= 0 && params.has("recipe") && params.get("recipe")
+            .isJsonObject()) rounds = J.i(params.getAsJsonObject("recipe"), "rounds", 0);
+        JsonArray missing = new JsonArray();
+        for (ItemFilter f : inputs) {
+            int perRound = rounds > 0 ? Math.max(1, f.count / rounds) : 1;
+            int have = 0;
+            for (ItemStack s : bot.player().inventory.mainInventory) if (f.matches(s)) have += s.stackSize;
+            if (have >= perRound) continue;
+            JsonObject o = Kinds.of(new ItemStack(f.item, 1, Math.max(0, f.meta)));
+            if (f.meta < 0) o.remove("meta");
+            o.addProperty("count", f.count - have);
+            o.addProperty("have", have);
+            missing.add(o);
+        }
+        if (missing.size() == 0) return true;
+        JsonObject detail = new JsonObject();
+        detail.add("missing", missing);
+        fail(
+            "no_material",
+            "you carry less than one round needs of the inputs listed; nothing was put in. Fetch them first (counts are what the whole batch still lacks)",
+            detail);
+        return false;
+    }
+
+    /** What the input slots hold that is none of the inputs: an old mould, another recipe's leftovers. */
+    private JsonArray strangers() {
+        Kinds held = new Kinds();
+        TileEntity where = loadAt == null ? null : tile(loadAt);
+        int[] in = where == null ? null : Machines.inputSlots(where);
+        if (in == null || !(where instanceof IInventory)) return held.toJson();
+        for (int i = 0; i < in[1]; i++) {
+            ItemStack st = ((IInventory) where).getStackInSlot(in[0] + i);
+            if (st == null || st.stackSize <= 0) continue;
+            boolean ours = false;
+            for (ItemFilter f : inputs) if (f.matches(st)) ours = true;
+            if (!ours) held.add(st, st.stackSize);
+        }
+        return held.toJson();
+    }
+
+    /** The reason to put first when the machine did not take or did not start on the inputs, or null. */
+    private String strangersReason() {
+        JsonArray s = strangers();
+        if (s.size() == 0) return null;
+        return "its input slots also hold " + kindsText(s)
+            + ", which are not among the inputs and can keep the recipe from starting; take them out (withdraw_items with fromInputs: true) and try again";
     }
 
     /** After opening, before the first ingredient: use the circuit of this machine/bus, not another panel's. */
@@ -510,10 +566,11 @@ public final class ProcessTask extends Task {
                 noteLoading();
                 if (put <= 0) {
                     restoreCircuit();
+                    String blocked = strangersReason();
                     fail(
                         "invalid",
-                        "none of the inputs went in: they are not in the inventory, or the input "
-                            + (multi ? "bus is full" : "slots are occupied"),
+                        "none of the inputs went in: " + (blocked != null ? blocked
+                            : "they are not in the inventory, or the input " + (multi ? "bus is full" : "slots are occupied")),
                         Machines.describe(te));
                     return;
                 }
@@ -699,10 +756,12 @@ public final class ProcessTask extends Task {
                 restoreCircuit();
                 elsewhere = foundAround();
                 TileEntity te = machine();
+                String blocked = notStarted == null ? strangersReason() : null;
                 fail(
                     "invalid",
                     "no recipe start was observed"
                         + (notStarted != null ? ": " + notStarted + "."
+                            : blocked != null ? ": " + blocked + "."
                             : ": check power, circuit, fluid and recipe compatibility.")
                         + (inputs.isEmpty() ? "" : " returnedInputs lists only inputs actually taken back; inputsNotReturned may have been consumed, moved on, or remain in the machine."),
                     te == null || plain ? null : Machines.describe(te));

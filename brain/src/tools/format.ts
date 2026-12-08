@@ -362,8 +362,9 @@ export function taskLines(task: TaskInfo): { error?: string[]; result?: string[]
     if (detail && Array.isArray(detail.missing)) out.error = craftErrorLines(detail)
     if (result && isRecord(result.item)) out.result = craftResultLines(result)
   } else if (task.type === 'process') {
-    // 机器没收原料、没开工时，detail 是那台机器的状态
-    if (detail && (typeof detail.storedEU === 'number' || typeof detail.recipes === 'string')) out.error = processErrorLines(detail)
+    // 机器没收原料、没开工时，detail 是那台机器的状态；身上连一轮的料都不够时，detail 是缺什么（同 craft）
+    if (detail && Array.isArray(detail.missing)) out.error = craftErrorLines(detail)
+    else if (detail && (typeof detail.storedEU === 'number' || typeof detail.recipes === 'string')) out.error = processErrorLines(detail)
     // 放下就走（leave）的结果里没有产物，是“放进去了、机器开工了”和那一刻机器的状态
     if (result && result.left === true) out.result = processLeftLines(result, task.params)
     else if (result && Array.isArray(result.outputs)) out.result = processResultLines(result, task.params)
@@ -1861,7 +1862,7 @@ function notPutText(notPut: unknown, inputSlots: unknown): string {
   if (missing.length === 0) return ''
   const parts = missing.map((o) => {
     const carried = count((o as Record<string, unknown>).carried)
-    return `${kindText(o.count, o)} did not go in (you carry ${carried}${carried < count(o.count) ? ': not enough with you' : ''})`
+    return `${kindText(o.count, o)} did not go in (you carry ${carried}${carried < count(o.count) ? ': not enough with you' : ': its input slots had no room for it'})`
   })
   const held = kindList(inputSlots)
   return ` — NOT everything went in: ${parts.join('; ')}. Its input slots then held ${held.length > 0 ? held.map((o) => kindText(o.count, o)).join(', ') : 'nothing that could be read'}`
