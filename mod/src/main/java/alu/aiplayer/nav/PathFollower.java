@@ -28,6 +28,9 @@ public final class PathFollower {
         FAILED
     }
 
+    /** Level steps in a line that must lie ahead before the bot runs: room to slow down again. */
+    private static final int SPRINT_CLEAR_STEPS = 3;
+
     private final Bot bot;
     private final List<Step> steps;
     private final int ox, oy, oz;
@@ -111,7 +114,9 @@ public final class PathFollower {
             pushTicks = 0;
             doorTries = 0;
             rideWait = 0;
-            return index >= steps.size() ? Status.ARRIVED : Status.MOVING;
+            // Go straight on to the next step. Ending the tick here would leave the bot without input for it:
+            // one tick of braking in every block, and a run that breaks off and starts again each time.
+            return tick();
         }
         if (++stepTicks > limit(s)) return Status.BLOCKED;
 
@@ -166,6 +171,7 @@ public final class PathFollower {
                 } else {
                     pushTicks = 0;
                 }
+                bot.motion.sprint = pushTicks == 0 && p.onGround && straightAhead(SPRINT_CLEAR_STEPS);
                 break;
         }
         return Status.MOVING;
@@ -302,6 +308,28 @@ public final class PathFollower {
         }
         if (Math.abs(p.posY - s.y) > (swim && p.isInWater() ? 0.25 : 0.75)) return false;
         return !needsCentering() || centered(p, s.x, s.z, 0.3);
+    }
+
+    /**
+     * Whether the way goes on level and in one line for this many steps past the current one, so that running
+     * cannot carry the bot past a turn, a drop, a jump or the end of the path.
+     */
+    private boolean straightAhead(int more) {
+        if (!bot.manager()
+            .config().sprint || index + more >= steps.size()) return false;
+        Step s = steps.get(index);
+        if (s.move != PathSearch.TRAVERSE) return false;
+        int dx = s.x - (index == 0 ? ox : steps.get(index - 1).x);
+        int dz = s.z - (index == 0 ? oz : steps.get(index - 1).z);
+        if (s.y != (index == 0 ? oy : steps.get(index - 1).y)) return false;
+        Step from = s;
+        for (int i = 1; i <= more; i++) {
+            Step next = steps.get(index + i);
+            if (next.move != PathSearch.TRAVERSE || next.y != s.y || next.x - from.x != dx || next.z - from.z != dz)
+                return false;
+            from = next;
+        }
+        return true;
     }
 
     /** Whether the bot should settle in the middle of this step's cell before going on. */
