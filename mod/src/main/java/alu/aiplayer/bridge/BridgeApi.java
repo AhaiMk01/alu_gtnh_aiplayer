@@ -296,14 +296,15 @@ public final class BridgeApi {
                 .status());
         bridge.register("bot.configure", p -> {
             Bot b = bots.require(J.reqStr(p, "bot"));
+            // 先设模型：它会校验并可能报错，放在前面才不会留下已保存一半的设置
+            JsonObject model = J.object(p, "model");
+            if (model != null) bots.setModel(b, model);
             JsonObject s = J.object(p, "settings");
             if (s != null) {
                 b.invulnerable = J.bool(s, "invulnerable", b.invulnerable);
                 b.hunger = J.bool(s, "hunger", b.hunger);
                 bots.markDirty();
             }
-            JsonObject model = J.object(p, "model");
-            if (model != null) bots.setModel(b, model);
             JsonObject o = new JsonObject();
             o.add(
                 "settings",
