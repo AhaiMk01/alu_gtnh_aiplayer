@@ -140,6 +140,30 @@ describe('任何 xxx 的几种并排摆出来', () => {
     assert.equal(res.lines.filter((l) => /different kinds fit/.test(l)).length, 1, res.text)
   })
 
+  it('手工合成点名 dreamcraft:CircuitLV 的格子只认这个 id，不摆几种电路的现状；同一格在 GregTech 机器的配方里才摆', async (t) => {
+    const anyLv = { id: 'dreamcraft:CircuitLV', meta: 0 }
+    const crafted = { id: 'demo:crafted', meta: 0 }
+    const bent = { id: 'demo:bent', meta: 0 }
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.circuit(2), 5)])], {
+      items: [
+        { ...anyLv, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
+        { ...crafted, name: '手搓件', en: 'Crafted Part' },
+        { ...bent, name: '卷板件', en: 'Bent Part' },
+      ],
+      recipes: [
+        { h: 'codechicken.nei.recipe.ShapedRecipeHandler', in: [{ id: anyLv.id, meta: 0, n: 1, g: 0 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1, g: 1 }], out: [{ id: crafted.id, meta: 0, n: 1 }] },
+        { h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: bent.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
+      ],
+    })
+    const byHand = await run('find_recipes', { ...crafted })
+    assert.equal(byHand.ok, true)
+    assert.ok(byHand.lines.some((l) => /有序合成/.test(l)), byHand.text)
+    assert.equal(byHand.lines.filter((l) => /different kinds fit/.test(l)).length, 0, byHand.text)
+    const byMachine = await run('find_recipes', { ...bent })
+    assert.equal(byMachine.ok, true)
+    assert.equal(byMachine.lines.filter((l) => /different kinds fit/.test(l)).length, 1, byMachine.text)
+  })
+
   it('total_materials：stock: false 时不扫库存，这几种的现状也不写库存数', async (t) => {
     const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])])
     const res = await run('total_materials', { ...P.board, count: 2, stock: false })

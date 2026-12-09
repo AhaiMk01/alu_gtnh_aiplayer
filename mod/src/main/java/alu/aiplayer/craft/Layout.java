@@ -162,8 +162,12 @@ public final class Layout {
                 // NEI can show a native single stack, wildcard included, as an ore list. Every choice must fit the
                 // native cell: overlapping a different ingredient is not enough.
                 if (!within((List<?>) given, real)) return this;
-                restored[i] = real instanceof ItemStack ? ((ItemStack) real).copy() : real;
-                changed = true;
+                // Only a wildcard of wear is put back. A native cell of kinds (any planks) leaves a narrower
+                // list (birch planks) as the caller chose it.
+                if (takesAnyWear(real)) {
+                    restored[i] = real instanceof ItemStack ? ((ItemStack) real).copy() : real;
+                    changed = true;
+                }
                 continue;
             }
             ItemStack chosen = (ItemStack) given;
@@ -178,6 +182,16 @@ public final class Layout {
             } else if (!same(given, real)) return this;
         }
         return changed ? new Layout(width, height, restored, book) : this;
+    }
+
+    /** Whether a native cell takes a worn or part-charged item at any damage, which NEI shows as a few examples. */
+    private static boolean takesAnyWear(Object cell) {
+        if (cell instanceof ItemStack) {
+            ItemStack s = (ItemStack) cell;
+            return s.getItemDamage() == OreDictionary.WILDCARD_VALUE && s.isItemStackDamageable();
+        }
+        if (cell instanceof List) for (Object o : (List<?>) cell) if (o instanceof ItemStack && takesAnyWear(o)) return true;
+        return false;
     }
 
     private static boolean within(List<?> choices, Object cell) {

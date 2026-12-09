@@ -1172,6 +1172,8 @@ async function kindsNotes(ctx: ToolContext, recipes: readonly Recipe[]): Promise
   let compared = 0
   for (const r of recipes) {
     for (const s of mergedSlots(r.in)) {
+      // 点名一个 id 的格子只有 GregTech 的机器当它是“这个矿辞名下的哪种都行”；手工合成和别的 mod 的机器只认这个 id，没得挑
+      if (s.kind === 'item' && !r.handler.gregtech) continue
       if (compared >= SLOTS_COMPARED || !comparable(s, ctx.packdata?.items)) continue
       // 按统一后的矿辞名去重：dreamcraft:CircuitLV/0 和 ore:circuitBasic 是同一组电路
       const key = thingKeyOfSlot(s, ctx.packdata?.items)
@@ -1448,9 +1450,11 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, item
     }
     // 几种都行的（矿辞名或一组物品）：身上有哪种放哪种，都没有就写列出来的第一种
     const pick = slot.any.find(([id, meta]) => (have?.of(id, meta) ?? 0) > 0) ?? slot.any[0]
-    // 同一样会损耗的东西列了几种损耗：身上的是哪种损耗都算（ofSlot 这样数），不带 meta 让身体按 id 认
+    // 同一样会损耗的东西列了几种损耗：身上的是哪种损耗都算（ofSlot 这样数）。列出来的那一种身上不够数、算上别的损耗才够或才多一些时，
+    // 不带 meta 让身体按 id 认：带着 meta 身体只认那一种损耗，剩下的几个它不拿
     const sameId = slot.kind === 'any' && slot.any.every(([id]) => id === slot.any[0]![0]) && new Set(slot.any.map(([, meta]) => meta)).size > 1
-    if (pick && sameId && have && have.of(pick[0], pick[1]) === 0 && have.ofSlot(slot) > 0) plan.inputs.push({ id: pick[0], count, ...stays })
+    const listed = pick && have ? have.of(pick[0], pick[1]) : 0
+    if (pick && sameId && have && listed < count && have.ofSlot(slot) > listed) plan.inputs.push({ id: pick[0], count, ...stays })
     else if (pick) plan.inputs.push({ id: pick[0], ...(pick[1] === ANY_META ? {} : { meta: pick[1] }), count, ...stays })
   }
   for (const o of recipe.out) {

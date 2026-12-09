@@ -44,4 +44,14 @@ describe('加工计划：同一样会损耗的东西的几种损耗', () => {
     const plan = processPlan(recipe, 1, carried([{ ...batpack, rawDamage: 27 }], undefined))
     assert.deepEqual(plan.inputs, [{ id: 'IC2:itemArmorBatpack', meta: 27, count: 1 }])
   })
+
+  it('要两个，身上一个是列出来的满电 /1、一个是损耗 26 的：列出来的那种不够数，不写 meta，两个都让身体拿', () => {
+    const plan = processPlan(recipe, 2, carried([{ ...batpack, slot: 8, rawDamage: 1 }, batpack], undefined))
+    assert.deepEqual(plan.inputs, [{ id: 'IC2:itemArmorBatpack', count: 2 }])
+  })
+
+  it('要两个，身上列出来的那一种就有两个：照旧写它的 meta', () => {
+    const plan = processPlan(recipe, 2, carried([{ ...batpack, slot: 8, rawDamage: 1 }, { ...batpack, rawDamage: 1 }], undefined))
+    assert.deepEqual(plan.inputs, [{ id: 'IC2:itemArmorBatpack', meta: 1, count: 2 }])
+  })
 })
