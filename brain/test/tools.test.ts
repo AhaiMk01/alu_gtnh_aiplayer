@@ -1167,6 +1167,21 @@ describe('任务类工具', () => {
     assert.deepEqual(s.cancels, [])
   })
 
+  it('cancel_task 的 id 是空串或全空白时等于没给：不取消，也不说“没有在跑的任务”（空串先被参数检查拦下，全空白走到工具里）', async (t) => {
+    const s = setup(t)
+    s.game.handlers['task.list'] = () => ({ active: { id: 't3', type: 'clear', state: 'running' }, queue: [] })
+    const empty = await s.run('cancel_task', { id: '' })
+    assert.equal(empty.isError, true)
+    assert.match(empty.content, /id must not be empty/)
+    const blank = await s.run('cancel_task', { id: '  ' })
+    assert.equal(blank.isError, true)
+    assert.match(blank.content, /id of the one task/)
+    assert.match(blank.content, /Running: t3 clear \[running\]/)
+    assert.equal(blank.content.includes('Nothing was running'), false)
+    assert.deepEqual(s.game.callsOf('task.cancel'), [])
+    assert.deepEqual(s.cancels, [])
+  })
+
   it('任务被游戏拒绝后，“正在取消”的状态不会卡住', async (t) => {
     const s = setup(t)
     s.game.handlers['task.start'] = () => {

@@ -46,6 +46,8 @@ public final class ProcessTask extends Task {
     private final List<ItemFilter> inputs;
     /** Which inputs the recipe does not use up (a mould, a shape): {@code stays} on the input. */
     private final boolean[] stays;
+    /** Mould or shape the owner left in the machine ({@code resident} param): not an input, and not a stranger. */
+    private final List<ItemFilter> resident;
     /** How many of each input are still to go in; after loading, what did not. */
     private int[] inputsLeft;
     private final List<ItemFilter> fluids;
@@ -105,6 +107,7 @@ public final class ProcessTask extends Task {
                     "stays",
                     false);
         }
+        resident = J.has(params, "resident") ? Inventories.filters(J.array(params, "resident")) : new ArrayList<ItemFilter>();
         for (ItemFilter f : fluids) if (f.count <= 0) throw new IllegalArgumentException("each fluid needs a count");
         circuit = J.has(params, "circuit") ? J.i(params, "circuit", 0) : -1;
         if (circuit > 24) throw new IllegalArgumentException("circuit is a number from 0 (none) to 24");
@@ -276,7 +279,7 @@ public final class ProcessTask extends Task {
         return false;
     }
 
-    /** What the input slots hold that is none of the inputs: an old mould, another recipe's leftovers. */
+    /** What the input slots hold that is none of the inputs or the resident mould: an old mould, another recipe's leftovers. */
     private JsonArray strangers() {
         Kinds held = new Kinds();
         TileEntity where = loadAt == null ? null : tile(loadAt);
@@ -287,6 +290,7 @@ public final class ProcessTask extends Task {
             if (st == null || st.stackSize <= 0) continue;
             boolean ours = false;
             for (ItemFilter f : inputs) if (f.matches(st)) ours = true;
+            for (ItemFilter f : resident) if (f.matches(st)) ours = true;
             if (!ours) held.add(st, st.stackSize);
         }
         return held.toJson();

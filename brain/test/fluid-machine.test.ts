@@ -59,6 +59,8 @@ it('fluid recipe with resident mould sends zero added inputs and exactly the req
   const task = s.game.callsOf('task.start').at(-1)!.task as Record<string, unknown>
   assert.deepEqual(task.inputs, [])
   assert.deepEqual(task.expect, [{ id: GT, meta: 17880, count: 63 }])
+  // 机器里本来就有的模具告诉身体：不然它会把这个模具当成挡路的外来物，叫人取走
+  assert.deepEqual(task.resident, [{ id: GT, meta: 32301 }])
   const observed = processResultLines({ put: 0, outputs: [{ id: GT, meta: 17880, count: 63 }], observedExisting: true, alreadyWorking: true, existingOutputs: [{ id: GT, meta: 17880, count: 5 }], observedRounds: 58, observedMade: [{ id: GT, meta: 17880, count: 58 }], requestedOutputsCollected: true })
   assert.match(observed.join('\n'), /not a batch started by this task/)
   assert.match(observed.join('\n'), /outputs already present:.*"count":5/)
@@ -85,4 +87,12 @@ it('querying MV adds the game-calculated NEI prediction without rewriting the ba
   const custom = await s.run('find_recipes', { id: GT, meta: 17880, machine })
   assert.match(custom.content, /overclock unavailable: parallel, heat and machine-specific modifiers unknown/)
   assert.doesNotMatch(custom.content, /NEI prediction:/)
+})
+
+it('without moldInside the mould is an input with stays and no resident list is sent', async (t) => {
+  const s = setup(t)
+  await s.run('process_items', { machine, recipe: 0, rounds: 2 })
+  const task = s.game.callsOf('task.start').at(-1)!.task as Record<string, unknown>
+  assert.deepEqual(task.inputs, [{ id: GT, meta: 32301, count: 1, stays: true }])
+  assert.equal('resident' in task, false)
 })

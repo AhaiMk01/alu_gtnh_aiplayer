@@ -600,7 +600,9 @@ export const cancelTask: Tool = {
   }),
   async run(ctx, i: { id?: string; all?: boolean }) {
     const everything = i.all === true
-    if (everything === (i.id !== undefined)) {
+    // 空串或全空白的 id 等于没给：不然它绕过上面的检查，什么都没取消，还说“没有在跑的任务”
+    const id = typeof i.id === 'string' && i.id.trim() !== '' ? i.id.trim() : undefined
+    if (everything === (id !== undefined)) {
       const list = await ctx.bridge.taskList(ctx.botName)
       const why = everything ? 'Give either id or all: true, not both.' : 'cancel_task needs the id of the one task to cancel, or all: true to cancel everything.'
       return fail([`${why} Nothing was canceled.`, ...runningAndQueued(list)].join('\n'))
@@ -609,13 +611,13 @@ export const cancelTask: Tool = {
     let n = 0
     ctx.hooks.cancelStart?.()
     try {
-      const res = await ctx.bridge.taskCancel(ctx.botName, i.id)
+      const res = await ctx.bridge.taskCancel(ctx.botName, id)
       ids = res.ids ?? []
       n = res.canceled ?? ids.length
     } finally {
       ctx.hooks.cancelEnd?.(ids)
     }
-    if (n === 0) return i.id ? `No running or queued task has id ${i.id}.` : 'Nothing was running or queued.'
+    if (n === 0) return id ? `No running or queued task has id ${id}.` : 'Nothing was running or queued.'
     return `Canceled ${n} task(s)${ids.length > 0 ? `: ${ids.join(', ')}` : ''}.`
   },
 }

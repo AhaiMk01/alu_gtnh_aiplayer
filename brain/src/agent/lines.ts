@@ -27,7 +27,7 @@ import type { TodoAccess } from '../tools/todo.ts'
 import type { HistoryStore } from '../store/history.ts'
 import type { HelperRecord, HelperStore } from '../store/helpers.ts'
 import { DEFAULT_LIMITS } from '../store/config.ts'
-import { clip, formatTask } from '../tools/format.ts'
+import { clip, formatTask, progressCount } from '../tools/format.ts'
 import { LINE_TOOLS, QuestProgressCache, SurroundingsCache } from '../tools/index.ts'
 import type { LineName, ManualAccess, MemoryAccess, ReminderAccess } from '../tools/index.ts'
 import { Agent, DEFAULT_TIMING, newLineShared } from './agent.ts'
@@ -827,7 +827,7 @@ export class Lines {
         en.push(`its task ${nameEn}: not ended yet (the body's task list cannot be read right now)`)
       } else if (active) {
         const p = active.progress
-        const done = p && typeof p.done === 'number' && typeof p.total === 'number' ? `${p.done}/${p.total}` : undefined
+        const done = progressCount(active)
         const seconds = active.startedAt !== undefined ? Math.max(0, Math.round((now - active.startedAt) / 1000)) : undefined
         zh.push(`它开的任务 ${name}：在跑${done ? `，进度 ${done}` : ''}${p?.phase ? `（${p.phase}）` : ''}${seconds !== undefined ? `，已经跑了 ${seconds} 秒` : ''}。`)
         en.push(`its task ${nameEn}: running${done ? `, ${done}` : ''}${p?.phase ? ` (${p.phase})` : ''}${seconds !== undefined ? `, for ${seconds} s` : ''}`)

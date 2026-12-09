@@ -410,6 +410,7 @@ export const processItems: Tool = {
     let fluidNote = ''
     // 这一批是哪条配方的几轮、配方册上一轮多久：身体不认识这一项、原样带回（TaskInfo.params），放下就走时拿它算全部还要多久
     let batch: { ref: number; rounds: number; ticks?: number } | undefined
+    let resident: { id: string; meta?: number }[] = []
     if (i.recipe !== undefined) {
       const book = ctx.packdata?.recipes
       if (!book) return fail('There is no recipe book on this brain: give "inputs" (and "circuit") yourself.')
@@ -423,6 +424,7 @@ export const processItems: Tool = {
       // 自己另给了 inputs 的，放进去的是几轮就说不准了
       if (i.inputs === undefined) batch = { ref: recipe.ref, rounds: i.rounds ?? 1, ...(recipe.ticks !== undefined ? { ticks: recipe.ticks } : {}) }
       inputs ??= plan.inputs
+      resident = plan.resident
       circuit ??= plan.circuit
       expect ??= plan.expect.length > 0 ? plan.expect : undefined
       // 配方要的流体不替它准备：没给装满的单元时，照实说这台机器的罐里现在有什么（读得到的话），免得不开工时它不知道差在哪
@@ -434,7 +436,7 @@ export const processItems: Tool = {
     if (inputs === undefined) return fail('Give "recipe" (the # number from find_recipes) or "inputs".')
     if (inputs.length > PROCESS_MAX_INPUTS) return fail(`That is ${inputs.length} different inputs; a machine takes at most ${PROCESS_MAX_INPUTS}.`)
     const leave = i.leave === true
-    const started = await startTask(ctx, { type: 'process', machine: i.machine, inputs, circuit, fluids: i.fluids, expect, bus: i.bus, wait: i.wait, ...(leave ? { leave: true, ...(batch ? { recipe: batch } : {}) } : batch ? { rounds: batch.rounds } : {}) }, i.queue)
+    const started = await startTask(ctx, { type: 'process', machine: i.machine, inputs, circuit, fluids: i.fluids, expect, bus: i.bus, wait: i.wait, ...(resident.length > 0 ? { resident } : {}), ...(leave ? { leave: true, ...(batch ? { recipe: batch } : {}) } : batch ? { rounds: batch.rounds } : {}) }, i.queue)
     return typeof started === 'string' ? `${started}${fluidNote}` : started
   },
 }

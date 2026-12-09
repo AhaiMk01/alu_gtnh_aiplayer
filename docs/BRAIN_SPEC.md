@@ -195,7 +195,7 @@ interface ProviderConfig {
 | `flatten_area` `clear_area` `fill_area` `dig_blocks` `place_blocks` | 同名任务 |
 | `deposit_items` `withdraw_items` `haul_items` `collect_items` | 同名任务 |
 | `task_status()` `cancel_task(id)` / `cancel_task(all:true)` | `task.list` / `task.cancel` |
-| `remember(key, text, always)` `recall(key? \| query?)` `forget(key)` | 记忆（`always`：常驻还是按需；`recall` 读全文、按词找） |
+| `remember(key, text)` `forget(key)` | 记忆 |
 | `set_reminder(minutes, note)` | 到点产生一个提醒事件，落盘，进程重启不丢 |
 
 任务类工具都带可选参数 `queue: boolean`（对应 `mode: "append"`）。

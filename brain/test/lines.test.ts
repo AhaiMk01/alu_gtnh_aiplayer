@@ -735,12 +735,12 @@ describe('干活线汇报和提问', () => {
 
 describe('干活线还在干的时候留下的话', () => {
   /** 假的游戏照实报任务列表：开了的任务在跑或排着，finish 让它结束并把“任务结束”送回大脑（和真实的身体一样）。 */
-  function withTasks(h: AgentHarness): { finish(id: string, result?: Record<string, unknown>): void } {
+  function withTasks(h: AgentHarness, progress = { done: 3, total: 8 }): { finish(id: string, result?: Record<string, unknown>): void } {
     const live: { id: string; type: string; state: 'running' | 'queued'; startedAt: number; progress?: { done: number; total: number } }[] = []
     const start = h.game.handlers['task.start']!
     h.game.handlers['task.start'] = (p) => {
       const res = start(p) as { task: { id: string; type: string } }
-      live.push({ id: res.task.id, type: res.task.type, state: live.length === 0 ? 'running' : 'queued', startedAt: Date.now() - 12_000, progress: { done: 3, total: 8 } })
+      live.push({ id: res.task.id, type: res.task.type, state: live.length === 0 ? 'running' : 'queued', startedAt: Date.now() - 12_000, progress })
       return res
     }
     h.game.handlers['task.list'] = () => ({ active: live[0] ?? null, queue: live.slice(1), recent: [] })
@@ -753,6 +753,24 @@ describe('干活线还在干的时候留下的话', () => {
       },
     }
   }
+
+  it('任务不知道总数（total 为 0）时，对话线状态里只写做了多少，不写 3/0', async (t) => {
+    const h = makeAgent()
+    t.after(h.cleanup)
+    withTasks(h, { done: 3, total: 0 })
+    const CHEST = { x: 5, y: 64, z: 5 }
+    h.talk.enqueue(says('好。', [{ id: 'tell', name: 'tell_worker', input: { text: '从箱子里拿 8 个铁粉' } }]), reply(''))
+    h.llm.enqueue(reply('', [{ name: 'withdraw_items', input: { container: CHEST, items: [{ id: 'gregtech:gt.metaitem.01', meta: 2032, count: 8 }] } }]), reply('正在取铁粉'))
+    h.agent.handleEvent(chat('Steve', 'Alu 拿 8 个铁粉'))
+    await h.agent.whenIdle()
+    await sleep(40)
+    h.talk.enqueue(says('在取'), reply(''))
+    h.agent.handleEvent(chat('Steve', 'Alu 到哪一步了'))
+    await h.agent.whenIdle()
+    const asked = h.talk.lastUserText(2)
+    assert.match(asked, /它开的任务 t1（withdraw）：在跑，进度 3 done，已经跑了/)
+    assert.equal(asked.includes('3/0'), false)
+  })
 
   // 真实模型上发生过的事（2026-11-11）：主人让它“拿 8 个铁粉再放回 3 个”。干活线开了取料任务，这一轮结束时留了一句
   // “正在取……取到后会放回 3 个”。这句话把对话线叫醒了，对话线以为它停在半路，带话去催；干活线又留一句，对话线又催……

@@ -312,11 +312,19 @@ export function trimTaskResult(result: Record<string, unknown>): Record<string, 
   }
 }
 
+/** 进度的数字部分：知道总数写 done/total，不知道（total 为 0 或没有）只说做了多少，不写 0/0。 */
+export function progressCount(task: Pick<TaskInfo, 'type' | 'progress'>): string | undefined {
+  const p = task.progress
+  if (!p || typeof p.done !== 'number') return undefined
+  return typeof p.total === 'number' && p.total > 0 ? `${p.done}/${p.total}` : `${p.done}${task.type === 'process' ? ' round(s)' : ''} done`
+}
+
 export function formatTask(task: TaskInfo, opts: { params?: boolean } = {}): string {
   let s = `${task.id} ${task.type} [${task.state}]`
   const p = task.progress
   if (p && (task.state === 'running' || task.state === 'queued')) {
-    if (typeof p.done === 'number') s += typeof p.total === 'number' && p.total > 0 ? ` ${p.done}/${p.total}` : ` ${p.done}${task.type === 'process' ? ' round(s)' : ''} done`
+    const count = progressCount(task)
+    if (count) s += ` ${count}`
     if (p.phase) s += ` ${p.phase}`
     if (p.note) s += ` (${p.note})`
   }

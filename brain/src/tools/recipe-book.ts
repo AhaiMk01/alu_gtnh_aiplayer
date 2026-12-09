@@ -1363,18 +1363,24 @@ export interface ProcessPlan {
   expect: { id: string; meta?: number; count: number }[]
   /** 配方要的流体：要么机器已经接好，要么带着装了流体的单元用 fluids 给。 */
   fluids: { f: string; name: string; mb: number }[]
+  /** moldInside 时机器里本来就有的模具、模头（不在 inputs 里）：身体据此不把它当成“堵着配方的外来物”。 */
+  resident: { id: string; meta?: number }[]
 }
 
 /** moldInside：配方要的模具、模头（不消耗的那格）已经在机器里了，不用带、不用放。 */
 export function processPlan(recipe: Recipe, rounds: number, have?: Carried, items?: ItemTable, moldInside = false): ProcessPlan {
-  const plan: ProcessPlan = { inputs: [], ...(recipe.handler.gregtech ? { circuit: 0 } : {}), expect: [], fluids: recipe.fin.map((f) => ({ f: f.f, name: f.name, mb: f.mb * rounds })) }
+  const plan: ProcessPlan = { inputs: [], ...(recipe.handler.gregtech ? { circuit: 0 } : {}), expect: [], fluids: recipe.fin.map((f) => ({ f: f.f, name: f.name, mb: f.mb * rounds })), resident: [] }
   for (const slot of mergedSlots(recipe.in)) {
     const circuit = circuitOf(slot)
     if (circuit !== undefined) {
       plan.circuit = circuit
       continue
     }
-    if (slot.n === 0 && moldInside) continue
+    if (slot.n === 0 && moldInside) {
+      const held = slot.kind === 'item' ? [[slot.id, slot.meta] as const] : slot.any
+      for (const [id, meta] of held) plan.resident.push({ id, ...(meta === ANY_META ? {} : { meta }) })
+      continue
+    }
     // 模具、模头这类不消耗的放 1 个；消耗的乘上轮数
     const count = slot.n === 0 ? 1 : slot.n * rounds
     const stays = slot.n === 0 ? { stays: true as const } : {}
