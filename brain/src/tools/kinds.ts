@@ -13,6 +13,7 @@ import type { Held } from './materials.ts'
 import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
 import { availability, circuitOf, isMaterialForm, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, unifiedOre, wayKind } from './recipe-book.ts'
+import type { Surroundings } from './recipe-book.ts'
 import type { ToolContext } from './types.ts'
 
 /** 最多比这么多种；每种最多读这么多条配方、摆这么多条。 */
@@ -83,7 +84,7 @@ interface Kind {
  * 比一格里的那几种。need：要几个。返回几行文字（不值得比、比不了时返回空）。
  * 要问身体（机器、库存）；问不到时照样摆配方，库存一栏写“不知道”。
  */
-export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: number): Promise<string[]> {
+export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: number, opts: { around?: Surroundings; stock?: boolean; automated?: boolean } = {}): Promise<string[]> {
   const book = ctx.packdata?.recipes
   const items = ctx.packdata?.items
   if (!book || !comparable(slot, items)) return []
@@ -127,8 +128,9 @@ export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: num
     kindProbe.set(p.key, p)
   }
   for (const list of recipesOf.values()) for (const r of list) for (const s of r.in) if (circuitOf(s) === undefined) add(s)
-  const around = await lookAround(ctx)
-  const storage = around.error ? undefined : await lookIntoStorage(ctx, [...probes.values()], around)
+  const around = opts.around ?? (await lookAround(ctx))
+  // 调用方说不看库存（stock: false）就不扫；说算上接了管道的容器（automated: true）就和总表一个口径
+  const storage = opts.stock === false || around.error ? undefined : await lookIntoStorage(ctx, [...probes.values()], around, opts.automated === true)
   const held: Map<TreeThing, Held> | undefined = storage && !('error' in storage) ? storage.held : undefined
   const free = (p: TreeThing): number | undefined => (held ? (held.get(p)?.free ?? 0) : undefined)
 
@@ -162,7 +164,7 @@ export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: num
 
   const what = slot.kind === 'ore' ? `any ${slot.ore}` : slotName(slot, nm, false)
   const lines = [
-    `"${what}" — ${all.length} different kinds fit${all.length > kinds.length ? ` (the first ${kinds.length} are compared)` : ''}. Each, for ${quantity(need)}, from what is in the base now${held ? '' : ' (storage could not be looked into)'}; one step down: the kind's own recipes, what they still lack. Nothing is ranked by difficulty; listed with enough in storage first, then by whether a recipe can start and how much it lacks. Weigh these before picking one; the "e.g." kind is only an example:`,
+    `"${what}" — ${all.length} different kinds fit${all.length > kinds.length ? ` (the first ${kinds.length} are compared)` : ''}. Each, for ${quantity(need)}, from what is in the base now${held ? '' : opts.stock === false ? ' (storage was not looked into: stock is off)' : ' (storage could not be looked into)'}; one step down: the kind's own recipes, what they still lack. Nothing is ranked by difficulty; listed with enough in storage first, then by whether a recipe can start and how much it lacks. Weigh these before picking one; the "e.g." kind is only an example:`,
   ]
   for (const k of judged) {
     const label = nm.label(k.id, k.meta)

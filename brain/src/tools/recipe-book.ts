@@ -17,6 +17,7 @@ import { CHISEL_WAY, chiselData, chiselDetail, chiselMatches, chiselSummary, isC
 import { formatPos, itemKey, nameOf } from './format.ts'
 import { guideNote } from './guide.ts'
 import { SLOTS_COMPARED, comparable, compareKinds } from './kinds.ts'
+import { thingKeyOfSlot } from './material-tree.ts'
 import { fail } from './types.ts'
 import type { ToolContext, ToolResult } from './types.ts'
 import { gtFluidUnitNote } from './unit-notes.ts'
@@ -228,7 +229,8 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
       }
       // 同一样会损耗的东西的几种损耗，是 NEI 把“任何损耗都行”画成的几个样子（储电背包的满电和空包）
       const one = slot.any[0]?.[0]
-      if (slot.kind === 'any' && one !== undefined && damageable.has(one) && slot.any.every(([id]) => id === one)) return damageable.get(one) ?? 0
+      // 只列了一种损耗的（比如只数一个新的）仍按它自己的损耗数，不当成“任何损耗都行”
+      if (slot.kind === 'any' && one !== undefined && damageable.has(one) && slot.any.every(([id]) => id === one) && new Set(slot.any.map(([, meta]) => meta)).size > 1) return damageable.get(one) ?? 0
       const listed = slot.any.reduce((sum, [id, meta]) => sum + of(id, meta), 0)
       // 矿辞名：列出来的只是前 12 种，身上的东西按物品表里它登记的矿辞名再认一遍，取多的
       return slot.kind === 'ore' ? Math.max(listed, oreCount(slot.ore)) : listed
@@ -1171,7 +1173,8 @@ async function kindsNotes(ctx: ToolContext, recipes: readonly Recipe[]): Promise
   for (const r of recipes) {
     for (const s of mergedSlots(r.in)) {
       if (compared >= SLOTS_COMPARED || !comparable(s, ctx.packdata?.items)) continue
-      const key = slotKey(s)
+      // 按统一后的矿辞名去重：dreamcraft:CircuitLV/0 和 ore:circuitBasic 是同一组电路
+      const key = thingKeyOfSlot(s, ctx.packdata?.items)
       if (tried.has(key)) continue
       tried.add(key)
       const lines = await compareKinds(ctx, s, Math.max(1, s.n))
@@ -1445,7 +1448,10 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, item
     }
     // 几种都行的（矿辞名或一组物品）：身上有哪种放哪种，都没有就写列出来的第一种
     const pick = slot.any.find(([id, meta]) => (have?.of(id, meta) ?? 0) > 0) ?? slot.any[0]
-    if (pick) plan.inputs.push({ id: pick[0], ...(pick[1] === ANY_META ? {} : { meta: pick[1] }), count, ...stays })
+    // 同一样会损耗的东西列了几种损耗：身上的是哪种损耗都算（ofSlot 这样数），不带 meta 让身体按 id 认
+    const sameId = slot.kind === 'any' && slot.any.every(([id]) => id === slot.any[0]![0]) && new Set(slot.any.map(([, meta]) => meta)).size > 1
+    if (pick && sameId && have && have.of(pick[0], pick[1]) === 0 && have.ofSlot(slot) > 0) plan.inputs.push({ id: pick[0], count, ...stays })
+    else if (pick) plan.inputs.push({ id: pick[0], ...(pick[1] === ANY_META ? {} : { meta: pick[1] }), count, ...stays })
   }
   for (const o of recipe.out) {
     // 有概率才出的不算进“一定要取回来的”

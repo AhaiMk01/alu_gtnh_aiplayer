@@ -494,7 +494,7 @@ export const totalMaterials: Tool = {
     for (const t of undecided) {
       if (kindsOf.size >= SLOTS_COMPARED) break
       if (!t.slot || !comparable(t.slot, ctx.packdata?.items)) continue
-      const lines = await compareKinds(ctx, t.slot, short(t))
+      const lines = await compareKinds(ctx, t.slot, short(t), { around, stock: wantStock, automated: i.automated === true })
       if (lines.length > 0) kindsOf.set(t, lines)
     }
 

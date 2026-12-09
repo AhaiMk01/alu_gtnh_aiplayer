@@ -119,4 +119,32 @@ describe('任何 xxx 的几种并排摆出来', () => {
     const undecided = res.data.undecided.find((u: any) => u.ore === 'circuitBasic')
     assert.equal(undecided.kinds[0], HEAD(2))
   })
+
+  it('同一批配方里点名 dreamcraft:CircuitLV 的和点名 ore:circuitBasic 的是同一组电路，只比一次', async (t) => {
+    const anyLv = { id: 'dreamcraft:CircuitLV', meta: 0 }
+    const hull = { id: 'demo:hull', meta: 0 }
+    const hull2 = { id: 'demo:hull2', meta: 0 }
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.circuit(2), 5)])], {
+      items: [
+        { ...anyLv, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
+        { ...hull, name: '机壳', en: 'Hull' },
+        { ...hull2, name: '机壳二', en: 'Hull Two' },
+      ],
+      recipes: [
+        { h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }, { id: hull2.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
+        { h: 'gt.recipe.metalbender', in: [{ ore: 'circuitBasic', n: 1, any: [[P.circuit(0).id, 0], [P.circuit(1).id, 1], [P.circuit(2).id, 2]], more: 0 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 2 }], out: [{ id: hull.id, meta: 0, n: 1 }, { id: hull2.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
+      ],
+    })
+    const res = await run('find_recipes', { ...hull })
+    assert.equal(res.ok, true)
+    assert.equal(res.lines.filter((l) => /different kinds fit/.test(l)).length, 1, res.text)
+  })
+
+  it('total_materials：stock: false 时不扫库存，这几种的现状也不写库存数', async (t) => {
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])])
+    const res = await run('total_materials', { ...P.board, count: 2, stock: false })
+    assert.equal(res.ok, true)
+    assert.ok(res.lines.some((l) => /different kinds fit.*stock is off/.test(l)), res.text)
+    assert.ok(!res.lines.some((l) => /^ +- 电路板.*in storage/.test(l) && !/storage unknown/.test(l)), res.text)
+  })
 })

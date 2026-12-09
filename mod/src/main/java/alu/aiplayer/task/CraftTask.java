@@ -449,7 +449,11 @@ public final class CraftTask extends Task {
         InventoryCrafting matrix = (InventoryCrafting) grid.getSlot(gridSlots[0]).inventory;
         RecipeBook.Entry entry = itemId == null ? null : RecipeBook.get().entry(itemId, meta);
         if (entry == null) return false;
-        for (IRecipe r : entry.crafting) if (r.matches(matrix, p.worldObj)) return true;
+        // The recipe must also give exactly what the grid gives: an earlier recipe for the same item with another meta must not pass for it.
+        ItemStack out = grid.getSlot(resultSlot).getStack();
+        for (IRecipe r : entry.crafting) {
+            if (r.matches(matrix, p.worldObj) && ItemStack.areItemStacksEqual(r.getCraftingResult(matrix), out)) return true;
+        }
         return false;
     }
 

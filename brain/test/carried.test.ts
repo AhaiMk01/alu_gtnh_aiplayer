@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { InventoryItem } from '../src/bridge/protocol.ts'
-import { carried } from '../src/tools/recipe-book.ts'
+import { carried, processPlan } from '../src/tools/recipe-book.ts'
 
 const vent = (slot: number, rawDamage: number): InventoryItem => ({ slot, id: 'IC2:reactorVent', meta: 0, count: 1, name: 'Heat Vent', rawDamage, maxDamage: 10000 })
 const batpack: InventoryItem = { slot: 9, id: 'IC2:itemArmorBatpack', meta: 0, count: 1, name: 'BatPack', durability: 0.04, rawDamage: 26, maxDamage: 27 }
@@ -22,5 +22,26 @@ describe('身上有几个：会损耗的东西身体报 meta 0，配方按损耗
     const have = carried([batpack, { slot: 3, id: 'minecraft:planks', meta: 2, count: 5 }], undefined)
     assert.equal(have.ofSlot({ kind: 'any', n: 1, any: [['minecraft:planks', 0], ['minecraft:planks', 1]], more: 0 }), 0)
     assert.equal(have.ofSlot({ kind: 'any', n: 1, any: [['minecraft:planks', 2], ['IC2:itemArmorBatpack', 1]], more: 0 }), 5)
+  })
+
+  it('只列了一种损耗的格子（只数一个新的）不把磨损的算进去', () => {
+    const have = carried([vent(0, 7000)], undefined)
+    assert.equal(have.ofSlot({ kind: 'any', n: 1, any: [['IC2:reactorVent', 1]], more: 0 }), 0)
+    assert.equal(carried([vent(0, 1)], undefined).ofSlot({ kind: 'any', n: 1, any: [['IC2:reactorVent', 1]], more: 0 }), 1)
+  })
+})
+
+describe('加工计划：同一样会损耗的东西的几种损耗', () => {
+  const slot = { kind: 'any', n: 1, any: [['IC2:itemArmorBatpack', 1], ['IC2:itemArmorBatpack', 27]], more: 0 } as const
+  const recipe = { handler: { key: 'x', name: 'x' }, in: [slot], out: [], fin: [], fout: [] } as unknown as Parameters<typeof processPlan>[0]
+
+  it('身上的是损耗 26 的背包，不是列出来的任何一个：不写 meta，身体按 id 认', () => {
+    const plan = processPlan(recipe, 1, carried([batpack], undefined))
+    assert.deepEqual(plan.inputs, [{ id: 'IC2:itemArmorBatpack', count: 1 }])
+  })
+
+  it('身上正好有列出来的那一种，照旧写它的 meta', () => {
+    const plan = processPlan(recipe, 1, carried([{ ...batpack, rawDamage: 27 }], undefined))
+    assert.deepEqual(plan.inputs, [{ id: 'IC2:itemArmorBatpack', meta: 27, count: 1 }])
   })
 })

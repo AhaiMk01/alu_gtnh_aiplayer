@@ -25,6 +25,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from bridge import Bridge, ROOT, _local_env
 from rcon import run
@@ -136,13 +137,9 @@ def call(method, **params):
     return b.call(method, {"bot": BOT, **params})
 
 
-def key(i):
-    return f"{i[0]}/{i[1]}"
-
-
 def render(task):
     script = (
-        "const m = await import('file:///" + ROOT.replace("\\", "/") + "/brain/src/tools/format.ts');"
+        "const m = await import(" + json.dumps(Path(ROOT, "brain", "src", "tools", "format.ts").as_uri()) + ");"
         "let s=''; for await (const c of process.stdin) s+=c; console.log(m.formatTask(JSON.parse(s)))"
     )
     try:
@@ -204,7 +201,6 @@ def run_case(name, expectation, label, spec):
     error = task.get("error") or {}
     rounds = result.get("rounds") or 0
     made = result.get("made") or []
-    outputs = result.get("outputs") or []
     text = render(task)
     started = task.get("state") == "done" and rounds >= 1
     refused = task.get("state") == "failed" and str(error.get("message", "")).startswith("no recipe start was observed")
