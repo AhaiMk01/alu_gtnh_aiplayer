@@ -42,7 +42,11 @@ public final class StatusLabelCheck {
             { "blueprint", "建造" }, { "craft", "合成" }, { "process", "加工" }, { "use", "使用" }, { "hold", "按键" } };
         for (String[] v : verbs) eq("verb of " + v[0], " [" + v[1] + "]", StatusLabel.suffix(v[0], 0, 0));
 
-        eq("an unmapped type shows its own name", " [frobnicate]", StatusLabel.suffix("frobnicate", 0, 0));
+        eq("a negative count counts as nothing done", " [搬运 0/40]", StatusLabel.suffix("haul", -3, 40));
+        eq("a negative count with no total", " [拾取]", StatusLabel.suffix("collect", -3, 0));
+        eq("a negative total is no total", " [拾取 12]", StatusLabel.suffix("collect", 12, -5));
+
+        eq("an unmapped type shows its own name"," [frobnicate]", StatusLabel.suffix("frobnicate", 0, 0));
         eq("an unmapped type with progress", " [frob 2/9]", StatusLabel.suffix("frob", 2, 9));
 
         eq("wide numbers still fit whole", " [平地 1000/2000]", StatusLabel.suffix("flatten", 1000, 2000));

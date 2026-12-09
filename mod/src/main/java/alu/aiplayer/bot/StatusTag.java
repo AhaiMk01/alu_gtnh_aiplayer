@@ -36,8 +36,8 @@ final class StatusTag {
     }
 
     void tick() {
-        if (broken || --wait > 0 || !bot.manager()
-            .config().statusTag) return;
+        if (!bot.manager()
+            .config().statusTag || broken || --wait > 0) return;
         wait = INTERVAL;
         Task active = bot.tasks.active();
         try {
@@ -51,21 +51,31 @@ final class StatusTag {
 
     /** Takes the team away, e.g. when the bot goes offline. */
     void clear() {
-        Scoreboard board = board();
-        if (board != null) release(board);
+        try {
+            Scoreboard board = board();
+            if (board != null) release(board);
+        } catch (RuntimeException e) {
+            // 别的 mod 的计分板可能抛错；下线流程不能因此停在 bot.despawned 之前
+            AiPlayerMod.LOG.warn("Cannot take the name tag team of bot {} away", bot.name, e);
+        }
     }
 
     /** Removes every team this mod made: leftovers of a crash, and what a server saves with its world. */
     static void purge() {
-        Scoreboard board = board();
-        if (board == null) return;
-        List<ScorePlayerTeam> ours = new ArrayList<>();
-        for (Object o : board.getTeams()) {
-            ScorePlayerTeam t = (ScorePlayerTeam) o;
-            if (t.getRegisteredName()
-                .startsWith(StatusLabel.TEAM_PREFIX)) ours.add(t);
+        try {
+            Scoreboard board = board();
+            if (board == null) return;
+            List<ScorePlayerTeam> ours = new ArrayList<>();
+            for (Object o : board.getTeams()) {
+                ScorePlayerTeam t = (ScorePlayerTeam) o;
+                if (t.getRegisteredName()
+                    .startsWith(StatusLabel.TEAM_PREFIX)) ours.add(t);
+            }
+            for (ScorePlayerTeam t : ours) board.removeTeam(t);
+        } catch (RuntimeException e) {
+            // 停服时抛出会跳过 bots.json 的最后一次保存
+            AiPlayerMod.LOG.warn("Cannot remove the name tag teams", e);
         }
-        for (ScorePlayerTeam t : ours) board.removeTeam(t);
     }
 
     private void show(String suffix) {
