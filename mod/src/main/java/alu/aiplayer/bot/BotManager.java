@@ -1,6 +1,7 @@
 package alu.aiplayer.bot;
 
 import java.io.File;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -242,6 +243,8 @@ public final class BotManager implements TaskQueue.Listener {
             b.hunger = config.defaultHunger;
             bots.put(name.toLowerCase(), b);
         }
+        JsonObject skinBefore = b.skin;
+        JsonObject modelBefore = b.model;
         if (checkedSkin != null) b.skin = checkedSkin;
         if (checkedModel != null) b.model = checkedModel;
         b.wantOnline = true;
@@ -249,6 +252,9 @@ public final class BotManager implements TaskQueue.Listener {
             login(b, pos == null ? null : new Placement(dim, pos));
         } catch (RuntimeException e) {
             b.wantOnline = false;
+            // A bot that was here before keeps the look it had: the request that brought the new one failed.
+            b.skin = skinBefore;
+            b.model = modelBefore;
             if (created) bots.remove(name.toLowerCase());
             throw e;
         }
@@ -308,12 +314,22 @@ public final class BotManager implements TaskQueue.Listener {
 
     /**
      * Gives a bot a Yes Steve Model. It is kept with the bot and put on it again at every login, so it holds for a
-     * bot that is offline now and does not depend on what the other mod saved.
+     * bot that is offline now and does not depend on what the other mod saved. A bot that is online wears it at
+     * once, and when that fails the request fails and the bot keeps the model it had.
      */
     public JsonObject setModel(Bot b, JsonObject model) {
-        b.model = YsmModels.checked(model);
+        JsonObject checked = YsmModels.checked(model);
+        if (b.online()) {
+            try {
+                YsmModels.apply(b.player(), checked);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                AiPlayerMod.LOG.warn("Cannot put model {} on bot {}", checked, b.name, e);
+                Throwable why = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+                throw new RpcException("internal", "cannot put model " + checked + " on " + b.name + ": " + why);
+            }
+        }
+        b.model = checked;
         dirty = true;
-        if (b.online()) wearModel(b, b.player());
         return b.model;
     }
 
