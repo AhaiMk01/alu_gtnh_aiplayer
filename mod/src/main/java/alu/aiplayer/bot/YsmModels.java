@@ -65,6 +65,8 @@ public final class YsmModels {
                 Collections.sort(textures);
                 out.put(readable(String.valueOf(e.getKey())), textures);
             }
+        } catch (RpcException e) {
+            throw e;
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e);
         }
@@ -91,6 +93,8 @@ public final class YsmModels {
         } catch (InterruptedException e) {
             Thread.currentThread()
                 .interrupt();
+            // 表还没填完，继续读只会得到半张表
+            throw new RpcException("internal", "interrupted while waiting for the models of " + MOD);
         } catch (ExecutionException | TimeoutException e) {
             throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e);
         }

@@ -134,11 +134,16 @@ public final class CommandAiPlayer extends CommandBase {
             return getListOfStringsMatchingLastWord(args, "list", "spawn", "despawn", "stop", "model");
         }
         if (args.length == 3 && "model".equals(args[0])) {
-            return getListOfStringsMatchingLastWord(
-                args,
-                YsmModels.loaded()
-                    .keySet()
-                    .toArray(new String[0]));
+            try {
+                return getListOfStringsMatchingLastWord(
+                    args,
+                    YsmModels.loaded()
+                        .keySet()
+                        .toArray(new String[0]));
+            } catch (RpcException e) {
+                // 补全不能把异常抛进网络线程；ysmu 不可用或还在建索引时就不给候选
+                return new ArrayList<>();
+            }
         }
         if (args.length == 2) {
             List<String> names = new ArrayList<>();
