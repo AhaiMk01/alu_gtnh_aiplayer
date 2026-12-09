@@ -16,7 +16,18 @@ const SLOTS_SHOWN = 80
 /** 文字里最多列这么多个控件（data 里是全的；身体自己最多给 200 个）。 */
 const CONTROLS_SHOWN = 80
 
-const NUMBER_TEXT = /^(-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?|NaN|-?Infinity)$/i
+// 大小写要分：只有 JS 把数转成字的写法（NaN、Infinity、1e-7）才算数，界面自己写的 "infinity" 是文字
+const NUMBER_TEXT = /^(-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?|NaN|-?Infinity)$/
+
+/** 只读数字文字的显示：整数写法原样（大整数不丢位），其余最多三位小数，更小的非零数留三位有效数字，NaN 才是没有值。 */
+function numberText(raw: string): string {
+  const t = raw.trim()
+  if (/^-?\d+$/.test(t)) return t
+  const n = Number(t)
+  if (Number.isNaN(n)) return 'no value now'
+  if (!Number.isFinite(n)) return String(n)
+  return String(Number(Math.abs(n) >= 0.001 ? n.toFixed(3) : n.toPrecision(3)))
+}
 
 /** 一个控件现在的样子：种类、当前值，只是显示用的标明。名字是界面自己起的，原样给。 */
 function controlLine(c: ScreenControl): string {
@@ -39,8 +50,7 @@ function controlLine(c: ScreenControl): string {
     case 'text':
       // 只显示用的文字常常是界面把一个数转成的字（GregTech 这一轮做了几成：0.11333333333333333，空着时 0/0 是 NaN）
       if (c.readOnly === true && typeof c.value === 'string' && NUMBER_TEXT.test(c.value.trim())) {
-        const n = Number(c.value)
-        return `- ${c.key} [number${fixed}]: ${Number.isFinite(n) ? String(Number(n.toFixed(3))) : 'no value now'}`
+        return `- ${c.key} [number${fixed}]: ${numberText(c.value)}`
       }
       return `- ${c.key} [${c.kind}${fixed}]: ${shown(c.value)}`
     case 'number':

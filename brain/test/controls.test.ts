@@ -417,6 +417,39 @@ describe('GregTech 单方块机器界面里只给自己画图用的值', () => {
     assert.deepEqual(JSON.parse(h.agent.status().routine!.value!), ['powerfail:0', 'ghostCircuitIndex:0', `auto_sync:${ASM}:0`, `auto_sync:${ASM}:2`])
   })
 
+  it('只读文字的数字写法：Infinity 照写、很小的数不被四舍五入成 0、整数原样、小写 infinity 是文字', async (t) => {
+    const h = setup(t)
+    const shownFor = async (value: string, readOnly = true): Promise<string> => {
+      h.game.handlers['screen.open'] = () => ({ open: true, screen: 'ModularContainer', slotCount: 0, slots: [], controls: [{ panel: ASM, key: 'v', kind: 'text', value, ...(readOnly ? { readOnly } : {}) }] })
+      const line = (await modelCalls(h, 'open_screen', { at: EXTRACTOR })).content.split('\n').find((l) => l.startsWith('- v '))
+      assert.ok(line, `no line for ${value}`)
+      return line
+    }
+    const cases: Array<[string, string]> = [
+      ['NaN', '- v [number, display only]: no value now'],
+      ['Infinity', '- v [number, display only]: Infinity'],
+      ['-Infinity', '- v [number, display only]: -Infinity'],
+      ['0.0002', '- v [number, display only]: 0.0002'],
+      ['-0.0002', '- v [number, display only]: -0.0002'],
+      ['1.234e-7', '- v [number, display only]: 1.23e-7'],
+      ['0.001', '- v [number, display only]: 0.001'],
+      ['0.11333333333333333', '- v [number, display only]: 0.113'],
+      ['0.0000', '- v [number, display only]: 0'],
+      ['9007199254740993', '- v [number, display only]: 9007199254740993'],
+      ['-12345678901234567890', '- v [number, display only]: -12345678901234567890'],
+      ['infinity', '- v [text, display only]: "infinity"'],
+      ['nan', '- v [text, display only]: "nan"'],
+      ['Running', '- v [text, display only]: "Running"'],
+    ]
+    for (const [value, line] of cases) assert.equal(await shownFor(value), line, value)
+  })
+
+  it('能编辑的文字控件里是数字串也还是 [text]', async (t) => {
+    const h = setup(t)
+    h.game.handlers['screen.open'] = () => ({ open: true, screen: 'ModularContainer', slotCount: 0, slots: [], controls: [{ panel: ASM, key: 'name', kind: 'text', value: '0.11333333333333333' }] })
+    assert.match((await modelCalls(h, 'open_screen', { at: EXTRACTOR })).content, /\n- name \[text\]: "0\.11333333333333333"\n/)
+  })
+
   it('没有电路控件的界面上，叫 ghostCircuitIndex 的照样列出来', async (t) => {
     const h = setup(t)
     h.game.handlers['screen.open'] = () => ({ ...assembler(3, '0.5'), controls: assembler(3, '0.5').controls.filter((c) => c.kind !== 'circuit') })
