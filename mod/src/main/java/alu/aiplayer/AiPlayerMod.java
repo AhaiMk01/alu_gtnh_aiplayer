@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import alu.aiplayer.bot.BotManager;
+import alu.aiplayer.bot.YsmModels;
 import alu.aiplayer.bridge.BridgeApi;
 import alu.aiplayer.bridge.BridgeServer;
 import alu.aiplayer.craft.RecipeBook;
@@ -101,6 +102,8 @@ public class AiPlayerMod {
     public void serverStarted(FMLServerStartedEvent event) {
         bots.onServerStarted();
         bridge.start();
+        // Yes Steve Model lists its models on request and takes a while; ask before the first bot needs one.
+        YsmModels.warm();
         // By now mods and scripts have finished changing recipes.
         RecipeBook.reset();
         RecipeBook.buildInBackground();

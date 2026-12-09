@@ -9,8 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -35,7 +33,6 @@ public final class YsmModels {
     private static final String PKG = "com.fox.ysmu.";
     private static final String PNG = ".png";
     private static final String ENCODED = "_name_";
-    private static final int FILL_SECONDS = 60;
 
     private YsmModels() {}
 
@@ -75,28 +72,50 @@ public final class YsmModels {
 
     /**
      * The 1.9 line of the mod (the wufe8 builds) keeps its models in another index and fills the table read above
-     * only when a client of the old protocol asks for it. Asks for it, and waits: the work runs on the mod's own
-     * threads. The 1.0 line has no such step and fills the table when it loads its models.
+     * only when a client of the old protocol asks for it. Asks for it, and does not wait: the work runs on the mod's
+     * own threads and can take a long time, and the caller is the server thread. Until it is done the answer is
+     * "busy". The 1.0 line has no such step and fills the table when it loads its models.
      */
     private static void fillNameTable() throws ReflectiveOperationException {
+        Future<?> filling = filling();
+        if (filling == null) return;
+        if (!filling.isDone()) {
+            throw new RpcException("busy", MOD + " is still listing its models; try again in a few seconds");
+        }
+        try {
+            filling.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                .interrupt();
+            throw new RpcException("busy", MOD + " is still listing its models; try again in a few seconds");
+        } catch (ExecutionException e) {
+            throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e.getCause());
+        }
+    }
+
+    /** The 1.9 line's filling of the name table, started if it was not; null on the 1.0 line. */
+    private static Future<?> filling() throws ReflectiveOperationException {
         Object filling;
         try {
             filling = Class.forName(PKG + "model.format.OpenYsmFormat")
                 .getMethod("ensureLegacyCacheBuilt")
                 .invoke(null);
         } catch (ClassNotFoundException | NoSuchMethodException e) {
-            return;
+            return null;
         }
-        if (!(filling instanceof Future)) return;
+        return filling instanceof Future ? (Future<?>) filling : null;
+    }
+
+    /**
+     * Starts the filling of the name table, so that the first request for a model finds it done. For when the
+     * server has started: the mod has loaded its models by then.
+     */
+    public static void warm() {
+        if (!present()) return;
         try {
-            ((Future<?>) filling).get(FILL_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread()
-                .interrupt();
-            // 表还没填完，继续读只会得到半张表
-            throw new RpcException("internal", "interrupted while waiting for the models of " + MOD);
-        } catch (ExecutionException | TimeoutException e) {
-            throw new RpcException("internal", "cannot read the models of " + MOD + ": " + e);
+            filling();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // Whoever asks for a model is told what is wrong.
         }
     }
 
