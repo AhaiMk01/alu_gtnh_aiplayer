@@ -106,6 +106,30 @@ describe('游戏界面的图', { skip: pythonMissing() }, () => {
     assert.equal(data.gui!.files.get('slot'), path.join(out, 'gui', 'slot.png'))
   })
 
+  it('资源包里的图坏了或者尺寸不对：警告一声，和没有这张图一样用原版 jar 的；jar 里也不能用就报错并说明原因', (t) => {
+    const tmp = tmpDir()
+    t.after(tmp.cleanup)
+    const vanilla = path.join(tmp.dir, 'minecraft-client.jar')
+    fs.writeFileSync(vanilla, makeZip([{ name: INVENTORY, data: coordinates(2) }, { name: ICONS, data: icons(1, 100) }]))
+    const broken = path.join(tmp.dir, 'Broken-UI.zip')
+    // 物品栏不是 PNG；图标是 300×300（不是 256 的整数倍）
+    fs.writeFileSync(broken, makeZip([{ name: INVENTORY, data: 'not a png' }, { name: ICONS, data: image(300, () => GREY) }]))
+    const out = path.join(tmp.dir, 'packdata')
+    fs.mkdirSync(out)
+
+    const run = generate(['--pack', broken, '--jar', vanilla, '--out', out])
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stderr, /cannot read .*inventory\.png.*not a PNG file/)
+    assert.match(run.stderr, /icons\.png in Broken-UI\.zip is 300x300, not a square multiple of 256/)
+    assert.deepEqual([pixels(path.join(out, 'gui', 'slot.png')).at(0, 0), pixels(path.join(out, 'gui', 'heart.png')).at(1, 0)], [[25, 101, 2, 255], [100, 0, 0, 255]])
+    assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'gui', 'gui.json'), 'utf8')).source, 'minecraft-client.jar')
+
+    const alone = generate(['--pack', broken, '--out', path.join(tmp.dir, 'other')])
+    assert.notEqual(alone.status, 0)
+    assert.doesNotMatch(alone.stderr, /Traceback/)
+    assert.match(alone.stderr, /none of the given archives has .*inventory\.png, at least not a usable one \(.*not a PNG file/)
+  })
+
   it('哪个包里都没有界面图、什么都没给：说清楚，什么也不写；大脑那边缺图时照常起来，用自己画的灰底', (t) => {
     const tmp = tmpDir()
     t.after(tmp.cleanup)

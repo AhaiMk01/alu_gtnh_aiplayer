@@ -1881,6 +1881,28 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     assert.equal((await s.call('GET', '/api/live')).json.looks.active, '')
   })
 
+  it('换外观：没登录改不了；某套外观缺了界面图，就用顶层那一套的（地址里还是带着选的那套）', async (t) => {
+    const dir = tmpDir()
+    t.after(dir.cleanup)
+    const files = new Map(GUI_PARTS.map((part) => {
+      const file = path.join(dir.dir, `${part}.png`)
+      fs.writeFileSync(file, `top ${part}`)
+      return [part, file] as const
+    }))
+    // modernity 自己什么图都没带
+    const s = await setup(t, {}, { gui: { files, version: 'v1', source: 'top.zip' }, looks: { baseName: '原版', alts: [{ id: 'modernity', name: 'Modernity' }] } })
+    s.game.handlers['bot.status'] = () => ({ name: 'Alu', online: true, dim: 0, pos: { x: 0.5, y: 64, z: 0.5 }, block: { x: 0, y: 64, z: 0 }, inventory: [] })
+    assert.equal((await s.call('PUT', '/api/looks', { id: 'modernity' })).status, 401)
+    assert.equal(s.config.get().panel.look, '')
+
+    await s.login()
+    assert.equal((await s.call('PUT', '/api/looks', { id: 'modernity' })).status, 200)
+    const looks = (await s.call('GET', '/api/live')).json.looks
+    assert.equal(looks.active, 'modernity')
+    assert.equal(looks.gui.urls.slot, '/api/gui/slot.png?look=modernity&v=v1')
+    assert.equal((await s.call('GET', looks.gui.urls.slot)).text, 'top slot')
+  })
+
   it('图集在大脑运行期间被重新导出了：不再用旧的行号去指新的图（宁可没图也不能错位）', async (t) => {
     const { icons, dir } = fixtureIcons(t)
     const file = path.join(dir, 'icons', 'icons.json')

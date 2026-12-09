@@ -5,7 +5,7 @@
 // 宽屏三栏并排；窄一点状态和最近几步上下叠在左边；再窄（游戏开在旁边）回到一列、整页滚。
 
 import { actions, agentLabel, bodyAgent, presenceOf, refresh, serverNow, state, watchLiveClosely } from './data.js'
-import { foodBar, hearts, inventoryPanel, screenPanel, slotDetail } from './items.js'
+import { foodBar, guiRevision, hearts, inventoryPanel, screenPanel, slotDetail } from './items.js'
 import { addForm, keepFocus, todoRow, todoUi } from './todo.js'
 import { renderHelpers } from './helpers.js'
 import { CLOSING_HINT, closingNow, describeArgs, recentActivity } from './logmodel.js'
@@ -629,7 +629,13 @@ function lookChooser(looks) {
   const select = h('select', { 'aria-label': '面板外观' }, choices.map((c) => h('option', { value: c.id, text: c.name })))
   select.value = looks.active
   select.addEventListener('change', () => act(select, async () => {
-    await api('PUT', '/looks', { id: select.value })
+    try {
+      await api('PUT', '/looks', { id: select.value })
+    } catch (e) {
+      // 没换成：下拉框别停在没生效的那一项上（页面重画时这个下拉框是留着的）
+      select.value = looks.active
+      throw e
+    }
     await refresh()
   }))
   lookBox = { key, el: h('label', { class: 'look-choice muted' }, '外观 ', select) }
@@ -652,7 +658,7 @@ function paint(force = false) {
     renderWork(root.querySelector('.now-work'))
   }
   const live = state.live
-  const nextLive = JSON.stringify([live ? { ...live, time: 0 } : null, live?.online ? null : presenceOf().why])
+  const nextLive = JSON.stringify([live ? { ...live, time: 0 } : null, live?.online ? null : presenceOf().why, guiRevision()])
   if (force || nextLive !== liveKey) {
     liveKey = nextLive
     renderLive(root.querySelector('.now-game'))

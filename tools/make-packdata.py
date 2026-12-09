@@ -879,16 +879,27 @@ def cmd_gui(args):
         fail("give --pack (a resource pack), --jar (minecraft-1.7.10-client.jar for the plain look), or both")
 
     def image(name):
+        problems = []
         for path, archive in sources:
             if name in archive.namelist():
-                width, height, rgba = decode_png(archive.read(name))
+                try:
+                    width, height, rgba = decode_png(archive.read(name))
+                except (BadImage, KeyError, OSError, zlib.error, struct.error, IndexError) as e:
+                    problems.append("%s in %s: %s" % (name, os.path.basename(path), e))
+                    print("make-packdata: cannot read %s, trying the next archive: %s" % (name, e), file=sys.stderr)
+                    continue
+                # The parts sit at fixed positions of a 256-wide sheet; a pack may draw it k times larger.
+                if width < 256 or height < 256 or width % 256 or height % 256 or width != height:
+                    problems.append("%s in %s: %dx%d is not a square multiple of 256" % (name, os.path.basename(path), width, height))
+                    print("make-packdata: %s in %s is %dx%d, not a square multiple of 256; trying the next archive" % (name, os.path.basename(path), width, height), file=sys.stderr)
+                    continue
                 # A pack drawn at k times the size: take every k-th pixel, the parts stay where they are.
                 k = width // 256
                 if k > 1:
                     rgba = bytes(b for y in range(0, height, k) for x in range(0, width, k) for b in rgba[(y * width + x) * 4 : (y * width + x) * 4 + 4])
                     width, height = width // k, height // k
                 return path, (width, height, rgba)
-        fail("none of the given archives has " + name)
+        fail("none of the given archives has " + name + (", at least not a usable one (" + "; ".join(problems) + ")" if problems else ""))
 
     inventory_from, inventory = image(GUI_INVENTORY)
     icons_from, icons = image(GUI_ICONS)

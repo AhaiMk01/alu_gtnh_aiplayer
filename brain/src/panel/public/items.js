@@ -428,6 +428,9 @@ function drawSprite(ctx, rows, colors, x0, scale, fill) {
 // 游戏界面的图（本地资料里的 gui/，可能是资源包的样子）。有就贴图，没有或者还没取到就用上面的像素画。
 const GUI_PARTS = ['heart', 'heart-half', 'heart-empty', 'food', 'food-half', 'food-empty']
 let gui = { key: null, images: new Map() }
+// 界面图换了或者取完了就加一；画心和鸡腿的地方把它算进“要不要重画”，不然图到了也不会重画
+let guiRev = 0
+export const guiRevision = () => guiRev
 
 /**
  * 用上 looks.gui 说的那套界面图：格子、面板边框交给 CSS（html 上的 data-gui 和两个变量），心和鸡腿取成图片。
@@ -437,6 +440,7 @@ export function applyGui(info, onReady) {
   const key = info ? JSON.stringify(info.urls) : null
   if (key === gui.key) return
   gui = { key, images: new Map() }
+  guiRev++
   const root = document.documentElement
   if (!info) {
     delete root.dataset.gui
@@ -450,10 +454,20 @@ export function applyGui(info, onReady) {
   let left = GUI_PARTS.length
   for (const name of GUI_PARTS) {
     const img = new Image()
+    // 取不到的那张继续用像素画，但也算取完了，不然剩下的图到齐了也不会重画
+    const done = () => {
+      if (--left === 0) {
+        guiRev++
+        onReady?.()
+      }
+    }
     img.onload = () => {
       if (gui !== mine) return
       mine.images.set(name, img)
-      if (--left === 0) onReady?.()
+      done()
+    }
+    img.onerror = () => {
+      if (gui === mine) done()
     }
     img.src = url(name)
   }

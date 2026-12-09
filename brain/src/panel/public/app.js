@@ -2,7 +2,7 @@
 // 手写的原生 JS，没有框架和构建步骤；各页在各自的文件里（page-*.js）。
 
 import { bodyAgent, envTone, environmentOf, startPolling, state, stopPolling } from './data.js'
-import { applyGui } from './items.js'
+import { applyGui, guiRevision } from './items.js'
 import { clearLog, startLog } from './logstore.js'
 import { tickClocks } from './logview.js'
 import { SLOW_STEP_MS, STALE_TASK_MS, renderSide, taskStaleMs } from './side.js'
@@ -156,7 +156,8 @@ function paintSide() {
     s?.agents?.some((a) => a.model?.state === 'thinking' && typeof a.model.since === 'number' && Date.now() + state.skew - a.model.since > SLOW_STEP_MS),
     taskStaleMs(owner?.body?.task) > STALE_TASK_MS,
     o ? [o.bridge?.state, o.bridge?.lastError, o.bot?.name, o.bot?.status?.online, o.provider, o.models, o.usage, o.server?.tps] : null,
-    live ? [live.online, live.dim, live.block, live.health, live.food, live.settings] : null,
+    live ? [live.online, live.dim, live.block, live.health, live.food, live.settings, live.looks?.active] : null,
+    guiRevision(),
     state.error,
     state.lostAt,
     s?.environment,
