@@ -1,7 +1,10 @@
 package alu.aiplayer.bridge;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.block.Block;
@@ -56,13 +59,23 @@ public final class BridgeApi {
             p -> WorldQueries
                 .scan(world(p), J.reqCoord(p, "x1"), J.reqCoord(p, "z1"), J.reqCoord(p, "x2"), J.reqCoord(p, "z2")));
         bridge.register("world.find", p -> {
-            Set<Block> wanted = new HashSet<>();
+            // id alone matches every meta; id/meta (as results print blocks) matches that meta only.
+            Map<Block, Set<Integer>> wanted = new HashMap<>();
             JsonArray ids = J.array(p, "blocks");
             if (ids == null || ids.size() == 0) throw RpcException.badRequest("blocks must list block ids");
             for (JsonElement e : ids) {
-                Block b = Names.block(e.getAsString());
+                String id = e.getAsString();
+                Integer meta = null;
+                int slash = id.lastIndexOf('/');
+                if (slash > 0 && slash < id.length() - 1 && id.substring(slash + 1).chars().allMatch(Character::isDigit)) {
+                    meta = Integer.valueOf(id.substring(slash + 1));
+                    id = id.substring(0, slash);
+                }
+                Block b = Names.block(id);
                 if (b == null) throw RpcException.badRequest("unknown block id: " + e.getAsString());
-                wanted.add(b);
+                if (meta == null) wanted.put(b, null);
+                else if (!wanted.containsKey(b)) wanted.put(b, new HashSet<>(Collections.singleton(meta)));
+                else if (wanted.get(b) != null) wanted.get(b).add(meta);
             }
             int limit = Math.max(1, Math.min(64, J.i(p, "limit", 16)));
             int[] c = centre(p);

@@ -164,6 +164,7 @@ describe('这台机器上东西在哪', () => {
     const none = localSettings({}, brain)
     assert.deepEqual({ host: none.host, port: none.port, token: none.token, tokenFile: none.tokenFile }, { host: '127.0.0.1', port: 25590, token: '', tokenFile: '' })
     assert.equal(none.packdataDir, path.join(brain, 'packdata'))
+    assert.equal(none.envFile, path.join(tmp.dir, 'tools', 'local.env'))
 
     fs.writeFileSync(path.join(tmp.dir, 'tools', 'local.env'), '# where things are\nAIPLAYER_LIVE_SERVER="/srv/game"\nexport AIPLAYER_LIVE_BRIDGE_PORT=25599\r\nAIPLAYER_CLI_BOT=Alu\nEMPTY=\n')
     assert.deepEqual(readLocalEnv(path.join(tmp.dir, 'tools', 'local.env')), { AIPLAYER_LIVE_SERVER: '/srv/game', AIPLAYER_LIVE_BRIDGE_PORT: '25599', AIPLAYER_CLI_BOT: 'Alu' })
@@ -171,6 +172,9 @@ describe('这台机器上东西在哪', () => {
     assert.equal(fromFile.port, 25599)
     assert.equal(fromFile.tokenFile, path.join('/srv/game', 'config', 'aiplayer', 'bridge-token.txt'))
     assert.equal(fromFile.bot, 'Alu')
+    // 发布目录里没有拷资料：tools/local.env 里写资料在哪
+    fs.appendFileSync(path.join(tmp.dir, 'tools', 'local.env'), 'AIPLAYER_PACKDATA=/repo/brain/packdata\n')
+    assert.equal(localSettings({}, brain).packdataDir, path.resolve(brain, '/repo/brain/packdata'))
 
     const fromEnv = localSettings({ AIPLAYER_BRIDGE_PORT: '25600', AIPLAYER_BRIDGE_TOKEN: 'secret', AIPLAYER_PACKDATA: '/data/pack', AIPLAYER_CLI_BOT: 'Bea', AIPLAYER_CLI_PLAYER: 'Steve' }, brain)
     assert.deepEqual({ port: fromEnv.port, token: fromEnv.token, tokenFile: fromEnv.tokenFile, bot: fromEnv.bot, player: fromEnv.player }, { port: 25600, token: 'secret', tokenFile: '', bot: 'Bea', player: 'Steve' })
@@ -268,7 +272,7 @@ describe('只读的 bridge', () => {
     const down = fake({ connected: false, state: 'waiting', lastError: 'ECONNREFUSED' })
     await assert.rejects(new ReadOnlyBridge(down.connection, { connectWaitMs: 20 }).request('server.info'), (e) => e instanceof BridgeError && e.code === 'disconnected' && /127\.0\.0\.1:1.*ECONNREFUSED/.test(e.message))
     const unset = fake({ connected: false, state: 'unconfigured' })
-    await assert.rejects(new ReadOnlyBridge(unset.connection).request('server.info'), (e) => e instanceof BridgeError && /AIPLAYER_LIVE_SERVER/.test(e.message))
+    await assert.rejects(new ReadOnlyBridge(unset.connection, { envFile: '/repo/tools/local.env' }).request('server.info'), (e) => e instanceof BridgeError && /AIPLAYER_LIVE_SERVER=.* in \/repo\/tools\/local\.env/.test(e.message))
   })
 
   it('真的客户端连一个没人听的端口：第一次试完就说连不上，不等满', async () => {
@@ -467,6 +471,17 @@ describe('命令行', () => {
     out = ''
     assert.equal(await runCli(['get_status'], env), 1)
     assert.match(out, /^error: disconnected: /)
+    assert.doesNotMatch(out, /AIPLAYER_PACKDATA/)
+
+    // 本地资料一样都没有：现状和每个没成的查询都说在哪找过、该设什么
+    const bare = new Lookups({ requester: new ReadOnlyBridge(client), status: () => client.status(), packdataParts: () => [] })
+    const missingPackdata = 'there is no local pack data in /rel/brain/packdata: put the line AIPLAYER_PACKDATA=<the packdata folder> in /rel/tools/local.env'
+    out = ''
+    assert.equal(await runCli(['status'], { ...env, lookups: bare, missingPackdata }), 1)
+    assert.match(out, /\npackdata: none .*\nhelp: "there is no local pack data in \/rel\/brain\/packdata/)
+    out = ''
+    assert.equal(await runCli(['find_recipes', 'minecraft:stick'], { ...env, lookups: bare, missingPackdata }), 1)
+    assert.match(out, /^error: .*\nhelp: there is no local pack data in \/rel\/brain\/packdata/)
   })
 
   it('产线规划：describe 给能照着改的原生示例；图放在文件里 solve，存成一份新的分析；read、list 读得回来', async (t) => {
