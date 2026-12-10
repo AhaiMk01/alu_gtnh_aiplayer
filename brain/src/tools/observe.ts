@@ -364,7 +364,7 @@ export const findBlocks: Tool = {
   description: `Find the nearest blocks of the given ids around you, or around a place you give ("at") (radius at most ${FIND_MAX_RADIUS}). Returns positions from nearest to farthest.`,
   inputSchema: obj(
     {
-      ids: arr('Block ids, e.g. ["minecraft:chest", "minecraft:log"].', str('block id'), { min: 1, max: 16 }),
+      ids: arr('Block ids or id/meta, e.g. ["minecraft:chest", "minecraft:log/2"].', str('block id'), { min: 1, max: 16 }),
       radius: int('Search radius in blocks (default 24).', { min: 1, max: FIND_MAX_RADIUS }),
       at: AT,
     },

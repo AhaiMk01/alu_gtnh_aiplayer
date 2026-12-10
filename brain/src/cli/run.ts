@@ -70,7 +70,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   // 产线计算器：只有 production_plan 用，用到才建
   let planner: PlannerWorkspace | undefined
   const lookups = new Lookups({
-    requester: new ReadOnlyBridge(client),
+    requester: new ReadOnlyBridge(client, { envFile: settings.envFile.replaceAll('\\', '/') }),
     status: () => client.status(),
     packdata,
     planner: () => (planner ??= new PlannerWorkspace({ directory: settings.plansDir, packdata, engine: new PlannerEngine() })),
@@ -80,6 +80,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     ...(settings.player !== undefined ? { defaultPlayer: settings.player } : {}),
   })
 
+  const hasPackdata = Object.values(PACKDATA_FILES).some((file) => fs.existsSync(path.join(settings.packdataDir, file)))
   let out = ''
   const code = await runCli(argv, {
     bin: binText(path.join(BRAIN_ROOT, 'src', 'cli', 'main.ts').replaceAll('\\', '/')),
@@ -94,6 +95,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     home: os.homedir(),
     protocolDoc: path.resolve(BRAIN_ROOT, '..', 'docs', 'PROTOCOL.md').replaceAll('\\', '/'),
     productionManual: path.join(BRAIN_ROOT, 'manuals', 'production.md').replaceAll('\\', '/'),
+    ...(hasPackdata
+      ? {}
+      : { missingPackdata: `there is no local pack data in ${settings.packdataDir.replaceAll('\\', '/')}: put the line AIPLAYER_PACKDATA=<the packdata folder> in ${settings.envFile.replaceAll('\\', '/')}, or set it in the environment` }),
   })
   client.stop()
   // 算出来的分析要落完盘才走

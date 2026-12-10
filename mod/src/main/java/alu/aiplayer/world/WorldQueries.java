@@ -257,7 +257,8 @@ public final class WorldQueries {
         return out;
     }
 
-    public static JsonObject find(World w, int cx, int cy, int cz, int radius, Set<Block> wanted, int limit) {
+    /** wanted: block to the metas it must have; null metas match every meta. */
+    public static JsonObject find(World w, int cx, int cy, int cz, int radius, Map<Block, Set<Integer>> wanted, int limit) {
         if (radius > 48) throw RpcException.tooLarge("radius is limited to 48");
         final int fx = cx, fy = cy, fz = cz;
         // Only the nearest few are wanted; a common block can match hundreds of thousands of cells.
@@ -279,7 +280,10 @@ public final class WorldQueries {
                         for (int lz = 0; lz < 16; lz++) {
                             int z = (chZ << 4) + lz;
                             if (z < cz - radius || z > cz + radius) continue;
-                            if (!wanted.contains(chunk.getBlock(lx, y, lz))) continue;
+                            Block block = chunk.getBlock(lx, y, lz);
+                            if (!wanted.containsKey(block)) continue;
+                            Set<Integer> metas = wanted.get(block);
+                            if (metas != null && !metas.contains(chunk.getBlockMetadata(lx, y, lz))) continue;
                             total++;
                             int[] hit = { x, y, z };
                             if (nearest.size() < limit) {

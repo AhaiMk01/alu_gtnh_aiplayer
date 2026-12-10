@@ -1,8 +1,9 @@
 package alu.aiplayer.task;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.block.Block;
@@ -330,11 +331,11 @@ public final class CraftTask extends Task {
         "TConstruct:CraftingSlab", "Natura:Natura.workbench" };
 
     private int[] nearestTable(EntityPlayerMP p) {
-        Set<Block> tables = new HashSet<>();
-        tables.add(Blocks.crafting_table);
+        Map<Block, Set<Integer>> tables = new HashMap<>();
+        tables.put(Blocks.crafting_table, null);
         for (String id : TABLES) {
             Block b = Names.block(id);
-            if (b != null) tables.add(b);
+            if (b != null) tables.put(b, null);
         }
         JsonObject found = WorldQueries
             .find(p.worldObj, bot.blockX(), bot.blockY(), bot.blockZ(), TABLE_SEARCH, tables, 1);

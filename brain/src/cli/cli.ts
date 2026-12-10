@@ -36,6 +36,8 @@ export interface CliEnv {
   protocolDoc: string
   /** 产线规划的手册（brain/manuals/production.md）在哪：技能文件和首页指给要规划的 agent。 */
   productionManual: string
+  /** 本地资料一样都没有时：在哪找过、该写哪个设置进哪个文件。有资料时不给。 */
+  missingPackdata?: string
 }
 
 const OWN_COMMANDS = ['status', 'bridge', 'skill']
@@ -104,7 +106,8 @@ async function runLookup(lookup: Lookup, argv: readonly string[], env: CliEnv): 
   if (result.isError) {
     // 参数不合工具的规矩：是命令写错了，接下来该看的就是这条命令的 --help
     const usage = result.text.startsWith(`Invalid arguments for ${lookup.name}:`)
-    env.write(`error: ${result.text}\n${usage ? `help: ${env.bin} ${lookup.name} --help\n` : ''}`)
+    const help = usage ? `${env.bin} ${lookup.name} --help` : env.missingPackdata
+    env.write(`error: ${result.text}\n${help !== undefined ? `help: ${help}\n` : ''}`)
     return usage ? 2 : 1
   }
   if (parsed.common.data) {
@@ -127,9 +130,10 @@ async function runLookup(lookup: Lookup, argv: readonly string[], env: CliEnv): 
 
 // ── 现状 ──
 
-function stateLines(state: GameState): string[] {
+function stateLines(state: GameState, env: CliEnv): string[] {
+  const setup = state.packdata.length === 0 && env.missingPackdata !== undefined ? [field('help', env.missingPackdata)] : []
   if (state.down !== undefined) {
-    return [field('game', 'down'), field('reason', state.down), packLine(state), 'help: commands that read the pack (find_item, find_recipes, find_quests, read_guide, find_structure, …) still work; the others need the game running']
+    return [field('game', 'down'), field('reason', state.down), packLine(state), ...setup, 'help: commands that read the pack (find_item, find_recipes, find_quests, read_guide, find_structure, …) still work; the others need the game running']
   }
   const lines = [field('game', 'up'), field('address', state.address)]
   if (state.mod) lines.push(field('mod', state.mod))
@@ -138,7 +142,7 @@ function stateLines(state: GameState): string[] {
   lines.push(table('bots', ['name', 'online', 'x', 'y', 'z', 'dim', 'doing'], state.bots.map((b) => [b.name, b.online, b.block?.x, b.block?.y, b.block?.z, b.dim, b.online ? (b.task ? b.task.type : 'nothing') : undefined])))
   if (state.you !== undefined) lines.push(field('you', `${state.you}${state.youConfigured ? ' (configured)' : ''}`))
   else lines.push('you: none (there is no bot on this server; commands that look from a bot have nowhere to look from)')
-  lines.push(packLine(state))
+  lines.push(packLine(state), ...setup)
   return lines
 }
 
@@ -163,7 +167,7 @@ async function home(env: CliEnv): Promise<number> {
   const lines = [
     field('bin', env.bin),
     field('description', DESCRIPTION),
-    ...stateLines(state),
+    ...stateLines(state, env),
     ...groups.map((group) => table(group, ['command', 'does'], LOOKUPS.filter((l) => l.group === group).map((l) => [l.name, l.does]))),
     list('help', [
       `Run \`${env.bin} <command> --help\` for a command's arguments and flags`,
@@ -185,7 +189,7 @@ async function status(argv: readonly string[], env: CliEnv): Promise<number> {
   }
   if (argv.length > 0) throw new UsageError(`status takes no arguments, got "${argv[0]}"`)
   const state = await env.lookups.state()
-  env.write(`${stateLines(state).join('\n')}\n`)
+  env.write(`${stateLines(state, env).join('\n')}\n`)
   return state.down === undefined ? 0 : 1
 }
 

@@ -3,7 +3,8 @@
 // 没有再看 tools/local.env——仓库里“这台机器上东西在哪”本来就记在那儿（不进 git），tools/live 用的那两项这里也认：
 //   AIPLAYER_LIVE_SERVER=/path/to/the/game/server     口令在它的 config/aiplayer/bridge-token.txt
 //   AIPLAYER_LIVE_BRIDGE_PORT=25590
-// 命令行自己的两项，环境变量和 tools/local.env 里都可以写：
+// 本地资料在哪（AIPLAYER_PACKDATA）也可以写在 tools/local.env 里：仓库拷到别处（发布目录）时资料常常没跟着拷。
+// 命令行自己的几项，环境变量和 tools/local.env 里都可以写：
 //   AIPLAYER_CLI_BOT=名字      没说 --bot 时从谁那儿看
 //   AIPLAYER_CLI_PLAYER=名字   查任务书进度没说看谁时看谁的
 //   AIPLAYER_CLI_PLANS=目录    产线分析存哪儿（默认 brain/data/cli/production-plans）。指到某个大脑数据目录里的 production-plans，
@@ -23,6 +24,8 @@ export interface LocalSettings {
   packdataDir: string
   /** 产线分析存在哪个目录。 */
   plansDir: string
+  /** tools/local.env 的绝对路径（文件不在也给）：缺配置时报错里指给人看该写进哪个文件。 */
+  envFile: string
   bot?: string
   player?: string
 }
@@ -48,7 +51,8 @@ export function readLocalEnv(file: string): Record<string, string> {
 /** brainRoot 是 brain/ 目录：相对路径相对它，tools/local.env 在它上一层。 */
 export function localSettings(env: NodeJS.ProcessEnv, brainRoot: string): LocalSettings {
   const fromEnv = overridesFromEnv(env)
-  const file = readLocalEnv(path.resolve(brainRoot, '..', 'tools', 'local.env'))
+  const envFile = path.resolve(brainRoot, '..', 'tools', 'local.env')
+  const file = readLocalEnv(envFile)
   const text = (value: string | undefined): string | undefined => (value !== undefined && value.trim() !== '' ? value.trim() : undefined)
   const livePort = Number(file.AIPLAYER_LIVE_BRIDGE_PORT)
   const liveServer = text(file.AIPLAYER_LIVE_SERVER)
@@ -61,8 +65,9 @@ export function localSettings(env: NodeJS.ProcessEnv, brainRoot: string): LocalS
     port: fromEnv.bridgePort ?? (Number.isInteger(livePort) && livePort > 0 && livePort <= 65535 ? livePort : DEFAULT_BRIDGE_PORT),
     token: fromEnv.bridgeToken ?? '',
     tokenFile,
-    packdataDir: path.resolve(brainRoot, fromEnv.packdataDir ?? DEFAULT_PACKDATA_DIR),
+    packdataDir: path.resolve(brainRoot, fromEnv.packdataDir ?? text(file.AIPLAYER_PACKDATA) ?? DEFAULT_PACKDATA_DIR),
     plansDir: path.resolve(brainRoot, plans ?? path.join('data', 'cli', 'production-plans')),
+    envFile,
     ...(bot !== undefined ? { bot } : {}),
     ...(player !== undefined ? { player } : {}),
   }

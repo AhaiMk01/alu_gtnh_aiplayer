@@ -76,11 +76,14 @@ export type Connection = Pick<BridgeClient, 'start' | 'request' | 'isConnected' 
 export interface ReadOnlyOptions {
   /** 头一次连接最多等多久。连不上（对面没人听）不用等满：那一次试完就知道了。 */
   connectWaitMs?: number
+  /** tools/local.env 的绝对路径：没配置游戏服务器时，报错直接说写进哪个文件。 */
+  envFile?: string
 }
 
 export class ReadOnlyBridge implements Requester {
   private readonly connection: Connection
   private readonly connectWaitMs: number
+  private readonly envFile: string
   private started = false
   /** 头一次连接试完了没有（连上或没连上）。一条命令只试这一次：它查完就退出，没有等着重连的道理。 */
   private settled: Promise<void> | undefined
@@ -88,6 +91,7 @@ export class ReadOnlyBridge implements Requester {
   constructor(connection: Connection, options: ReadOnlyOptions = {}) {
     this.connection = connection
     this.connectWaitMs = options.connectWaitMs ?? 5000
+    this.envFile = options.envFile ?? 'tools/local.env'
   }
 
   /** 这条命令到现在连没连过游戏。只查本地资料的命令从头到尾不连。 */
@@ -119,7 +123,7 @@ export class ReadOnlyBridge implements Requester {
     if (this.connection.isConnected()) return
     const state = this.connection.status()
     if (state.state === 'unconfigured') {
-      throw new BridgeError('disconnected', 'where the game server is has not been set on this machine, so nothing in the live game can be read: put AIPLAYER_LIVE_SERVER=<the game server folder> in tools/local.env (or set AIPLAYER_BRIDGE_TOKEN_FILE). Lookups in the local pack data still work')
+      throw new BridgeError('disconnected', `where the game server is has not been set on this machine, so nothing in the live game can be read: put the line AIPLAYER_LIVE_SERVER=<the game server folder> (and AIPLAYER_LIVE_BRIDGE_PORT=<port> if it is not 25590) in ${this.envFile}, or set AIPLAYER_BRIDGE_TOKEN_FILE. Lookups in the local pack data still work`)
     }
     throw new BridgeError('disconnected', `not connected to the game server at ${state.address}${state.lastError ? ` (${state.lastError})` : ''}; the game may be stopped. Lookups in the local pack data still work`)
   }
