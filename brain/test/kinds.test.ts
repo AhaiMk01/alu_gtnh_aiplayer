@@ -109,6 +109,24 @@ describe('任何 xxx 的几种并排摆出来', () => {
     assert.ok(kinds.some((l) => l.startsWith('- 电路板甲 [demo:circuit]: none in storage;')), res.text)
   })
 
+  it('两条配方一条写矿辞、一条写“任意 LV 电路板”，能放的是同样几种：只摆一次', async (t) => {
+    const anyLv = { id: 'dreamcraft:CircuitLV', meta: 0 }
+    const hull = { id: 'demo:hull', meta: 0 }
+    const run = setup(t, [chest([stack(P.steelIngot, 20)])], {
+      items: [
+        { ...anyLv, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
+        { ...hull, name: '机壳', en: 'Hull' },
+      ],
+      recipes: [
+        { h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
+        { h: 'codechicken.nei.recipe.ShapelessRecipeHandler', in: [{ ore: 'circuitBasic', n: 1, any: [[anyLv.id, 0]], more: 0 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }] },
+      ],
+    })
+    const res = await run('find_recipes', { ...hull })
+    assert.equal(res.ok, true)
+    assert.equal(res.lines.filter((l) => / — 4 different kinds fit/.test(l)).length, 1, res.text)
+  })
+
   it('total_materials：没定做法的“任何 circuitBasic”下面同样摆出三种的现状，data 里也有', async (t) => {
     const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])])
     const res = await run('total_materials', { ...P.board, count: 2 })

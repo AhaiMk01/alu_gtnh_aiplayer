@@ -42,6 +42,14 @@ export function comparable(slot: RecipeSlot, items: ItemTable | undefined): bool
 }
 
 /** 一格能放的那几种：配方里列出来的在前，再加物品表里登记在那个矿辞名下的。 */
+/** 一个格子能放哪几种东西，写成一个键：名字不同（矿辞名、“任意EV电路板”）而能放的一样的格子，键相同。 */
+export function kindsKey(items: ItemTable | undefined, slot: RecipeSlot): string {
+  return kindsOf(items, slot)
+    .map((k) => `${k.id}/${k.meta}`)
+    .sort()
+    .join(',')
+}
+
 function kindsOf(items: ItemTable | undefined, slot: RecipeSlot): { id: string; meta: number }[] {
   const out = new Map<string, { id: string; meta: number }>()
   const listed: [string, number][] = slot.kind === 'item' ? [[slot.id, slot.meta]] : slot.any

@@ -16,7 +16,7 @@ import type { ItemTooltip, TooltipHit, TooltipTable } from '../packdata/tooltips
 import { CHISEL_WAY, chiselData, chiselDetail, chiselMatches, chiselSummary, isChiselWay } from './chisel.ts'
 import { formatPos, itemKey, nameOf } from './format.ts'
 import { guideNote } from './guide.ts'
-import { SLOTS_COMPARED, comparable, compareKinds } from './kinds.ts'
+import { SLOTS_COMPARED, comparable, compareKinds, kindsKey } from './kinds.ts'
 import { fail } from './types.ts'
 import type { ToolContext, ToolResult } from './types.ts'
 import { gtFluidUnitNote } from './unit-notes.ts'
@@ -1171,7 +1171,8 @@ async function kindsNotes(ctx: ToolContext, recipes: readonly Recipe[]): Promise
   for (const r of recipes) {
     for (const s of mergedSlots(r.in)) {
       if (compared >= SLOTS_COMPARED || !comparable(s, ctx.packdata?.items)) continue
-      const key = slotKey(s)
+      // 两条配方的格子名字不同、能放的一样（矿辞 circuitData 和“任意EV电路板”）：同样的数量只摆一次
+      const key = `${kindsKey(ctx.packdata?.items, s)}×${Math.max(1, s.n)}`
       if (tried.has(key)) continue
       tried.add(key)
       const lines = await compareKinds(ctx, s, Math.max(1, s.n))
