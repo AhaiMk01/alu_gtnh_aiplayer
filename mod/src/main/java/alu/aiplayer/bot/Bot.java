@@ -100,6 +100,8 @@ public final class Bot implements BotConnection.Listener {
         ticksOnline++;
         if (p.getHealth() <= 0.0F || p.isDead) {
             if (deadTicks == 0) tasks.interrupt("the bot died");
+            // Movement is no longer applied, so nothing else turns the run off; a dead body is not running.
+            if (p.isSprinting()) p.setSprinting(false);
             if (++deadTicks >= RESPAWN_DELAY) {
                 deadTicks = 0;
                 conn.respawn();

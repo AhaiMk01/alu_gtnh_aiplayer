@@ -1,6 +1,7 @@
 package alu.aiplayer.bot;
 
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.potion.Potion;
 import net.minecraft.util.MathHelper;
 
 /**
@@ -89,11 +90,14 @@ public final class Motion {
         p.moveStrafing = strafe;
         p.setJumping(jump);
         if (p.isSneaking() != sneak) p.setSneaking(sneak);
-        // The conditions a client holds its own player to: moving forward, fed, not in water. The flag is what
-        // makes the server move the body faster and what other players' clients show as running.
+        // The conditions a client holds its own player to: moving forward, fed, able to see, not using an item, not in
+        // water. The flag is what makes the server move the body faster and what other players' clients show as
+        // running.
         boolean run = sprint && !sneak
             && forward >= SPRINT_FORWARD
             && !p.isInWater()
+            && !p.isPotionActive(Potion.blindness)
+            && !p.isUsingItem()
             && !p.capabilities.isFlying
             && p.getFoodStats()
                 .getFoodLevel() > SPRINT_MIN_FOOD;
