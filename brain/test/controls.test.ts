@@ -434,6 +434,9 @@ describe('GregTech 单方块机器界面里只给自己画图用的值', () => {
       ['1.234e-7', '- v [number, display only]: 1.23e-7'],
       ['0.001', '- v [number, display only]: 0.001'],
       ['0.11333333333333333', '- v [number, display only]: 0.113'],
+      ['0.9996', '- v [number, display only]: 0.999'],
+      ['-0.9996', '- v [number, display only]: -0.999'],
+      ['0.29', '- v [number, display only]: 0.29'],
       ['0.0000', '- v [number, display only]: 0'],
       ['9007199254740993', '- v [number, display only]: 9007199254740993'],
       ['-12345678901234567890', '- v [number, display only]: -12345678901234567890'],
@@ -454,6 +457,24 @@ describe('GregTech 单方块机器界面里只给自己画图用的值', () => {
     const h = setup(t)
     h.game.handlers['screen.open'] = () => ({ ...assembler(3, '0.5'), controls: assembler(3, '0.5').controls.filter((c) => c.kind !== 'circuit') })
     assert.match((await modelCalls(h, 'open_screen', { at: EXTRACTOR })).content, /\n- ghostCircuitIndex:0 \[number, display only\]: 2\n/)
+  })
+
+  it('电路控件读不出号时，ghostCircuitIndex 是模型唯一能看到的号，照样列出来', async (t) => {
+    const h = setup(t)
+    const controls = assembler(3, '0.5').controls.map((c) => (c.kind === 'circuit' ? { ...c, value: undefined, unreadable: true } : c))
+    h.game.handlers['screen.open'] = () => ({ ...assembler(3, '0.5'), controls })
+    assert.match((await modelCalls(h, 'open_screen', { at: EXTRACTOR })).content, /\n- ghostCircuitIndex:0 \[number, display only\]: 2\n/)
+  })
+
+  it('电路控件排在 80 个以外没列出来时，ghostCircuitIndex 照样列出来', async (t) => {
+    const h = setup(t)
+    const [powerfail, ghostIndex, progress, circuit] = assembler(3, '0.5').controls
+    const filler = Array.from({ length: 80 }, (_, i) => ({ panel: ASM, key: `filler:${i}`, kind: 'switch', value: false, readOnly: true }))
+    h.game.handlers['screen.open'] = () => ({ ...assembler(3, '0.5'), controls: [powerfail, ghostIndex, progress, ...filler, circuit] })
+    const content = (await modelCalls(h, 'open_screen', { at: EXTRACTOR })).content
+    assert.match(content, /\n- ghostCircuitIndex:0 \[number, display only\]: 2\n/)
+    assert.doesNotMatch(content, /programmed circuit/)
+    assert.match(content, /Its controls besides slots \(84;/)
   })
 })
 
