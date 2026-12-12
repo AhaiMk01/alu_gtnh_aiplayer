@@ -33,8 +33,8 @@ export class ItemTable {
   private englishAnyId: Map<string, PackItemInfo | null> | undefined
   /** 游戏里 GregTech 把哪个物品当成哪个（unified.json）："id/meta" → "id/meta"。没有这份数据时是 undefined。 */
   private unifiesTo: Map<string, string> | undefined
-  /** 由上面那张表算出来的：机器配方点名这个物品（"id/meta"）时，这一格收哪个矿辞名下的每一种。 */
-  private takes: Map<string, string> | undefined
+  /** 由上面那张表算出来的：机器配方点名这个物品（"id/meta"）时，这一格还收哪些别的物品，它们合起来叫哪个矿辞名。 */
+  private takes: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
 
   constructor(items: Iterable<PackItemInfo>) {
     for (const item of items) {
@@ -119,29 +119,54 @@ export class ItemTable {
   }
 
   /**
-   * 机器配方点名这个物品时，这一格收哪个矿辞名下的每一种（“任意 LV 电路板”收 circuitBasic，电阻收 componentCircuitResistor）；
-   * 只收它自己时是 undefined。以游戏的统一表为准：那个矿辞名下别的物品个个都被当成它，才算
-   * （锡锭那一格不收匠魂的锡锭，ingotTin 就不算；贴片电阻那一格不收电阻）。只在 knowsUnified 时有意义。
+   * 机器配方点名这个物品时，这一格收的那些东西叫哪个矿辞名（“任意 LV 电路板”是 circuitBasic，电阻是 componentCircuitResistor）；
+   * 只收它自己时是 undefined（贴片电阻那一格不收电阻）。以游戏的统一表为准。只是叫法：那个矿辞名下的不一定个个都收，
+   * 收哪些看 takenBy。只在 knowsUnified 时有意义。
    */
   takenOre(id: string, meta: number): string | undefined {
+    return this.taken()?.get(`${id}/${meta}`)?.ore
+  }
+
+  /**
+   * 机器配方点名这个物品时，这一格还收的别的物品：统一表里被当成它的那些。takenOre 给的矿辞名只是它们的叫法，
+   * 收不收以这里为准（ingotTin 名下有匠魂的锡锭，点名锡锭的格子不收它）。只在 knowsUnified 时有意义。
+   */
+  takenBy(id: string, meta: number): readonly PackItemInfo[] {
+    return this.taken()?.get(`${id}/${meta}`)?.others ?? []
+  }
+
+  /** 统一表里这个物品被当成的那一个；它就是它自己时是 undefined。 */
+  unifiedInto(id: string, meta: number): PackItemInfo | undefined {
+    const target = this.unifiesTo?.get(`${id}/${meta}`)
+    return target === undefined ? undefined : this.byKey.get(target)
+  }
+
+  private taken(): Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined {
     if (!this.unifiesTo) return undefined
     if (!this.takes) {
-      const fitters = new Map<string, Set<string>>()
-      for (const [given, target] of this.unifiesTo) {
-        const set = fitters.get(target)
-        if (set) set.add(given)
-        else fitters.set(target, new Set([given]))
-      }
       this.takes = new Map()
-      for (const [target, set] of fitters) {
-        const ore = (this.byKey.get(target)!.ores ?? []).find((name) => {
-          const members = this.withOre(name).filter((m) => m.meta !== ANY_META)
-          return members.length === set.size + 1 && members.every((m) => `${m.id}/${m.meta}` === target || set.has(`${m.id}/${m.meta}`))
-        })
-        if (ore !== undefined) this.takes.set(target, ore)
+      for (const [given, target] of this.unifiesTo) {
+        const entry = this.takes.get(target) ?? this.takes.set(target, { ore: undefined, others: [] }).get(target)!
+        entry.others.push(this.byKey.get(given)!)
+      }
+      for (const [target, entry] of this.takes) {
+        // 叫法：那些物品都登记在它名下的矿辞名，名下东西最少的那个（正好就是它们的最好）
+        let fewest = Infinity
+        for (const name of this.byKey.get(target)!.ores ?? []) {
+          if (!entry.others.every((o) => o.ores?.includes(name))) continue
+          const members = this.withOre(name).filter((m) => m.meta !== ANY_META).length
+          if (members < fewest) [fewest, entry.ore] = [members, name]
+        }
+      }
+      // 两样东西不能叫同一个名字（按名字认“是不是同一样东西”的地方会把它们并掉）：撞了名的，只留名下正好就是它们的那个
+      const named = new Map<string, number>()
+      for (const entry of this.takes.values()) if (entry.ore !== undefined) named.set(entry.ore, (named.get(entry.ore) ?? 0) + 1)
+      for (const entry of this.takes.values()) {
+        if (entry.ore === undefined || named.get(entry.ore) === 1) continue
+        if (this.withOre(entry.ore).filter((m) => m.meta !== ANY_META).length !== entry.others.length + 1) entry.ore = undefined
       }
     }
-    return this.takes.get(`${id}/${meta}`)
+    return this.takes
   }
 
   /** 登记在这个矿辞名下的物品。 */

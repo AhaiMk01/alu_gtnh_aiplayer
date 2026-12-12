@@ -494,6 +494,34 @@ public final class NeiExport {
         return o;
     }
 
+    /** A GregTech input that goes by an ore name, written like a slot NEI shows several items in. */
+    private JsonObject oreSlot(ItemStack shown, String ore, ItemStack[] alternatives) {
+        JsonObject o = new JsonObject();
+        o.addProperty("n", shown.stackSize);
+        o.addProperty("ore", ore);
+        JsonArray any = new JsonArray();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int left = 0;
+        ItemStack[] options = new ItemStack[alternatives.length + 1];
+        options[0] = shown;
+        System.arraycopy(alternatives, 0, options, 1, alternatives.length);
+        for (ItemStack option : options) {
+            JsonObject known = note(option);
+            if (known == null || !seen.add(known.get("id").getAsString() + "/" + known.get("meta").getAsInt())) continue;
+            if (any.size() >= ALTERNATIVES_KEPT) {
+                left++;
+                continue;
+            }
+            JsonArray pair = new JsonArray();
+            pair.add(known.get("id"));
+            pair.add(known.get("meta"));
+            any.add(pair);
+        }
+        o.add("any", any);
+        if (left > 0) o.addProperty("more", left);
+        return o;
+    }
+
     // ---- pages ----------------------------------------------------------------------------------------------
 
     private void page(ICraftingHandler h, List<ItemStack> listed) throws Exception {
@@ -603,9 +631,13 @@ public final class NeiExport {
         JsonArray in = new JsonArray();
         ItemStack[] inputs = (ItemStack[]) c.getField("mInputs")
             .get(r);
-        if (inputs != null) for (ItemStack s : inputs) {
+        if (inputs != null) for (int i = 0; i < inputs.length; i++) {
+            ItemStack s = inputs[i];
             JsonObject j = s == null ? null : stack(s);
-            if (j != null) in.add(j);
+            if (j == null) continue;
+            // A slot the recipe fills by ore name takes every item under that name: the one in mInputs is only shown.
+            String ore = alu.aiplayer.craft.GtOreInputs.oreName(r, i);
+            in.add(ore == null ? j : oreSlot(s, ore, alu.aiplayer.craft.GtOreInputs.alternatives(r, i)));
         }
         o.add("in", in);
         JsonArray out = new JsonArray();

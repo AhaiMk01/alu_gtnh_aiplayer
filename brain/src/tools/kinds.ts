@@ -12,7 +12,7 @@ import { lookIntoStorage } from './materials.ts'
 import type { Held } from './materials.ts'
 import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
-import { availability, circuitOf, isMaterialForm, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, unifiedOre, wayKind } from './recipe-book.ts'
+import { alsoTaken, availability, circuitOf, isMaterialForm, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, unifiedOre, wayKind } from './recipe-book.ts'
 import type { ToolContext } from './types.ts'
 
 /** 最多比这么多种；每种最多读这么多条配方、摆这么多条。 */
@@ -54,8 +54,9 @@ function kindsOf(items: ItemTable | undefined, slot: RecipeSlot): { id: string; 
   const out = new Map<string, { id: string; meta: number }>()
   const listed: [string, number][] = slot.kind === 'item' ? [[slot.id, slot.meta]] : slot.any
   for (const [id, meta] of listed) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
-  const ore = oreOf(items, slot)
-  if (ore !== undefined) for (const item of items?.withOre(ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
+  // 点名一个物品的格子：机器还收的那些；矿辞名的格子：登记在那个名下的
+  const more = slot.kind === 'ore' ? (items?.withOre(slot.ore) ?? []) : slot.kind === 'item' && slot.meta !== ANY_META ? alsoTaken(items, slot.id, slot.meta) : []
+  for (const item of more) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
   return [...out.values()]
 }
 

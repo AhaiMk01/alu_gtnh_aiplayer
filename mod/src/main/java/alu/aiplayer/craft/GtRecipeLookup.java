@@ -200,7 +200,11 @@ public final class GtRecipeLookup {
         return out;
     }
 
-    /** Describes each recipe of an answer once: [EU/t, ticks, inputs, fluid inputs, outputs, fluid outputs]. */
+    /**
+     * Describes each recipe of an answer once: [EU/t, ticks, inputs, fluid inputs, outputs, fluid outputs], and for a
+     * recipe with inputs that go by an ore name a seventh element: per listed input null, or [ore name, "id/meta"...]
+     * (the name, then the other stacks the recipe lists for that slot).
+     */
     private static final class Signer {
 
         final Field in, out, fin, fout, eut, dur;
@@ -226,9 +230,35 @@ public final class GtRecipeLookup {
             s.add(J.prim(fluids((FluidStack[]) fin.get(recipe))));
             s.add(J.prim(items((ItemStack[]) out.get(recipe))));
             s.add(J.prim(fluids((FluidStack[]) fout.get(recipe))));
+            JsonArray ores = oreInputs(recipe, (ItemStack[]) in.get(recipe));
+            if (ores != null) s.add(ores);
             signatures.add(s);
             seen.put(recipe, signatures.size() - 1);
             return signatures.size() - 1;
+        }
+
+        /** One entry per listed input (the non-null ones, in order), or null when none goes by an ore name. */
+        private static JsonArray oreInputs(Object recipe, ItemStack[] stacks) {
+            if (stacks == null) return null;
+            JsonArray out = new JsonArray();
+            boolean any = false;
+            for (int i = 0; i < stacks.length; i++) {
+                if (stacks[i] == null || stacks[i].getItem() == null) continue;
+                String ore = GtOreInputs.oreName(recipe, i);
+                if (ore == null) {
+                    out.add(com.google.gson.JsonNull.INSTANCE);
+                    continue;
+                }
+                any = true;
+                JsonArray slot = new JsonArray();
+                slot.add(J.prim(ore));
+                for (ItemStack alt : GtOreInputs.alternatives(recipe, i)) {
+                    if (alt != null && alt.getItem() != null)
+                        slot.add(J.prim(Names.itemId(alt.getItem()) + "/" + alt.getItemDamage()));
+                }
+                out.add(slot);
+            }
+            return any ? out : null;
         }
 
         private static String items(ItemStack[] stacks) {
