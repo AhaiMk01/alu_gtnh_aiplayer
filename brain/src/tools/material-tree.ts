@@ -134,9 +134,9 @@ export const isRecycling = (way: RecipeHandler | undefined): boolean => /recycli
 export function serves(slot: RecipeSlot, out: { id: string; meta: number }, items: ItemTable | undefined): boolean {
   if (slot.kind === 'item') {
     if (slot.id === out.id && (slot.meta === ANY_META || slot.meta === out.meta)) return true
-    // 同一个材料件矿辞名下的另一个 id（EnderIO 的玄钢锭和 GregTech 的玄钢锭）
+    // 这一格按矿辞名收别的物品时，登记在那个矿辞名下的都合（EnderIO 的玄钢锭和 GregTech 的玄钢锭；点名“任意 LV 电路板”的格子和每一种 LV 电路）
     const a = slot.meta === ANY_META ? undefined : unifiedOre(items?.get(slot.id, slot.meta))
-    return a !== undefined && a === unifiedOre(items?.get(out.id, out.meta))
+    return a !== undefined && items?.get(out.id, out.meta)?.ores?.includes(a) === true
   }
   if (slot.any.some(([id, meta]) => id === out.id && (meta === ANY_META || meta === out.meta))) return true
   return slot.kind === 'ore' && items?.get(out.id, out.meta)?.ores?.includes(slot.ore) === true
