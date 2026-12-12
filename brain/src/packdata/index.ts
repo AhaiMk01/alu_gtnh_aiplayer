@@ -137,21 +137,20 @@ function loadQuests(dir: string, meta: Record<string, unknown>, log: (message: s
   }
 }
 
-/** unified.json：GregTech 把哪个物品当成哪个（从跑着的服务器问来的，docs/PACKDATA.md）。没有也照常用。 */
-function loadUnified(dir: string, table: ItemTable, log: (message: string) => void): void {
-  const absent = '机器配方里点名的物品能不能用同矿辞名的别的顶替，按矿辞名的前缀估（会把不能顶替的也算上）；tools/export-gt-unified.py 从服务器问出准的'
+/**
+ * unified.json：GregTech 把哪个物品当成哪个（从跑着的服务器问来的，docs/PACKDATA.md）。返回接在物品表那一行后面的话。
+ * 没有这个文件时什么都不说：机器配方里点名的物品能不能用同矿辞名的别的顶替，那时按矿辞名的前缀估。
+ */
+function loadUnified(dir: string, table: ItemTable): string {
   try {
     const content = readText(path.join(dir, 'unified.json'))
-    if (content === undefined) {
-      log(`没有 GregTech 的统一表（unified.json）：${absent}。`)
-      return
-    }
+    if (content === undefined) return ''
     const raw: unknown = JSON.parse(content)
     if (!isRecord(raw)) throw new Error('不是一个对象')
     table.setUnified(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'))
-    log(`GregTech 的统一表：${table.unifiedCount} 个物品在机器配方里被当成另一个。`)
+    return `GregTech 的统一表（unified.json）：${table.unifiedCount} 个物品在机器配方里被当成另一个。`
   } catch (e) {
-    log(`GregTech 的统一表（unified.json）读不了（${errorText(e)}）：${absent}。`)
+    return `GregTech 的统一表（unified.json）读不了（${errorText(e)}）：哪些物品在机器配方里可以互相顶替改按矿辞名的前缀估。`
   }
 }
 
@@ -168,8 +167,7 @@ function loadItems(dir: string, log: (message: string) => void): ItemTable | und
       return undefined
     }
     const table = new ItemTable(rows)
-    log(`物品表：${table.size} 种物品${bad > 0 ? `；items.jsonl 里有 ${bad} 行认不出来，跳过了` : ''}。`)
-    loadUnified(dir, table, log)
+    log(`物品表：${table.size} 种物品${bad > 0 ? `；items.jsonl 里有 ${bad} 行认不出来，跳过了` : ''}。${loadUnified(dir, table)}`)
     return table
   } catch (e) {
     log(`物品表读不了（${errorText(e)}）：找物品改问服务器（只认英文名），物品的名字都是服务器给的英文名。`)
