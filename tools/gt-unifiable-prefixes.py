@@ -3,10 +3,11 @@
 
   gt-unifiable-prefixes.py gregtech-5.09.54.277.jar [--out brain/src/packdata/gt-unifiable.ts]
 
-GregTech maps every item registered under a unifiable prefix + material (ingotIron, circuitBasic, ...) to one
-canonical item, so its machines accept any of them for a recipe that names one. The flag is set per prefix with
-`.unifiable()` in gregtech.api.enums.OrePrefixes; this reads it out of the class's bytecode with javap (JDK
-on PATH). The jar is only read. Stdlib only.
+GregTech may count one item as another only under an ore prefix flagged `.unifiable()` in
+gregtech.api.enums.OrePrefixes; this reads the flag out of the class's bytecode with javap (JDK on PATH). The
+brain uses the lists to tell an ore name that is an amount of one material from one that groups different things
+(brain/src/tools/kinds.ts). Which items a machine recipe takes is not decided from them: that is asked from a
+running instance (tools/export-gt-facts.ts). The jar is only read. Stdlib only.
 """
 import argparse
 import os
@@ -65,8 +66,11 @@ def render(jar_name, blocks):
     return (
         f'// Generated from {jar_name} by tools/gt-unifiable-prefixes.py. Do not edit; regenerate with\n'
         f'//   python tools/gt-unifiable-prefixes.py <path to {jar_name}>\n'
+        '// They tell an ore name that is an amount of one material (ingotIron) from one that groups different things\n'
+        '// (circuitBasic), for choosing what is worth laying side by side (brain/src/tools/kinds.ts). They do not say what a\n'
+        '// recipe slot takes: that is asked from the game (brain/src/packdata/takes.ts).\n'
         '\n'
-        "/** Ore prefixes GregTech flags `.unifiable()`: every item registered under prefix + material is one thing to its machines. */\n"
+        "/** Ore prefixes GregTech flags `.unifiable()`: under these it may count one item as another. */\n"
         f'export const GT_UNIFIABLE_PREFIXES: ReadonlySet<string> = new Set([\n{body(unifiable)}])\n'
         '\n'
         '/** Prefixes that are not unifiable but extend a unifiable one (blockGlass under block): the longer prefix decides. */\n'

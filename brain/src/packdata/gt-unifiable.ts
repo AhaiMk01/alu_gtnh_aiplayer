@@ -1,7 +1,10 @@
 // Generated from gregtech-5.09.54.277.jar by tools/gt-unifiable-prefixes.py. Do not edit; regenerate with
 //   python tools/gt-unifiable-prefixes.py <path to gregtech-5.09.54.277.jar>
+// They tell an ore name that is an amount of one material (ingotIron) from one that groups different things
+// (circuitBasic), for choosing what is worth laying side by side (brain/src/tools/kinds.ts). They do not say what a
+// recipe slot takes: that is asked from the game (brain/src/packdata/takes.ts).
 
-/** Ore prefixes GregTech flags `.unifiable()`: every item registered under prefix + material is one thing to its machines. */
+/** Ore prefixes GregTech flags `.unifiable()`: under these it may count one item as another. */
 export const GT_UNIFIABLE_PREFIXES: ReadonlySet<string> = new Set([
   'beeComb',
   'block',
