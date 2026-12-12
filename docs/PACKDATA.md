@@ -24,7 +24,7 @@
 | `quests.jsonl` `questlines.json` | 任务书，见“任务书” | `make-packdata.py quests` |
 | `guide.jsonl` | 游戏内指南（玩家按 G 打开的那本）的每一页，见“游戏内指南” | `make-packdata.py guide` |
 | `items.jsonl` | 物品表，见“物品” | `tools/export-packdata` |
-| `unified.json` | GregTech 把哪个物品当成哪个，见“配方”里的“同一种东西两个 id” | `tools/export-gt-unified.py`（问跑着的服务器） |
+| `unified.json` | GregTech 把哪个物品当成哪个，见“配方”里的“一格收什么” | `tools/export-gt-facts.ts`（问跑着的服务器；同一遍里把 `recipes.jsonl` 也补上） |
 | `blocks.jsonl` | 方块颜色表，见“方块颜色” | `tools/export-packdata` |
 | `textures/atlas.png` `textures/atlas.json` | 方块贴图的图集，见“方块贴图” | `make-packdata.py textures` |
 | `icons/icons.json` `icons/icons-000.png` … | 每个物品在物品栏里的样子，见“物品图标” | `tools/export-packdata` |
@@ -633,13 +633,13 @@ tools/make-packdata.py textures \
   "eut": 24, "ticks": 56,           // 每刻耗电和时长（20 刻 = 1 秒）。电压等级：eut ≤8 ULV，≤32 LV，≤128 MV，≤512 HV，≤2048 EV …
   "special": 1800,                  // 配方页自己的附加数值，含义随页而定（高炉是炉温）；0 不写
   "fake": true,                     // GregTech 给这条标了 mFakeRecipe：它是给 NEI 显示用的，机器自己另有一套找配方的办法。不是“做不出来”，见下
-  "starts": 172256,                 // 下面三项至多有一项，见“放进它自己列的材料”：机器开的是产物不一样的另一条，这是那一条的编号
+  "starts": 172256,                 // 下面三项至多有一项，见“放进它自己列的材料”：问游戏时机器开的是产物不一样的另一条，这是那一条的编号
   "runsAt": [2, 400],               // 机器实际跑的 [每刻耗电, 时长]：同样的材料和产物在配方页里登记了两遍，开的是另一遍
-  "among": 10                       // 这些材料对得上这么多条配方，机器在里面随机抽一条
+  "among": 10                       // 这些材料对得上这么多条配方，机器在里面随机抽一条；带 "amongOrMore": true 时是至少这么多
 }
 ```
 
-`eut`、`ticks`、`special`、`fake`、`fin`、`fout`、`starts`、`runsAt`、`among` 只有 GregTech 的页（`read` 为 `gregtech`）才有；后三项导出器不写，是 `tools/verify-gt-substitutes.ts --upgrade-recipes` 拿游戏核对出来补的。别的页是照 NEI 画面读的，另有：
+`eut`、`ticks`、`special`、`fake`、`fin`、`fout`、`starts`、`runsAt`、`among` 只有 GregTech 的页（`read` 为 `gregtech`）才有；后三项导出器不写，是 `tools/export-gt-facts.ts` 问游戏写的。别的页是照 NEI 画面读的，另有：
 
 - `other`：画面上既不算原料也不算产物的格子（副产物、燃料、催化剂之类，含义随页而定）。
 - 流体：这些页把流体画成物品（桶、单元或“流体显示”物品），所以出现在 `in`/`out` 里，没有 `fin`/`fout`。
@@ -648,7 +648,7 @@ tools/make-packdata.py textures \
 
 | 写法 | 含义 |
 |---|---|
-| `{"id","meta","n"}` | 就是这一种物品。带 `name` 时表示这一格的物品带附加数据，显示名和物品表里的不同。带 `not`（`[[id,meta],…]`）时：GregTech 的统一把这几样当成这个物品，这条配方的这一格却不认，放进去机器不开工，或者开的是另一条配方（产物不同，或者产物一样而时长、电压不同；那另一条在配方册里有它自己的一行）（见下面“同一种东西两个 id”）。导出器不写它，是 `tools/verify-gt-substitutes.ts --upgrade-recipes` 拿游戏核对出来补的 |
+| `{"id","meta","n"}` | 就是这一种物品。带 `name` 时表示这一格的物品带附加数据，显示名和物品表里的不同。带 `not`（`[[id,meta],…]`）时：GregTech 的统一把这几样当成这个物品，这条配方的这一格却不认，放进去机器不开工，或者开的是另一条配方（产物不同，或者产物一样而时长、电压不同；那另一条在配方册里有它自己的一行）（见下面“一格收什么”）。导出器不写它，是 `tools/export-gt-facts.ts` 问游戏写的 |
 | `{"ore":"plateSteel","n":1,"any":[[id,meta],…],"more":k}` | 矿物辞典名下的任何一种都行。`any` 列出前 12 种，`more` 是没列出的个数。`craftingTool…` 开头的是工具，合成时不消耗，只掉耐久。GregTech 的机器配方里按矿辞名收的格子（配方是 `GTRecipe_WithAlt`，`mOreDictIds` 给名字；染料、原木、木板、透镜这些）也这样写，`any` 的第一种是配方显示的那个。2.9.2 是 524 条配方、563 格、105 个矿辞名 |
 | `{"n":1,"any":[[id,meta],…],"more":k}` | 这几种都行，但不对应某一个矿物辞典名 |
 
@@ -679,25 +679,46 @@ tools/make-packdata.py textures \
 - 排序：现在做得了的在前（其中机器先于手工）；手工工具配方（原料里有 `craftingTool…`）在这个物品另有机器做法时排在后面并注明“有机器就别用”；然后是有机器但现在不行的（写明差在哪）、附近没有的、它操作不了的（既不是合成台类、也不是 `read` 为 `gregtech` 的页）。
 - 一种方式下配方多（工具每种材质一条）时汇总里只举两条，写明还有多少；给 `way`（页名或页的 `key`）、`contains`（原料的中英文名、id、矿辞名里的一段）、`page` 看具体的，一页 10 条，写明一共多少条、这是第几页。
 
-**查用途**（库函数 `find_uses`，NEI 的 U：不在发给模型的工具清单里，程序里调，见 `docs/SCRIPTS.md` 的“库函数”）同样按页汇总、可筛可翻页。问的物品被当成另一个物品时（见下一段），点名那另一个物品的配方也算它的用途，其中那一格把它排除在外（`not`）的不算（`RecipeBook.rulesOut`）。
+**查用途**（库函数 `find_uses`，NEI 的 U：不在发给模型的工具清单里，程序里调，见 `docs/SCRIPTS.md` 的“库函数”）同样按页汇总、可筛可翻页。问的物品被当成另一个物品时（见下一段），点名那另一个物品的配方也算它的用途。
 
-**同一种东西两个 id。** GregTech 的机器配方点名一个物品，放另一个进去有时也开工：它的“统一”把后者当成前者（点名电阻的格子收贴片电阻，点名占位物品“任意 LV 电路板” `dreamcraft:CircuitLV` 的格子收每一种 LV 电路，点名 `minecraft:stick` 的收竹子）。这是单向的，也不是同一个矿辞名下的都算：点名贴片电阻的格子不收电阻，点名一种真电路的只收它自己，点名 GregTech 锡锭的不收匠魂的锡锭，`dustSpace`、`blockCloth` 下的各是各的。谁被当成谁由那个实例定（装了哪些 mod、GregTech 的配置），所以问跑着的服务器：`tools/export-gt-unified.py` 对 `items.jsonl` 里每个物品问一遍（`item.gtUnified`，见 `docs/PROTOCOL.md`），写成 `unified.json`，`{"放进去的 id/meta": "被当成的 id/meta"}`（GTNH 2.9.2 是 748 项）。被当成的那个 meta 是 32767 时是“这个 id 哪个 meta 都算”（植物魔法的三种海晶石），点名其中一种的格子收另外几种。大脑读它（`ItemTable.setUnified`）：点名一个物品的格子还收表里被当成它的那些（`ItemTable.takenBy`；`recipe-book.ts` 的 `alsoTaken`、`takes` 是问“还收哪些”“收不收这个”的两个口子）。它们合起来的叫法是一个矿辞名（`ItemTable.takenOre`，`unifiedOre`）：那些物品都登记在它名下、名下东西最少的那个；名字只是叫法，名下的不一定个个都收（`ingotTin` 名下有匠魂的锡锭，点名锡锭的格子不收它；2.9.2 的 362 个里 354 个名下正好就是它们，6 个多出几样，1 个没有共同的名字）。收别的物品的格子：机器配方里标 `(or any 矿辞名)`，名下有不收的写成 `(or any ingotTin except 锡锭 [TConstruct:materials/10])`，没有共同名字的把物品写出来（`(or 精炼铁板 [IC2:itemPlates/5])`）；查被当成它的物品的做法、用途时把它那边的配方也算上并说明；`process_items` 身上是哪种就放哪种；`total_materials` 把它们算成一样东西。手工合成里点名某个 id 的格子不这样办。
+**一格收什么。** 配方的一格收哪些物品，大脑只照游戏里问来的事实答，自己不猜。答这件事的只有 `brain/src/packdata/takes.ts`（`slotTakes`：这一格收不收这个；`standIns`：点名的格子还收哪些；`standInNames`：它们怎么叫），查配方、放料、算总料、比几种做法都问它：
 
-没有 `unified.json` 时只能估：矿辞名 = 前缀 + 材料名（取最长的前缀），前缀在 `gregtech.api.enums.OrePrefixes` 里标了 `.unifiable()` 的（生成的 `brain/src/packdata/gt-unifiable.ts`，`python tools/gt-unifiable-prefixes.py <gregtech-*.jar>`）就当整个矿辞名都互相顶替，材料名是 `Any` 加大写字母的材料组和电路（只认占位物品）除外。估的会多说：2026-12-12 拿整本配方册问测试服的 GregTech（`tools/verify-gt-substitutes.ts`，40252 条配方、101 万次“把同矿辞名的另一种放进去”），估的说能顶的 34517 处里 7588 处不开工或开了产物不同的配方；照 `unified.json` 说能顶的 20307 处里是 137 处，原因在某一条配方上、不在物品上：94 处是那个物品在这台机器里另有一条自己的配方，机器开的是那一条，产物不同（深层铁矿石进研磨机出深板岩粉 90 处，另有玄武岩、四氟化钍单元各 1 处），或者配方要认附加数据、只认点名的那个（`isNBTSensitive`，2 处）；另 43 处产物一样、时长或电压不同（配方表里同一条有两份、放顶替的那个开的是慢的那份：打包机 20 处、压缩机 6 处；或那个物品自己的配方做的是同一样东西：木棍和竹子进研磨机 15 处）：东西做得出来，但开的不是这一条，配方行上写的时长和电压就不是真的。这些都写在配方册那一格的 `not` 里（81 条配方、138 个），大脑照它办：那条配方不标它、`process_items` 不拿它顶、`total_materials` 不认它做出来的合这一格；机器真开的那一条在配方册里另有一行，收什么、多久照那一行。只有电压、时长、产物全一样的另一条（配方册里重复的那种）还算“能顶”。补上以后再核对一遍：说能顶的 40900 处（含矿辞名的格子）里机器开的是那条配方 39842 处、一模一样的另一条 1058 处，别的 0 处；说不能顶、机器却开了那条配方的 0 处。
+- 写着矿辞名的格子收登记在那个名下的每一种。GregTech 的机器配方里也有这样的格子（配方是 `GTRecipe_WithAlt`，`mOreDictIds`、`mOreDictAlt`），和下面说的统一无关。`process_items` 遇到这种格子，身上带的是 `any` 没列出来的那种也放它。
+- 点名一个物品的格子收它自己。在 GregTech 的机器里还收它的“统一”当成这个物品的那些：点名电阻的格子收贴片电阻，点名占位物品“任意 LV 电路板” `dreamcraft:CircuitLV` 的收每一种 LV 电路，点名 `minecraft:stick` 的收竹子。这是单向的，也不是同一个矿辞名下的都算：点名贴片电阻的格子不收电阻，点名一种真电路的只收它自己，点名 GregTech 锡锭的不收匠魂的锡锭，`dustSpace`、`blockCloth` 下的各是各的。谁被当成谁写在 `unified.json`：`{"放进去的 id/meta": "被当成的 id/meta"}`（GTNH 2.9.2 是 748 项）。被当成的那个 meta 是 32767 时是“这个 id 哪个 meta 都算”（植物魔法的三种海晶石），点名其中一种的格子收另外几种。
+- 其中这条配方的这一格不认的，写在那一格的 `not` 里：放它进去机器不开工，或者开的是另一条配方——那个物品在这台机器里另有一条自己的配方（深层铁矿石进研磨机出深板岩粉），配方认附加数据、只认点名的那个（`isNBTSensitive`），或者产物一样而时长、电压不同（配方表里同一条有两份，放顶替的那个开的是慢的那份；木棍和竹子进研磨机各有各的配方）。机器真开的那一条在配方册里另有一行，收什么、多久照那一行。电压、时长、产物全一样的另一条算同一条。2.9.2 是 81 条配方、138 个。
+- 手工合成里点名某个 id 的格子只认这个 id。
 
-**放进它自己列的材料。** 同一遍核对里还问了另一件事：把一条配方自己列的原料原样放进去，机器开的是哪一条。166296 条里是它自己的 166044 条、一模一样的另一条 14 条；其余的写在配方册那一条上（`--upgrade-recipes` 补的），大脑照它办：
+这些事实由那个实例定（装了哪些 mod、GregTech 的配置），导出器在客户端的 NEI 里看不全，所以每次导出以后拿一个同样配置、跑着的服务器问一遍，写进资料：
+
+```
+node tools/export-gt-facts.ts --packdata <dir> --port <bridge 端口> --token-file <config/aiplayer/bridge-token.txt>
+```
+
+它对 `items.jsonl` 里每个物品问统一（`item.gtUnified`，见 `docs/PROTOCOL.md`），写 `unified.json`；再对每条 GregTech 配方问机器开哪一条（`recipe.gtMatch`，机器开工前的那次查找）：放它自己列的原料时，和把每个被当成点名物品的东西顶进那一格时。照答的就地改 `recipes.jsonl`：按矿辞名收的格子写成矿辞名的（导出器读得到的自己已经写了）、`not`、下一段的 `starts`/`runsAt`/`among`。行数不变，配方编号不变；可以重复跑，每次都照游戏当时答的重写。
+
+没有 `unified.json`（或它读不了）时，点名的格子只当它收点名的那个，启动日志里写明；不按矿辞名估。估过：矿辞名 = 前缀 + 材料名，前缀在 `gregtech.api.enums.OrePrefixes` 里标了 `.unifiable()` 的就当整个名下互相顶替。2026-12-12 拿整本配方册问测试服的 GregTech（40252 条配方、101 万次“把同矿辞名的另一种放进去”），估的说能顶的 34517 处里 7588 处不开工或开了产物不同的配方。
+
+写给模型看的：
+
+- 收别的物品的格子，机器配方里标 `(or any 矿辞名)`。那个矿辞名（`ItemTable.takenOre`）只是它们合起来的叫法：那些物品都登记在它名下、名下东西最少的那个。名下有这一格不收的就写出来（`(or any ingotTin except 锡锭 [TConstruct:materials/10])`），没有共同名字的把物品写出来（`(or 精炼铁板 [IC2:itemPlates/5])`）。2.9.2 的 362 个里 354 个名下正好就是它们，6 个多出几样，1 个没有共同的名字。
+- `find_recipes` 查一个物品时，做“点名它的格子还收的那些”的配方也算上并说明。查的物品自己没有做法、游戏把它当成另一个时（GregTech 的玄钢锭被当成 EnderIO 的，高炉出的是 EnderIO 的那个 id；2.9.2 有 380 个这样的物品），给做那另一个的配方，写明给的是做哪个的。
+- `find_uses`：点名“它被当成的那个”的配方也算它的用途，其中那一格把它排除在外（`not`）的不算（`RecipeBook.rulesOut`）。
+- `process_items`：身上带的是这一格收的哪种就放哪种。
+- `total_materials`：一格收的正好是某个矿辞名下的全部时，它和写着那个矿辞名的格子算同一样东西（`ItemTable.sameAsOre`；点名“任意 LV 电路板”的格子和 `circuitBasic`）；不然是它自己（名下有匠魂锡锭的锡锭），它还收的那些算进它的库存。一条配方的产物合不合一格的要求，也是问这一格收不收它。
+
+核对用 `tools/verify-gt-substitutes.ts`：拿同一个服务器，对每条配方的每一格，把同矿辞名的每一种和大脑说收的每一种放进去，比大脑说的（`slotTakes`）和机器做的，报告里列出每一处不一样的。2026-12-12 在 2.9.2 上（40381 条有可试的格子的配方、103 万次替换）：大脑说收的 40900 处里，机器开的是那条配方 39842 处、一模一样的另一条 1058 处，别的 0 处；说不收、机器却开了那条配方的 0 处。其中矿辞名的格子放名下别的物品 20636 处，配方收 20635 处。
+
+**放进它自己列的材料。** 同一遍里还问了另一件事：把一条配方自己列的原料原样放进去，机器开的是哪一条。2.9.2 的 166296 条里是它自己的 166044 条、一模一样的另一条 14 条；其余的写在配方册那一条上，大脑照它办：
 
 - `runsAt`（56 条）：开的是产物一样、耗电或时长不同的另一条：同样的原料和产物在配方页里登记了两遍（打包机 28 条、研磨机回收 11 条、压缩机 8 条、流体提取机 6 条……），排在前面的那一遍不一定在配方册里（NEI 里藏着的），所以记的是机器实际跑的 `[每刻耗电, 时长]`，不是编号。配方行尾写明（`[the machine runs these inputs at 2 EU/t for 20 s, not as listed: …]`）；算这台机器电压够不够、超频预测、`process_items` 放下就走时估还要多久，都用这两个数（`recipe-book.ts` 的 `asRun`）。
-- `starts`（3 条）：开的是产物不一样的另一条，记它的编号：装罐机 2 条（同一个单元倒出两种流体；空单元加熔融锎，机器先开 144 mB 的那条），离心机 1 条（两块矿石加一个空单元，机器开的是只要一块矿石的那条）。配方行尾写明是哪一条、出什么（`[given just these inputs the machine starts #172256 instead: → …]`）；`process_items` 照这条配方去做时照做，把同一句话写在结果里。
-- `among`（232 条）：太空电梯的采矿模块不是开第一条对得上的，而是在对得上的全部配方里按权重随机抽一条（`TileEntityModuleMiner.process`，还要落在它设的距离范围里）；同一套无人机、钻杆、钻头对得上好几种小行星。记的是这些材料对得上几条（不看距离，所以是上限），配方行尾写明（`[these inputs fit 10 recipes of this machine, and it draws one of them at random]`）。哪些机器是这样抽的写在工具里（`DRAWS`）。
+- `starts`（3 条）：同样的原料还对得上产物不一样的另一条，问的时候机器开的是那一条，记它的编号：装罐机 2 条（同一个单元倒出两种流体；空单元加 1000 mB 熔融金属，机器先开 144 mB 的那条），离心机 1 条（两块矿石加一个空单元，机器开的是只要一块矿石的那条）。配方行尾写明是哪一条、出什么（`[these inputs also fit #172256 (→ …): asked with just these inputs, the game started that one]`）；`process_items` 照这条配方去做时照做，把同一句话写在结果里。这一项说的是问的那一次：同样的原料对得上两条配方时谁先，是 GregTech 自己的查找顺序，服务器两次启动之间不一定一样。2026-12-12 两次启动各问一遍，整本配方册只差一处：装罐机里空单元加熔融锎、空单元加熔融钌各有一条 144 mB 的对手，一次是锎那条被抢先，一次是钌那条。自己列的原料还对得上产物不同的另一条、问的时候没被抢先的配方（2.9.2 有 55 条，装罐机 34 条、焦炉 12 条、简易洗矿机 6 条……）没有标记。
+- `among`（232 条）：太空电梯的采矿模块不是开第一条对得上的，而是在对得上的全部配方里按权重随机抽一条（`TileEntityModuleMiner.process`，还要落在它设的距离范围里）；同一套无人机、钻杆、钻头对得上好几种小行星。记的是这些材料对得上几条，数的时候不看距离。游戏一次最多列 24 条（`recipe.gtMatch`），列满了的 111 条另带 `amongOrMore`：至少这么多。配方行尾写明（`[these inputs fit 10 recipes of this machine, and it draws one of them at random]`，列满了的写 `24 or more`）。哪些机器是这样抽的写在工具里（`DRAWS`）。
 
-`data` 里这三项原样带着（`runsAt` 是 `{eut, ticks}`）。另有 329 条按列的原料找不到它（多半是原料带附加数据），装罐机 175 条 GregTech 自己拒绝查；这些没有标记。
-
-配方自己按矿辞名收的格子是另一回事，和统一无关：那一格收登记在那个名下的每一种。导出器（`NeiExport` 读 `mOreDictIds`、`mOreDictAlt`）把它写成矿辞名的格子；这之前导出的配方册只写了配方显示的那一个物品，`node tools/verify-gt-substitutes.ts --packdata <dir> --port … --token-file … --upgrade-recipes <新的 recipes.jsonl>` 问跑着的服务器把它们补上，同一遍里把上面说的 `not` 也写上（行数不变，配方编号不变；每次重新导出以后再跑一遍，先跑 `export-gt-unified.py`）。补上以后同一次核对里：矿辞名的格子放名下别的物品 20636 处，配方收 20635 处；配方其实收、大脑没说的从 3027 处剩 2 处。`process_items` 遇到矿辞名的格子，身上带的是 `any` 没列出来的那种也放它。
+`data` 里这几项原样带着（`runsAt` 是 `{eut, ticks}`）。另有 329 条按列的原料找不到它（多半是原料带附加数据），装罐机 175 条 GregTech 自己拒绝查；这些没有标记。
 
 **做法规划**（原来的 `brain/src/tools/planner.ts`）曾经拿这本配方册替模型把整棵树走完、挑好每一步；它已经不是给模型的工具了（原因见 `brain/README.md` 的“做一样东西”），代码和测试也删了。现在模型自己一层层查，要算总原料时用库函数 `total_materials`（只做乘法，路线由模型给）。
 
-**走树和算数**在 `brain/src/tools/material-tree.ts`：每样东西用哪条配方（或者不做、要现成的）由调用的人给的选择函数定，它只管把树走完、把数算对——材料件按矿辞名算同一样东西（每样东西有个稳定的键：`ore:plateSteel`、`id/meta`、`fluid:molten.steel`……）、选定的配方要用到树上在它上面的东西时这样东西当原料并记下是哪条配方绕回去的、不消耗的模具和工具整棵树只算一个、流体按 mB、一轮出几个按轮数往上取整、有概率才出的产物不算。现在用它的是 `total_materials`：选择函数照“基地的做法”（`brain/src/store/methods.ts`）定配方——点名的 → 记给这样东西的 → 它这一类零件的 → 总的先后 → 只有一条配方；都不是的不展开。库存在算数量时扣（`count(have)`）。
+**走树和算数**在 `brain/src/tools/material-tree.ts`：每样东西用哪条配方（或者不做、要现成的）由调用的人给的选择函数定，它只管把树走完、把数算对——每样东西有个稳定的键（`ore:plateSteel`、`id/meta`、`fluid:molten.steel`……），点名一个物品的格子收的正好是一个矿辞名下的全部时按那个矿辞名算同一样东西（见“一格收什么”）、选定的配方要用到树上在它上面的东西时这样东西当原料并记下是哪条配方绕回去的、不消耗的模具和工具整棵树只算一个、流体按 mB、一轮出几个按轮数往上取整、有概率才出的产物不算。现在用它的是 `total_materials`：选择函数照“基地的做法”（`brain/src/store/methods.ts`）定配方——点名的 → 记给这样东西的 → 它这一类零件的 → 总的先后 → 只有一条配方；都不是的不展开。库存在算数量时扣（`count(have)`）。
 
 **认机器。** 配方页的 `machines`（做这类配方的机器，作为物品的 id + meta）除了和 `world.machines` 里的 GregTech 机器比对，还用来认身体读不懂状态的机器：`world.containers` 里方块 id 对得上的容器（同一个 id 下有好几种机器时再按英文名对）就是一台别的 mod 的机器或熔炉，可以照玩家的办法用。见 `brain/README.md` 的“机器：身体读得懂的，和照配方册认的”。
 
