@@ -24,6 +24,7 @@
 | `quests.jsonl` `questlines.json` | 任务书，见“任务书” | `make-packdata.py quests` |
 | `guide.jsonl` | 游戏内指南（玩家按 G 打开的那本）的每一页，见“游戏内指南” | `make-packdata.py guide` |
 | `items.jsonl` | 物品表，见“物品” | `tools/export-packdata` |
+| `unified.json` | GregTech 把哪个物品当成哪个，见“配方”里的“同一种东西两个 id” | `tools/export-gt-unified.py`（问跑着的服务器） |
 | `blocks.jsonl` | 方块颜色表，见“方块颜色” | `tools/export-packdata` |
 | `textures/atlas.png` `textures/atlas.json` | 方块贴图的图集，见“方块贴图” | `make-packdata.py textures` |
 | `icons/icons.json` `icons/icons-000.png` … | 每个物品在物品栏里的样子，见“物品图标” | `tools/export-packdata` |
@@ -677,7 +678,9 @@ tools/make-packdata.py textures \
 
 **查用途**（库函数 `find_uses`，NEI 的 U：不在发给模型的工具清单里，程序里调，见 `docs/SCRIPTS.md` 的“库函数”）同样按页汇总、可筛可翻页。
 
-**同一种东西两个 id。** GregTech 把登记在同一个“材料件”矿辞名下的物品当成一种（`ingotDarkSteel` 下有 EnderIO 的和 GregTech 的两个玄钢锭；机器配方点名的、高炉产出的常常是 EnderIO 那个）。哪些矿辞名这样办，以 GregTech 自己为准：矿辞名 = 前缀 + 材料名（取最长的前缀），前缀在 `gregtech.api.enums.OrePrefixes` 里标了 `.unifiable()` 的才算（GT 5.09.54.277 里 309 个前缀有 162 个，除了 `ingot`、`plate`、`dust`、`gem`、`bolt`、`screw`、`gearGt`、`foil`、`rotor`，还有 `circuit`、`componentCircuit`、`itemCasing`、`cell`、`crushed`、`ore`、`wireGt01` 这些）。`gear`（别的 mod 的齿轮，如 `gearIron`）GregTech 不统一，`gearGt` 才是；材料名是 `Any` 加大写字母（`wireGt01AnyCopper`、`frameGtAnyIron`）的是 GregTech 的材料组，不是统一，不算。这份前缀表是生成的 `brain/src/packdata/gt-unifiable.ts`，换了 GregTech 版本就重新生成：`python tools/gt-unifiable-prefixes.py <gregtech-*.jar>`。判断在 `isUnifiedOre`。统一的物品：查其中一个的做法时把做另一个的配方也算上并说明；机器配方里点名的那格标 `(or any 矿辞名)`；`process_items` 身上是哪种就放哪种。手工合成里点名某个 id 的格子不这样办。电路（前缀 `circuit`）是例外：同一级的几种电路共用一个矿辞名，机器配方点名哪一种就只收哪一种，只有点名占位物品“任意 XX 电路板”（`dreamcraft:CircuitLV` 这些）的格子收这一级的每一种。这是按正式服的记录定的（点名集成处理器的配方放优质电子电路板，13 次都不开工），判断在 `unifiedOre`。
+**同一种东西两个 id。** GregTech 的机器配方点名一个物品，放另一个进去有时也开工：它的“统一”把后者当成前者（点名电阻的格子收贴片电阻，点名占位物品“任意 LV 电路板” `dreamcraft:CircuitLV` 的格子收每一种 LV 电路，点名 `minecraft:stick` 的收竹子）。这是单向的，也不是同一个矿辞名下的都算：点名贴片电阻的格子不收电阻，点名一种真电路的只收它自己，点名 GregTech 锡锭的不收匠魂的锡锭，`dustSpace`、`blockCloth` 下的各是各的。谁被当成谁由那个实例定（装了哪些 mod、GregTech 的配置），所以问跑着的服务器：`tools/export-gt-unified.py` 对 `items.jsonl` 里每个物品问一遍（`item.gtUnified`，见 `docs/PROTOCOL.md`），写成 `unified.json`，`{"放进去的 id/meta": "被当成的 id/meta"}`（GTNH 2.9.2 是 748 项）。大脑读它（`ItemTable.setUnified`）：一个矿辞名下别的物品个个都被当成某一个时，点名那一个的格子才算“收这个矿辞名下的每一种”（`ItemTable.takenOre`，判断在 `unifiedOre`）。只有一部分被当成它的（`ingotTin`：匠魂的不算）不算，那一格只认点名的；这样少说了几处，不会说错。收别的物品的格子：机器配方里标 `(or any 矿辞名)`；查被当成它的物品的做法、用途时把它那边的配方也算上并说明；`process_items` 身上是哪种就放哪种；`total_materials` 把它们算成一样东西。手工合成里点名某个 id 的格子不这样办。
+
+没有 `unified.json` 时只能估：矿辞名 = 前缀 + 材料名（取最长的前缀），前缀在 `gregtech.api.enums.OrePrefixes` 里标了 `.unifiable()` 的（生成的 `brain/src/packdata/gt-unifiable.ts`，`python tools/gt-unifiable-prefixes.py <gregtech-*.jar>`）就当整个矿辞名都互相顶替，材料名是 `Any` 加大写字母的材料组和电路（只认占位物品）除外。估的会多说：2026-12-12 拿整本配方册问测试服的 GregTech（`tools/verify-gt-substitutes.ts`，40252 条配方、101 万次“把同矿辞名的另一种放进去”），估的说能顶的 34517 处里 7588 处不开工或开了产物不同的配方；照 `unified.json` 说能顶的 19704 处里是 137 处（那一格收它，但机器先开了点名它自己的另一条配方）。另有 3027 处配方其实收、大脑没说：这些配方自己带着矿辞名（染料、石头、玻璃板），导出的配方册只写了其中一个物品。
 
 **做法规划**（原来的 `brain/src/tools/planner.ts`）曾经拿这本配方册替模型把整棵树走完、挑好每一步；它已经不是给模型的工具了（原因见 `brain/README.md` 的“做一样东西”），代码和测试也删了。现在模型自己一层层查，要算总原料时用库函数 `total_materials`（只做乘法，路线由模型给）。
 

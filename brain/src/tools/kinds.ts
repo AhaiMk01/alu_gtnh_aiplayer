@@ -28,7 +28,7 @@ export const SLOTS_COMPARED = 2
 /** 这一格按哪个矿辞名放：配方写的矿辞名，或点名的那样东西的统一矿辞名（任意 LV 电路板 → circuitBasic）。 */
 function oreOf(items: ItemTable | undefined, slot: RecipeSlot): string | undefined {
   if (slot.kind === 'ore') return slot.ore
-  return slot.kind === 'item' && slot.meta !== ANY_META ? unifiedOre(items?.get(slot.id, slot.meta)) : undefined
+  return slot.kind === 'item' && slot.meta !== ANY_META ? unifiedOre(items, slot.id, slot.meta) : undefined
 }
 
 /**

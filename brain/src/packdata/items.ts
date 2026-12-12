@@ -31,6 +31,10 @@ export class ItemTable {
   private ores: Map<string, PackItemInfo[]> | undefined
   private english: Map<string, PackItemInfo | null> | undefined
   private englishAnyId: Map<string, PackItemInfo | null> | undefined
+  /** 游戏里 GregTech 把哪个物品当成哪个（unified.json）："id/meta" → "id/meta"。没有这份数据时是 undefined。 */
+  private unifiesTo: Map<string, string> | undefined
+  /** 由上面那张表算出来的：机器配方点名这个物品（"id/meta"）时，这一格收哪个矿辞名下的每一种。 */
+  private takes: Map<string, string> | undefined
 
   constructor(items: Iterable<PackItemInfo>) {
     for (const item of items) {
@@ -92,6 +96,52 @@ export class ItemTable {
     this.withOre('')
     for (const ore of this.ores!.keys()) if (ore.startsWith(prefix) && /[A-Z0-9]/.test(ore.charAt(prefix.length))) return true
     return false
+  }
+
+  /**
+   * 装上从游戏里问来的统一表（unified.json，tools/export-gt-unified.py 写的）：键是放进去的物品，值是 GregTech 把它当成的那个，
+   * 都写成 "id/meta"。机器配方点名“值”的格子，放“键”进去也开工。
+   */
+  setUnified(pairs: Iterable<readonly [string, string]>): void {
+    this.unifiesTo = new Map()
+    for (const [given, target] of pairs) if (given !== target && this.byKey.has(given) && this.byKey.has(target)) this.unifiesTo.set(given, target)
+    this.takes = undefined
+  }
+
+  /** 有没有从游戏里问来的统一表。没有时，哪些物品在机器配方里可以互相顶替只能按矿辞名的前缀估。 */
+  get knowsUnified(): boolean {
+    return this.unifiesTo !== undefined
+  }
+
+  /** 统一表里一共有多少个物品被当成另一个。 */
+  get unifiedCount(): number {
+    return this.unifiesTo?.size ?? 0
+  }
+
+  /**
+   * 机器配方点名这个物品时，这一格收哪个矿辞名下的每一种（“任意 LV 电路板”收 circuitBasic，电阻收 componentCircuitResistor）；
+   * 只收它自己时是 undefined。以游戏的统一表为准：那个矿辞名下别的物品个个都被当成它，才算
+   * （锡锭那一格不收匠魂的锡锭，ingotTin 就不算；贴片电阻那一格不收电阻）。只在 knowsUnified 时有意义。
+   */
+  takenOre(id: string, meta: number): string | undefined {
+    if (!this.unifiesTo) return undefined
+    if (!this.takes) {
+      const fitters = new Map<string, Set<string>>()
+      for (const [given, target] of this.unifiesTo) {
+        const set = fitters.get(target)
+        if (set) set.add(given)
+        else fitters.set(target, new Set([given]))
+      }
+      this.takes = new Map()
+      for (const [target, set] of fitters) {
+        const ore = (this.byKey.get(target)!.ores ?? []).find((name) => {
+          const members = this.withOre(name).filter((m) => m.meta !== ANY_META)
+          return members.length === set.size + 1 && members.every((m) => `${m.id}/${m.meta}` === target || set.has(`${m.id}/${m.meta}`))
+        })
+        if (ore !== undefined) this.takes.set(target, ore)
+      }
+    }
+    return this.takes.get(`${id}/${meta}`)
   }
 
   /** 登记在这个矿辞名下的物品。 */

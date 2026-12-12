@@ -96,7 +96,7 @@ function* groups(skipped: Map<string, number>): Generator<Case[]> {
     r.in.forEach((s, i) => {
       if (s.kind !== 'item' || s.meta === ANY_META) return
       // What the brain says: recipeLine writes "(or any <ore>)" and process_items feeds a twin when unifiedOre names an ore.
-      const ore = unifiedOre(items!.get(s.id, s.meta))
+      const ore = unifiedOre(items!, s.id, s.meta)
       for (const [given, shared] of sharers(s.id, s.meta, skipped)) {
         const pair = `${r.handler.key}|${key(s)}|${given}`
         const n = perPair.get(pair) ?? 0

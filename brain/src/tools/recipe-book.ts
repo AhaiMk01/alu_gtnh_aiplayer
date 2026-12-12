@@ -135,8 +135,14 @@ export function isMaterialForm(ore: string): boolean {
 // 收这一级每一种电路的，只有点名占位物品“任意 XX 电路板”（dreamcraft:CircuitLV、CircuitMV……）的配方。
 const CIRCUIT_PLACEHOLDER = /^dreamcraft:Circuit[A-Za-z]+$/
 
-/** 机器配方点名这个物品时，这一格按哪个矿辞名收别的物品；只收它自己的返回 undefined。 */
-export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
+/**
+ * 机器配方点名这个物品时，这一格按哪个矿辞名收别的物品；只收它自己的返回 undefined。
+ * 有游戏的统一表（packdata 的 unified.json）就以它为准；没有时按上面的前缀估，那样会把不能顶替的也算上
+ * （2026-12-12 拿整本配方册问测试服的 GregTech：按前缀估说“能顶”的 34517 处里，7588 处机器不开工或开了别的配方）。
+ */
+export function unifiedOre(items: ItemTable | undefined, id: string, meta: number): string | undefined {
+  if (items?.knowsUnified) return items.takenOre(id, meta)
+  const info = items?.get(id, meta)
   const ore = info?.ores?.find(isUnifiedOre)
   if (ore !== undefined && unifiedPrefix(ore) === 'circuit' && !CIRCUIT_PLACEHOLDER.test(info!.id)) return undefined
   return ore
@@ -144,7 +150,7 @@ export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
 
 /** 机器配方点名它时，放得进去的别的物品（同一个材料件矿辞名下的）。 */
 function interchangeable(items: ItemTable | undefined, id: string, meta: number): { ore: string; others: PackItemInfo[] } | undefined {
-  const ore = unifiedOre(items?.get(id, meta))
+  const ore = unifiedOre(items, id, meta)
   if (!ore || !items) return undefined
   const others = items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META)
   return others.length > 0 ? { ore, others } : undefined
@@ -152,9 +158,15 @@ function interchangeable(items: ItemTable | undefined, id: string, meta: number)
 
 /** 反过来：机器配方点名哪些别的物品时，这个物品放得进去（真电路放得进点名“任意 XX 电路板”的格子，放不进点名另一种真电路的）。 */
 function standsInFor(items: ItemTable | undefined, id: string, meta: number): PackItemInfo[] {
-  const ore = items?.get(id, meta)?.ores?.find(isUnifiedOre)
-  if (!ore || !items) return []
-  return items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META && unifiedOre(o) === ore)
+  const out: PackItemInfo[] = []
+  if (!items) return out
+  for (const ore of items.get(id, meta)?.ores ?? []) {
+    for (const o of items.withOre(ore)) {
+      if ((o.id === id && o.meta === meta) || o.meta === ANY_META || out.includes(o)) continue
+      if (unifiedOre(items, o.id, o.meta) === ore) out.push(o)
+    }
+  }
+  return out
 }
 
 export const isTool = (slot: RecipeSlot): boolean => slot.kind === 'ore' && slot.ore.startsWith('craftingTool')
@@ -240,7 +252,7 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
     underOre,
     ofSlot: (slot, unified = false) => {
       if (slot.kind === 'item') {
-        const ore = unified ? unifiedOre(items?.get(slot.id, slot.meta)) : undefined
+        const ore = unified ? unifiedOre(items, slot.id, slot.meta) : undefined
         return ore ? Math.max(of(slot.id, slot.meta), oreCount(ore)) : of(slot.id, slot.meta)
       }
       // 同一样会损耗的东西的几种损耗，是 NEI 把“任何损耗都行”画成的几个样子（储电背包的满电和空包）
@@ -1458,7 +1470,7 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, item
     const stays = slot.n === 0 ? { stays: true as const } : {}
     if (slot.kind === 'item') {
       // 配方点名的那个 id 身上不够、而同一个材料件矿辞名下的另一种够：放那一种（机器当它们是同一种东西）
-      const ore = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? unifiedOre(items?.get(slot.id, slot.meta)) : undefined
+      const ore = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? unifiedOre(items, slot.id, slot.meta) : undefined
       const twin = ore ? have!.underOre(ore).find((x) => x.count >= count && !(x.id === slot.id && x.meta === slot.meta)) : undefined
       if (twin) plan.inputs.push({ id: twin.id, meta: twin.meta, count, ...stays })
       else plan.inputs.push({ id: slot.id, ...(slot.meta === ANY_META ? {} : { meta: slot.meta }), count, ...stays })

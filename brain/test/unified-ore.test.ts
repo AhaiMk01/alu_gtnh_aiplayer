@@ -37,6 +37,17 @@ const X = {
   wireBox: { id: 'demo:board', meta: 4 },
   processorBoard: { id: 'demo:board', meta: 6 },
   glue: { id: 'demo:glue', meta: 0 },
+  capacitor: { id: 'gregtech:gt.metaitem.01', meta: 32718 },
+  smdCapacitor: { id: 'gregtech:gt.metaitem.03', meta: 32020 },
+  gtTin: { id: 'gregtech:gt.metaitem.01', meta: 11057 },
+  otherTin: { id: 'demo:tin', meta: 0 },
+  tinkersTin: { id: 'TConstruct:materials', meta: 10 },
+  moonDust: { id: 'demo:spacedust', meta: 1 },
+  marsDust: { id: 'demo:spacedust', meta: 2 },
+  capacitorBoard: { id: 'demo:board', meta: 7 },
+  smdCapacitorBoard: { id: 'demo:board', meta: 8 },
+  tinBox: { id: 'demo:board', meta: 9 },
+  moonBrick: { id: 'demo:board', meta: 10 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
@@ -55,9 +66,20 @@ const ITEMS = [
   { ...X.wireBox, name: '线盒', en: 'Wire Box' },
   { ...X.processorBoard, name: '处理器板', en: 'Processor Board' },
   { ...X.glue, name: '胶', en: 'Glue' },
+  { ...X.capacitor, name: '电容', en: 'Capacitor', ores: ['componentCircuitCapacitor'] },
+  { ...X.smdCapacitor, name: '贴片电容', en: 'SMD Capacitor', ores: ['componentCircuitCapacitor'] },
+  { ...X.gtTin, name: '锡锭', en: 'Tin Ingot', ores: ['ingotTin'] },
+  { ...X.otherTin, name: '锡锭（别的 mod）', en: 'Tin Ingot (other)', ores: ['ingotTin'] },
+  { ...X.tinkersTin, name: '锡锭（匠魂）', en: 'Tin Ingot (TiC)', ores: ['ingotTin'] },
+  { ...X.moonDust, name: '月尘', en: 'Moon Dust', ores: ['dustSpace'] },
+  { ...X.marsDust, name: '火星尘', en: 'Mars Dust', ores: ['dustSpace'] },
+  { ...X.capacitorBoard, name: '电容板', en: 'Capacitor Board' },
+  { ...X.smdCapacitorBoard, name: '贴片电容板', en: 'SMD Capacitor Board' },
+  { ...X.tinBox, name: '锡盒', en: 'Tin Box' },
+  { ...X.moonBrick, name: '月砖', en: 'Moon Brick' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
-const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 8, read: 'gregtech' }]
+const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 12, read: 'gregtech' }]
 const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
 const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
@@ -68,6 +90,10 @@ const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.buildcraftGear, 1)], out: [slot(X.buildcraftGearBox, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.lvCircuit, 1)], out: [slot(X.processorBoard, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.glue, 2)], out: [slot(X.otherLvCircuit, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.capacitor, 1)], out: [slot(X.capacitorBoard, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.smdCapacitor, 1)], out: [slot(X.smdCapacitorBoard, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.gtTin, 1)], out: [slot(X.tinBox, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.moonDust, 1)], out: [slot(X.moonBrick, 1)], eut: 16, ticks: 100 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
@@ -75,14 +101,29 @@ const GEAR_RECIPE = 2
 const WIRE_RECIPE = 3
 const BUILDCRAFT_GEAR_RECIPE = 5
 const NAMED_CIRCUIT_RECIPE = 6
+const CAPACITOR_RECIPE = 8
+const SMD_CAPACITOR_RECIPE = 9
+const TIN_RECIPE = 10
+const MOON_DUST_RECIPE = 11
+const at = (p: { id: string; meta: number }): string => `${p.id}/${p.meta}`
+// 游戏的统一表（放进去的 → 被当成的），照 2026-12-12 测试服里 GregTech 答的样子：贴片件被当成普通件，真电路被当成占位电路板，
+// 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的。
+const UNIFIED = {
+  [at(X.smdResistor)]: at(X.resistor),
+  [at(X.smdCapacitor)]: at(X.capacitor),
+  [at(X.lvCircuit)]: at(X.anyLvCircuit),
+  [at(X.otherLvCircuit)]: at(X.anyLvCircuit),
+  [at(X.otherTin)]: at(X.gtTin),
+}
 
-function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = []) {
+function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = [], unified?: Record<string, string> | string) {
   const tmp = tmpDir()
   t.after(tmp.cleanup)
   fs.mkdirSync(tmp.dir, { recursive: true })
   fs.writeFileSync(path.join(tmp.dir, 'items.jsonl'), `${ITEMS.map((i) => JSON.stringify(i)).join('\n')}\n`)
   fs.writeFileSync(path.join(tmp.dir, 'handlers.json'), JSON.stringify(HANDLERS))
   fs.writeFileSync(path.join(tmp.dir, 'recipes.jsonl'), `${RECIPES.map((r) => JSON.stringify(r)).join('\n')}\n`)
+  if (unified !== undefined) fs.writeFileSync(path.join(tmp.dir, 'unified.json'), typeof unified === 'string' ? unified : JSON.stringify(unified))
   const packdata = loadPackData(tmp.dir)
   t.after(() => packdata.recipes?.close())
   useLocalNames(packdata.items)
@@ -208,5 +249,70 @@ describe('机器配方里的材料件：GregTech 统一的才可以互换', () =
     assert.equal(key(X.gtGear), 'ore:gearGtIron')
     assert.equal(key(X.buildcraftGear), 'BuildCraft|Core:ironGearItem/0')
     assert.equal(key(X.wire), 'demo:wire/0')
+  })
+})
+
+describe('有游戏的统一表（unified.json）时，哪一格收别的物品以它为准', () => {
+  const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
+
+  it('点名电容的格子收贴片电容：标“或任何 componentCircuitCapacitor”，身上只有贴片电容时放它', async (t) => {
+    const s = setup(t, [{ ...X.smdCapacitor, count: 1 }], UNIFIED)
+    assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /^#8: 1× 电容 \[gregtech:gt\.metaitem\.01\/32718\] \(or any componentCircuitCapacitor\)/)
+    assert.deepEqual(await s.fed(CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
+  })
+
+  it('反过来不行：点名贴片电容的格子不收电容，不标“或任何”，身上只有电容也不放它', async (t) => {
+    const s = setup(t, [{ ...X.capacitor, count: 1 }], UNIFIED)
+    const line = (await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!
+    assert.doesNotMatch(line, /or any/)
+    assert.deepEqual(await s.fed(SMD_CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
+  })
+
+  it('没有统一表时只能按前缀估，点名贴片电容的也会标“或任何”：这是估错的那一类', async (t) => {
+    const s = setup(t)
+    assert.match((await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
+  })
+
+  it('矿辞名下只有一部分被当成它（匠魂的锡锭不算 GregTech 的锡锭）：不标“或任何 ingotTin”，不拿匠魂的锡锭顶', async (t) => {
+    const s = setup(t, [{ ...X.tinkersTin, count: 1 }], UNIFIED)
+    assert.doesNotMatch((await s.recipeLine(X.tinBox, TIN_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(TIN_RECIPE), [{ ...X.gtTin, count: 1 }])
+  })
+
+  it('前缀像材料件、其实各是各的（dustSpace 下的月尘、火星尘）：不标“或任何”，不互相顶', async (t) => {
+    const withTable = setup(t, [{ ...X.marsDust, count: 1 }], UNIFIED)
+    assert.doesNotMatch((await withTable.recipeLine(X.moonBrick, MOON_DUST_RECIPE))!, /or any/)
+    assert.deepEqual(await withTable.fed(MOON_DUST_RECIPE), [{ ...X.moonDust, count: 1 }])
+  })
+
+  it('电路照旧：点名“任意LV电路板”的收每一种真电路，点名一种真电路的只收它', async (t) => {
+    const s = setup(t, [{ ...X.otherLvCircuit, count: 1 }], UNIFIED)
+    assert.match((await s.recipeLine(X.circuitBoard, CIRCUIT_RECIPE))!, /\(or any circuitBasic\)/)
+    assert.deepEqual(await s.fed(CIRCUIT_RECIPE), [{ ...X.otherLvCircuit, count: 1 }])
+    assert.doesNotMatch((await s.recipeLine(X.processorBoard, NAMED_CIRCUIT_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(NAMED_CIRCUIT_RECIPE), [{ ...X.lvCircuit, count: 1 }])
+  })
+
+  it('查用途：贴片电容放得进点名电容的配方，算它的用途；电容放不进点名贴片电容的，不算', async (t) => {
+    const s = setup(t, [], UNIFIED)
+    assert.match((await s.run('find_uses', X.smdCapacitor)).content, /is an ingredient of 2 recipe\(s\)/)
+    assert.match((await s.run('find_uses', X.capacitor)).content, /is an ingredient of 1 recipe\(s\)/)
+  })
+
+  it('total_materials 的“同一样东西”和“这样产物合不合这一格”也照它：贴片电容那一格是它自己，只有它自己合', (t) => {
+    const s = setup(t, [], UNIFIED)
+    const items = s.packdata.items
+    assert.equal(thingKeyOfSlot(slotOf(X.capacitor), items), 'ore:componentCircuitCapacitor')
+    assert.equal(thingKeyOfSlot(slotOf(X.smdCapacitor), items), 'gregtech:gt.metaitem.03/32020')
+    assert.equal(thingKeyOfSlot(slotOf(X.gtTin), items), 'gregtech:gt.metaitem.01/11057')
+    assert.equal(serves(slotOf(X.capacitor), X.smdCapacitor, items), true)
+    assert.equal(serves(slotOf(X.smdCapacitor), X.capacitor, items), false)
+    assert.equal(serves(slotOf(X.gtTin), X.tinkersTin, items), false)
+  })
+
+  it('unified.json 读不了时当它没有，照前缀估，不报错', async (t) => {
+    const s = setup(t, [], 'not json')
+    assert.equal(s.packdata.items?.knowsUnified, false)
+    assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
   })
 })
