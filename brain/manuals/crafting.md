@@ -77,7 +77,7 @@
 # 同一种东西两个 id
 - GregTech 把登记在同一个材料件矿辞名下的东西当成一种：玄钢锭有 EnderIO 的和 GregTech 的两个 id，矿辞名都是 ingotDarkSteel。机器配方里写的是其中一个，后面标着 (or any ingotDarkSteel)，放哪个都行；高炉出来的也是其中一个。
 - 所以库存要按矿辞名查（find_in_storage 的 ore），不要只查配方上写的那个 id。process_items 会自己用你身上有的那种。
-- 手工合成里点名某个 id（没有写 any xxx）的格子只认那一个。
+- 只认点名的那个：手工合成里点名 id 的格子；机器配方点名一种电路的格子（写“任意 MV 电路板”的才这一级哪种都行）。
 
 # 手工合成（craft_item）
 - 给 recipe（配方的 # 编号）和 count（要几个成品）。原料怎么摆由配方定，你不用管。

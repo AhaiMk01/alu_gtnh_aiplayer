@@ -86,6 +86,7 @@ export interface Namer {
   label(id: string, meta: number, special?: string): string
   item(id: string, meta: number): PackItemInfo | undefined
   interchangeable(id: string, meta: number): { ore: string; others: PackItemInfo[] } | undefined
+  standsInFor(id: string, meta: number): PackItemInfo[]
 }
 
 function idText(id: string, meta: number): string {
@@ -102,6 +103,7 @@ export function namer(items: ItemTable | undefined): Namer {
     },
     item: (id, meta) => items?.get(id, meta),
     interchangeable: (id, meta) => interchangeable(items, id, meta),
+    standsInFor: (id, meta) => standsInFor(items, id, meta),
   }
 }
 
@@ -128,17 +130,31 @@ export function isMaterialForm(ore: string): boolean {
   return prefix !== undefined && GT_MATERIAL_FORM_PREFIXES.has(prefix)
 }
 
-/** 这个物品的“材料件”矿辞名（有的话）：同名下的别的物品和它可以互换。 */
+// 电路是例外。同一级的几种电路登记在同一个矿辞名下（circuitGood），GregTech 却不把它们换成同一样东西：机器配方点名哪一种，就只收哪一种。
+// 正式服 2026-12-09、12-11 的记录：点名集成处理器、优质集成电路板的电路组装机配方里放优质电子电路板，13 次都不开工，换成点名的那种才开工。
+// 收这一级每一种电路的，只有点名占位物品“任意 XX 电路板”（dreamcraft:CircuitLV、CircuitMV……）的配方。
+const CIRCUIT_PLACEHOLDER = /^dreamcraft:Circuit[A-Za-z]+$/
+
+/** 机器配方点名这个物品时，这一格按哪个矿辞名收别的物品；只收它自己的返回 undefined。 */
 export function unifiedOre(info: PackItemInfo | undefined): string | undefined {
-  return info?.ores?.find(isUnifiedOre)
+  const ore = info?.ores?.find(isUnifiedOre)
+  if (ore !== undefined && unifiedPrefix(ore) === 'circuit' && !CIRCUIT_PLACEHOLDER.test(info!.id)) return undefined
+  return ore
 }
 
-/** 和它可以互换的别的物品（同一个材料件矿辞名下的）。 */
+/** 机器配方点名它时，放得进去的别的物品（同一个材料件矿辞名下的）。 */
 function interchangeable(items: ItemTable | undefined, id: string, meta: number): { ore: string; others: PackItemInfo[] } | undefined {
   const ore = unifiedOre(items?.get(id, meta))
   if (!ore || !items) return undefined
   const others = items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META)
   return others.length > 0 ? { ore, others } : undefined
+}
+
+/** 反过来：机器配方点名哪些别的物品时，这个物品放得进去（真电路放得进点名“任意 XX 电路板”的格子，放不进点名另一种真电路的）。 */
+function standsInFor(items: ItemTable | undefined, id: string, meta: number): PackItemInfo[] {
+  const ore = items?.get(id, meta)?.ores?.find(isUnifiedOre)
+  if (!ore || !items) return []
+  return items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META && unifiedOre(o) === ore)
 }
 
 export const isTool = (slot: RecipeSlot): boolean => slot.kind === 'ore' && slot.ore.startsWith('craftingTool')
@@ -1287,9 +1303,9 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
     refs = fluidRefs(recipes, packdata.fluids, asked.fluid.fluid, 'uses')
   } else {
     // 点名要“同一种东西的另一个 id”的机器配方也算用到它
-    const same = nm.interchangeable(asked.id, asked.meta)
+    const named = nm.standsInFor(asked.id, asked.meta)
     const own = recipes.usesOf(asked.id, asked.meta, asked.info?.ores ?? [])
-    refs = same ? [...new Set([...own, ...same.others.flatMap((o) => recipes.usesOf(o.id, o.meta))])].sort((a, b) => a - b) : own
+    refs = named.length > 0 ? [...new Set([...own, ...named.flatMap((o) => recipes.usesOf(o.id, o.meta))])].sort((a, b) => a - b) : own
   }
   // data 里问的是哪样东西：物品在 item，流体在 fluid
   const item = asked.kind === 'item' ? { item: { id: asked.id, meta: asked.meta, name: nm.name(asked.id, asked.meta) } } : { fluid: { ...asked.fluid } }
