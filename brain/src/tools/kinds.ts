@@ -12,7 +12,7 @@ import type { ItemTable } from '../packdata/items.ts'
 import { standIns } from '../packdata/takes.ts'
 import { lookIntoStorage } from './materials.ts'
 import type { Held } from './materials.ts'
-import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
+import { isRecycling, membersOfSlot, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
 import { availability, circuitOf, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, wayKind } from './recipe-book.ts'
 import type { Surroundings } from './recipe-book.ts'
@@ -71,14 +71,14 @@ function kindsOf(items: ItemTable | undefined, slot: RecipeSlot): { id: string; 
   return [...out.values()]
 }
 
-/** 查库存用的“一样东西”：只要 key 和 slot（lookIntoStorage 只看这两样）。 */
-function probe(key: string, slot: RecipeSlot): TreeThing {
-  return { key, slot, members: [], level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
+/** 查库存用的“一样东西”：和材料树里的一样算（哪个键、哪几种物品算数），lookIntoStorage 照着问。 */
+function probe(key: string, slot: RecipeSlot, items: ItemTable | undefined): TreeThing {
+  return { key, slot, members: membersOfSlot(slot, items, key), level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
 }
 
 /** 只数这一样东西（不并上和它统一的别的）：库存按 id/meta 查，身上的也只数它。 */
 function exactProbe(k: { id: string; meta: number }): TreeThing {
-  return probe(`${k.id}/${k.meta}`, { kind: 'any', any: [[k.id, k.meta]], more: 0, n: 1 })
+  return probe(`${k.id}/${k.meta}`, { kind: 'any', any: [[k.id, k.meta]], more: 0, n: 1 }, undefined)
 }
 
 interface Option {
@@ -137,7 +137,7 @@ export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: num
   const add = (s: RecipeSlot): TreeThing => {
     const key = thingKeyOfSlot(s, items)
     let p = probes.get(key)
-    if (!p) probes.set(key, (p = probe(key, s)))
+    if (!p) probes.set(key, (p = probe(key, s, items)))
     return p
   }
   const kindProbe = new Map<string, TreeThing>()

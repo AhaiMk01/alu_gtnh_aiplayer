@@ -27,8 +27,10 @@ export const TREE_MAX_THINGS = 4000
 
 export interface TreeThing<N = unknown> {
   /**
-   * 这样东西是谁，在一本配方册里是稳定的（可以拿来当表的键）：
+   * 这样东西是谁（走一棵树时拿来当表的键）：
    * ore:<矿辞名>（“任何 xxx”，或者收的正好是这个名下全部的点名格子）、<id>/<meta>、<id>/*（任何 meta）、any:<id/meta,…>（列出来的任一种）、fluid:<注册名>。
+   * 同一个物品的键会随配方册和统一表变（点名的格子换成了矿辞名的、名下多了一种不收的）：存下来以后还要认的，
+   * 认的时候看 members，不拿键硬对（tools/methods.ts 的 thingMethodsFor、resolveMark）。
    */
   key: string
   /** 物品：配方里要它的那一格（叫名字用；点名要过的话是点名的那一格）。 */
@@ -131,6 +133,28 @@ export const thingKeyOfFluid = (fluid: string): string => `fluid:${fluid}`
 /** 把成品拆回材料的那几页（电弧炉回收、研磨机回收……）。 */
 export const isRecycling = (way: RecipeHandler | undefined): boolean => /recycling/i.test(way?.key ?? '')
 
+/**
+ * 一格要的这样东西，算数的是哪几种物品（TreeThing.members；查库存、找做它的配方都照这个）：点名的那个在最前，
+ * 再是这一格还收的（packdata/takes.ts）；按矿辞名算的，是配方里列出来的加上物品表里登记在那个名下的。
+ */
+export function membersOfSlot(slot: RecipeSlot, items: ItemTable | undefined, key: string = thingKeyOfSlot(slot, items)): { id: string; meta: number }[] {
+  const out = new Map<string, { id: string; meta: number }>()
+  const add = (id: string, meta: number): void => {
+    if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
+  }
+  const ore = slot.kind === 'ore' ? slot.ore : key.startsWith('ore:') ? key.slice(4) : undefined
+  if (ore !== undefined) {
+    for (const [id, meta] of slot.kind === 'item' ? [[slot.id, slot.meta] as const] : slot.any) add(id, meta)
+    for (const item of items?.withOre(ore) ?? []) add(item.id, item.meta)
+  } else if (slot.kind === 'item') {
+    out.set('', { id: slot.id, meta: slot.meta === ANY_META ? 0 : slot.meta })
+    for (const o of standIns(items, slot)) add(o.id, o.meta)
+  } else {
+    return slot.any.slice(0, MEMBERS_MAX).map(([id, meta]) => ({ id, meta: meta === ANY_META ? 0 : meta }))
+  }
+  return [...out.values()].slice(0, MEMBERS_MAX)
+}
+
 /** 这条配方出的这样东西，合不合那一格原料的要求。 */
 export function serves(slot: RecipeSlot, out: { id: string; meta: number }, items: ItemTable | undefined): boolean {
   return slotTakes(items, slot, out)
@@ -166,19 +190,19 @@ export class MaterialTree<N = unknown> {
     const key = this.keyOfSlot(slot)
     let thing = this.things.get(key)
     if (!thing) {
-      const members =
-        slot.kind === 'item'
-          ? key.startsWith('ore:')
-            ? this.membersOf(key.slice(4), [[slot.id, slot.meta]])
-            : [{ id: slot.id, meta: slot.meta === ANY_META ? 0 : slot.meta }, ...standIns(this.items, slot).slice(0, MEMBERS_MAX - 1).map((o) => ({ id: o.id, meta: o.meta }))]
-          : slot.kind === 'ore'
-            ? this.membersOf(slot.ore, slot.any)
-            : slot.any.slice(0, MEMBERS_MAX).map(([id, meta]) => ({ id, meta: meta === ANY_META ? 0 : meta }))
-      thing = { key, slot, members, level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
+      thing = { key, slot, members: membersOfSlot(slot, this.items, key), level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
       this.things.set(key, thing)
     } else if (thing.slot && thing.slot.kind !== 'item' && slot.kind === 'item') {
       // 同一样东西先被“任何 xxx”要过、现在被点名要：叫名字用点了名的那一种
       thing.slot = slot
+    } else if (thing.slot?.kind === 'item' && slot.kind === 'item' && slot.not) {
+      // 两条配方点名同一个物品，这一条另写着不认的：这样东西只算两条都收的
+      const had = thing.slot.not ?? []
+      const more = slot.not.filter(([id, meta]) => !had.some((n) => n[0] === id && n[1] === meta))
+      if (more.length > 0) {
+        thing.slot = { ...thing.slot, not: [...had, ...more] }
+        thing.members = thing.members.filter((m, at) => at === 0 || !more.some(([id, meta]) => id === m.id && meta === m.meta))
+      }
     }
     return thing
   }
@@ -191,14 +215,6 @@ export class MaterialTree<N = unknown> {
       this.things.set(key, thing)
     }
     return thing
-  }
-
-  /** 一个矿辞名下的物品：配方里列出来的，加上物品表里登记的。 */
-  private membersOf(ore: string, listed: readonly [string, number][]): { id: string; meta: number }[] {
-    const out = new Map<string, { id: string; meta: number }>()
-    for (const [id, meta] of listed) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
-    for (const item of this.items?.withOre(ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
-    return [...out.values()].slice(0, MEMBERS_MAX)
   }
 
   /** 并到别的东西上的，算那一样。 */

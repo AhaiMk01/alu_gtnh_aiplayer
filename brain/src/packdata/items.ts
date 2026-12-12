@@ -33,10 +33,11 @@ export class ItemTable {
   private englishAnyId: Map<string, PackItemInfo | null> | undefined
   /** 游戏里 GregTech 把哪个物品当成哪个（unified.json）："id/meta" → "id/meta"。没有这份数据时是 undefined。 */
   private unifiesTo: Map<string, string> | undefined
-  /** 由上面那张表算出来的：机器配方点名这个物品（"id/meta"）时，这一格还收哪些别的物品，它们合起来叫哪个矿辞名。 */
-  private takes: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
-  /** 同上，按 id：被当成“这个 id 哪个 meta 都算”的那些物品，点名这个 id 任何 meta 的格子都收。 */
-  private takesAnyMeta: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
+  /** 上面那张表倒过来：被当成某个物品（"id/meta"）的那些；被当成“这个 id 哪个 meta 都算”的那些（按 id）。 */
+  private countedAs: { exact: Map<string, PackItemInfo[]>; anyMeta: Map<string, PackItemInfo[]> } | undefined
+  /** takenAt 算过的："id/meta" → 机器配方点名它时这一格还收哪些别的物品、它们合起来叫哪个矿辞名；只收它自己的记 null。 */
+  private readonly taken = new Map<string, { ore: string | undefined; others: PackItemInfo[] } | null>()
+  private ofId: Map<string, PackItemInfo[]> | undefined
   /** sameAsOre 算过的："id/meta" → 矿辞名，没有的记 null。 */
   private exactOres = new Map<string, string | null>()
 
@@ -113,8 +114,8 @@ export class ItemTable {
       if (given === target || !this.byKey.has(given)) continue
       if (this.byKey.has(target) || target.endsWith(`/${ANY_META}`)) this.unifiesTo.set(given, target)
     }
-    this.takes = undefined
-    this.takesAnyMeta = undefined
+    this.countedAs = undefined
+    this.taken.clear()
     this.exactOres.clear()
   }
 
@@ -166,53 +167,52 @@ export class ItemTable {
     return target !== undefined && (target === `${named.id}/${named.meta}` || target === `${named.id}/${ANY_META}`)
   }
 
-  /** 反过来：统一表里，点名哪些物品的格子收这个物品（被当成“哪个 meta 都算”的，是同样被这样当的那几个）。 */
+  /** 反过来：点名哪些物品的格子收这个物品。被当成“某个 id 哪个 meta 都算”的，是那个 id 的每一个（它自己除外）。 */
   unifiedInto(id: string, meta: number): readonly PackItemInfo[] {
     const target = this.unifiesTo?.get(`${id}/${meta}`)
     if (target === undefined) return []
     if (!target.endsWith(`/${ANY_META}`)) return [this.byKey.get(target)!]
-    return this.takenAt(id, meta)?.others ?? []
-  }
-
-  private takenAt(id: string, meta: number): { ore: string | undefined; others: PackItemInfo[] } | undefined {
-    if (!this.unifiesTo) return undefined
-    this.taken()
-    return this.takes!.get(`${id}/${meta}`) ?? (meta === ANY_META ? undefined : this.takesAnyMeta!.get(id))
-  }
-
-  private taken(): void {
-    if (!this.unifiesTo) return
-    if (!this.takes) {
-      this.takes = new Map()
-      this.takesAnyMeta = new Map()
-      for (const [given, target] of this.unifiesTo) {
-        if (target.endsWith(`/${ANY_META}`)) {
-          const id = target.slice(0, target.lastIndexOf('/'))
-          const all = this.takesAnyMeta.get(id) ?? this.takesAnyMeta.set(id, { ore: undefined, others: [] }).get(id)!
-          all.others.push(this.byKey.get(given)!)
-          continue
-        }
-        const entry = this.takes.get(target) ?? this.takes.set(target, { ore: undefined, others: [] }).get(target)!
-        entry.others.push(this.byKey.get(given)!)
-      }
-      // “哪个 meta 都算”的那几个：点名其中一个的格子收其余的；点名这个 id 别的 meta 的格子收它们全部（takesAnyMeta）
-      for (const all of this.takesAnyMeta.values()) {
-        for (const one of all.others) {
-          const key = `${one.id}/${one.meta}`
-          const entry = this.takes.get(key) ?? this.takes.set(key, { ore: undefined, others: [] }).get(key)!
-          for (const o of all.others) if (o !== one) entry.others.push(o)
-        }
-      }
-      for (const [target, entry] of this.takes) {
-        // 叫法：那些物品都登记在它名下的矿辞名，名下东西最少的那个（正好就是它们的最好）
-        let fewest = Infinity
-        for (const name of this.byKey.get(target)!.ores ?? []) {
-          if (!entry.others.every((o) => o.ores?.includes(name))) continue
-          const members = this.withOre(name).filter((m) => m.meta !== ANY_META).length
-          if (members < fewest) [fewest, entry.ore] = [members, name]
-        }
+    if (!this.ofId) {
+      this.ofId = new Map()
+      for (const item of this.list) {
+        if (item.meta === ANY_META) continue
+        const list = this.ofId.get(item.id)
+        if (list) list.push(item)
+        else this.ofId.set(item.id, [item])
       }
     }
+    return (this.ofId.get(target.slice(0, target.lastIndexOf('/'))) ?? []).filter((o) => !(o.id === id && o.meta === meta))
+  }
+
+  /** 机器配方点名这个物品时这一格还收的：统一表里被当成它的，和被当成“它这个 id 哪个 meta 都算”的（unifies 说收的那些，它自己除外）。 */
+  private takenAt(id: string, meta: number): { ore: string | undefined; others: PackItemInfo[] } | undefined {
+    if (!this.unifiesTo || meta === ANY_META) return undefined
+    const key = `${id}/${meta}`
+    const known = this.taken.get(key)
+    if (known !== undefined) return known ?? undefined
+    if (!this.countedAs) {
+      this.countedAs = { exact: new Map(), anyMeta: new Map() }
+      for (const [given, target] of this.unifiesTo) {
+        const anyMeta = target.endsWith(`/${ANY_META}`)
+        const [into, at] = anyMeta ? [this.countedAs.anyMeta, target.slice(0, target.lastIndexOf('/'))] : [this.countedAs.exact, target]
+        const list = into.get(at) ?? into.set(at, []).get(at)!
+        list.push(this.byKey.get(given)!)
+      }
+    }
+    const others = [...(this.countedAs.exact.get(key) ?? []), ...(this.countedAs.anyMeta.get(id) ?? [])].filter((o) => !(o.id === id && o.meta === meta))
+    let entry: { ore: string | undefined; others: PackItemInfo[] } | null = null
+    if (others.length > 0) {
+      entry = { ore: undefined, others }
+      // 叫法：那些物品都登记在它名下的矿辞名，名下东西最少的那个（正好就是它们的最好）
+      let fewest = Infinity
+      for (const name of this.byKey.get(key)?.ores ?? []) {
+        if (!others.every((o) => o.ores?.includes(name))) continue
+        const members = this.withOre(name).filter((m) => m.meta !== ANY_META).length
+        if (members < fewest) [fewest, entry.ore] = [members, name]
+      }
+    }
+    this.taken.set(key, entry)
+    return entry ?? undefined
   }
 
   /** 登记在这个矿辞名下的物品。 */

@@ -18,7 +18,7 @@
 import fs from 'node:fs'
 import { ANY_META, loadPackData } from '../brain/src/packdata/index.ts'
 import { slotTakes, standIns } from '../brain/src/packdata/takes.ts'
-import { Bridge, arg, ask, cut, flag, fluidsOf, key, listed, listedOf, parseSig, sameResult, verdictOf } from './gt-match.ts'
+import { Bridge, DRAWS, takenAsListed, arg, ask, cut, flag, fluidsOf, key, listed, listedOf, parseSig, sameResult, verdictOf } from './gt-match.ts'
 import type { RawSig, Stack, Verdict } from './gt-match.ts'
 
 interface Case {
@@ -214,9 +214,12 @@ async function run(): Promise<void> {
           t.maps.add(map)
           if (t.refs.length < 4) t.refs.push(c.ref)
           // Each place the brain is wrong, with what the machine does instead, so the cause can be read off the report.
-          // (says fits, and the machine makes something else or nothing; says not, and the machine starts the listed recipe)
+          // (says fits, and the slot does not take it; says not, and the listed recipe itself is among what the inputs
+          // fit and the slot takes it: takenAsListed in gt-match.ts. Says not, and a recipe that names the given item
+          // does the same: that is that recipe's own line in the recipe book, not this slot taking it.)
           const taken = typeof got !== 'string' && got.includes(listedIndex)
-          if ((c.claim && (v === 'other' || v === 'none')) || (!c.claim && v === 'same')) {
+          const fits = takenAsListed(got, c0, listedIndex, sigs, DRAWS.has(map))
+          if ((c.claim && fits === false) || (!c.claim && taken && fits === true)) {
             const started = typeof got === 'string' || got.length === 0 ? null : res.recipes[got[0]!]!
             if (wrong.length < 5000) wrong.push({ ref: c.ref, map, named: c.named, given: c.given, claim: c.claim, oreSlot: c.oreSlot === true, verdict: v, taken, listed: res.recipes[listedIndex]!, started, matches: typeof got === 'string' ? 0 : got.length })
           }
@@ -266,7 +269,7 @@ async function explain(ref: number): Promise<void> {
   const bridge = await Bridge.fromArgs('verify-gt-substitutes')
   const res = await bridge.call('recipe.gtMatch', { map: r.handler.key, cases: [{ items: base, fluids: fluidsOf(r) }] })
   bridge.close()
-  console.log(JSON.stringify({ map: r.handler.key, in: r.in, fin: r.fin, out: r.out, fout: r.fout, eut: r.eut, ticks: r.ticks, special: r.special, starts: r.starts, runsAt: r.runsAt, among: r.among, asked: base, answer: res }, null, 1))
+  console.log(JSON.stringify({ map: r.handler.key, in: r.in, fin: r.fin, out: r.out, fout: r.fout, eut: r.eut, ticks: r.ticks, special: r.special, also: r.also, alsoAt: r.alsoAt, among: r.among, asked: base, answer: res }, null, 1))
   recipes!.close()
 }
 

@@ -86,6 +86,15 @@ describe('任何 xxx 的几种并排摆出来', () => {
     assert.deepEqual(res.lines.slice(at + 1, at + 3), ['- 电路板丙 [demo:circuit/2]: 5 in storage (enough)', B])
   })
 
+  it('比的那几种，配方的原料是点名的物品、不按矿辞名算时（名下另有一种机器不收的）：库存里的照样数得到', async (t) => {
+    // plateSteel 名下多了一种没被当成钢板的：点名钢板的格子不再和 plateSteel 是一样东西，库存按钢板自己去查
+    const run = setup(t, [chest([stack(P.steelPlate, 4)])], { items: [{ id: 'tic:plate', meta: 0, name: '匠魂钢板', en: 'Tinkers Steel Plate', ores: ['plateSteel'] }] })
+    const res = await run('find_recipes', { ...P.board })
+    assert.equal(res.ok, true)
+    const kind = res.lines.find((l) => l.startsWith('- 电路板甲 [demo:circuit]'))
+    assert.equal(kind, `- 电路板甲 [demo:circuit]: none in storage; #${R.circuit(0)} 搅拌机 — CAN RUN NOW on 基础搅拌机 at (20,64,-8) LV; every item ingredient is in storage`, res.text)
+  })
+
   it('同一个材料件矿辞名下的（不同 mod 的钢锭）和工具格不比', async (t) => {
     const run = setup(t, [chest([stack(P.steelIngot, 20)])])
     // 钢板的手工配方要“任何 ingotSteel”和一把锤

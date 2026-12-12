@@ -11,35 +11,30 @@
 // 1. unified.json: {"<id>/<meta>": "<id>/<meta>"}, the item put in and the item GregTech counts it as
 //    (item.gtUnified for every item of items.jsonl). A machine recipe that names the second also starts with the first.
 // 2. recipes.jsonl, in place; lines keep their places, so recipe numbers stay. For every GregTech recipe the game is
-//    asked which recipe a machine starts (recipe.gtMatch: the lookup a machine does before it starts) with the
-//    recipe's own listed inputs, and with each item of unified.json in place of the item a slot names:
+//    asked which recipes a machine's inputs fit (recipe.gtMatch: the lookup a machine does before it starts) with the
+//    recipe's own listed inputs, and with each item of unified.json in place of the item a slot names. Which of
+//    several recipes the lookup returns first is the game's own order, and it is not fixed: the same pack and world
+//    answer in another order after a server restart (seen in the macerator, the fluid extractor, the canner). So
+//    everything written here goes by all the recipes the inputs fit, never by the first:
 //    - an input the recipe fills by ore name becomes {"ore":…,"any":[…]} in place of the one item the recipe shows
 //      (the mod's exporter writes these itself where it can read them);
-//    - "not" on a slot that names an item: the items unified.json counts as the named one with which the machine does
-//      not run this recipe (it starts none, or another one: other products, or the same products at another EU/t or
-//      time). A recipe with the same EU/t, time and products counts as this one;
-//    - on the recipe, what the machine does when it is given the recipe's own listed inputs and that is not this
-//      recipe: "starts" (the number of the recipe it starts, one with other products), "runsAt" ([EU/t, ticks] it runs
-//      at: the same products, in a recipe the recipe map holds a second time), "among" (how many recipes those inputs
-//      fit, in a machine that draws one of them at random: DRAWS; with "amongOrMore" when the game's list was cut
-//      short, so there may be more).
-//      Which of two recipes a machine finds first is the game's own order. Where both fit the same inputs it can
-//      differ from one start of the server to the next (seen in the canner: molten californium and ruthenium into
-//      cells), so "starts" says what the game answered when it was asked, and the brain words it that way.
+//    - "not" on a slot that names an item: the items unified.json counts as the named one that the slot does not
+//      take (takenAsListed in gt-match.ts): with it the inputs fit no recipe, or not this one, or also a recipe the
+//      listed inputs do not fit. A recipe with the same EU/t, time and products counts as the same one;
+//    - on the recipe, what else its own listed inputs fit in that machine: "also" (the numbers of recipes with other
+//      products), "alsoAt" ([EU/t, ticks] of each recipe with the same products at another power or time: the recipe
+//      map holds the recipe more than once), "among" (how many recipes those inputs fit, in a machine that draws one
+//      of them at random: DRAWS in gt-match.ts; with "amongOrMore" when the game's list was cut short, so there may
+//      be more).
 //
-// --report <file>  also writes every recipe whose own listed inputs start another recipe, with both as the game has them
+// --report <file>  also writes every recipe whose own listed inputs fit another recipe, with all of them as the game has them
 import fs from 'node:fs'
 import path from 'node:path'
 import { ANY_META, loadPackData } from '../brain/src/packdata/index.ts'
 import type { Recipe } from '../brain/src/packdata/index.ts'
-import { Bridge, MATCHES_LISTED, arg, ask, cut, fluidsOf, key, listed, listedOf, parseSig, verdictOf } from './gt-match.ts'
-import type { RawSig, Stack, Verdict } from './gt-match.ts'
+import { Bridge, DRAWS, MATCHES_LISTED, arg, ask, cut, fluidsOf, key, listed, listedOf, parseSig, sameProducts, sameResult, takenAsListed } from './gt-match.ts'
+import type { RawSig, Stack } from './gt-match.ts'
 
-/**
- * Machines that do not start the first recipe their inputs fit, but draw one of all that fit: the space elevator's
- * mining module (TileEntityModuleMiner.process: a weighted draw among the matches within its distance setting).
- */
-const DRAWS = new Set(['gt.recipe.spaceMining'])
 /** How many of an ore slot's items are written out; the rest are counted in "more" (the slot takes them by its name). */
 const ALTERNATIVES_KEPT = 12
 const UNIFIED_BATCH = 10000
@@ -75,9 +70,10 @@ for (let at = 0; at < asked.length; at += UNIFIED_BATCH) {
   })
 }
 unified.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-replace('unified.json', `{\n${unified.map(([given, target]) => `${JSON.stringify(given)}: ${JSON.stringify(target)}`).join(',\n')}\n}\n`)
+// Written at the end, with recipes.jsonl: the two go together (a "not" names items of this table).
+const unifiedJson = `{\n${unified.map(([given, target]) => `${JSON.stringify(given)}: ${JSON.stringify(target)}`).join(',\n')}\n}\n`
 items.setUnified(unified)
-console.log(`unified.json: ${asked.length} items asked, ${unknown} the instance does not have; ${unified.length} count as another item`)
+console.log(`unified.json (written with recipes.jsonl at the end): ${asked.length} items asked, ${unknown} the instance does not have; ${unified.length} count as another item`)
 
 // ---- 2. recipes.jsonl ----
 
@@ -89,20 +85,22 @@ interface Probe {
 }
 
 const lines = fs.readFileSync(path.join(dir, 'recipes.jsonl'), 'utf8').split('\n')
-const count = { asked: 0, notFound: 0, recipes: 0, oreSlots: 0, standIns: 0, ruledOut: 0, slotsWithNot: 0, starts: 0, startsNotInBook: 0, runsAt: 0, among: 0, mismatched: 0, noMap: 0, refused: 0 }
+const count = { asked: 0, notFound: 0, recipes: 0, oreSlots: 0, standIns: 0, ruledOut: 0, slotsWithNot: 0, also: 0, alsoNotInBook: 0, alsoAt: 0, among: 0, mismatched: 0, noMap: 0, refused: 0 }
 const changedRefs = new Set<number>()
 // The game's recipes by what they are (recipe map, EU/t, time, inputs, products), to name the one a machine starts.
 const sigKey = (map: string, raw: RawSig): string => `${map}|${JSON.stringify(raw.slice(0, 6))}`
 const refOfSig = new Map<string, number>()
 const found: number[] = []
-const wanted = new Map<number, { starts?: string; runsAt?: [number, number]; among?: number; amongOrMore?: true }>()
+/** Per recipe what else its listed inputs fit; "also" by products, each with the recipes (sigKey) that make them. */
+const wanted = new Map<number, { also?: string[][]; alsoAt?: [number, number][]; among?: number; amongOrMore?: true }>()
 const refused: { ref: number; map: string; error: string }[] = []
 const ores = new Set<string>()
 const ruledOutIn: Record<string, number> = {}
-const ruledOutAs = { other: 0, none: 0, retimed: 0 }
-// What the machine starts when it is given a recipe's own listed inputs.
-const listedStarts: Record<string, number> = {}
-const elsewhere: { ref: number; map: string; verdict: Verdict; matches: number; listed: RawSig; started: RawSig }[] = []
+// Why: the inputs fit no recipe; they do not fit this one; they also fit one the listed inputs do not.
+const ruledOutAs = { none: 0, notThis: 0, rival: 0 }
+// What a recipe's own listed inputs fit: only it (or recipes the same in power, time and products), or others too.
+const listedFits = { alone: 0, more: 0 }
+const contested: { ref: number; map: string; listed: RawSig; others: RawSig[] }[] = []
 
 const flush = (map: string, batch: Probe[]): Promise<void> =>
   ask(
@@ -120,17 +118,25 @@ const flush = (map: string, batch: Probe[]): Promise<void> =>
         count.notFound++
         return
       }
-      const first = verdictOf(control, index, sigs)
-      listedStarts[first] = (listedStarts[first] ?? 0) + 1
       found.push(r.ref)
       const own = sigKey(map, answer.recipes[index]!)
       if (!refOfSig.has(own)) refOfSig.set(own, r.ref)
-      const started = answer.recipes[control[0]!]!
+      const others = control.filter((i) => i !== index && !sameResult(sigs[i]!, sigs[index]!))
+      listedFits[others.length === 0 ? 'alone' : 'more']++
       if (DRAWS.has(map)) {
         if (control.length > 1) wanted.set(r.ref, { among: control.length, ...(control.length >= MATCHES_LISTED ? { amongOrMore: true as const } : {}) })
-      } else if (first === 'other') wanted.set(r.ref, { starts: sigKey(map, started) })
-      else if (first === 'retimed') wanted.set(r.ref, { runsAt: [started[0], started[1]] })
-      if (first !== 'same') elsewhere.push({ ref: r.ref, map, verdict: first, matches: control.length, listed: answer.recipes[index]!, started })
+      } else if (others.length > 0) {
+        const alsoAt: [number, number][] = []
+        const also = new Map<string, string[]>()
+        for (const i of others) {
+          const s = sigs[i]!
+          if (!sameProducts(s, sigs[index]!)) also.set(`${s.outs}|${s.fouts}`, [...(also.get(`${s.outs}|${s.fouts}`) ?? []), sigKey(map, answer.recipes[i]!)])
+          else if (!alsoAt.some((a) => a[0] === s.eut && a[1] === s.ticks)) alsoAt.push([s.eut, s.ticks])
+        }
+        alsoAt.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        wanted.set(r.ref, { ...(also.size > 0 ? { also: [...also.values()] } : {}), ...(alsoAt.length > 0 ? { alsoAt } : {}) })
+      }
+      if (others.length > 0) contested.push({ ref: r.ref, map, listed: answer.recipes[index]!, others: others.map((i) => answer.recipes[i]!) })
       const raw = JSON.parse(lines[r.ref]!) as { in: Record<string, unknown>[] }
       if (!Array.isArray(raw.in) || raw.in.length !== r.in.length) {
         count.mismatched++
@@ -161,12 +167,10 @@ const flush = (map: string, batch: Probe[]): Promise<void> =>
       const ruled = new Map<number, [string, number][]>()
       p.standIns.forEach((s, k) => {
         count.standIns++
-        const v = verdictOf(results[k + 1]!, index, sigs)
-        // "twin" stays: the recipe that starts is the same in power, time and products. Any other recipe, even one
-        // with the same products, is not this recipe: its line in the recipe book says what it takes and costs.
-        if (v !== 'other' && v !== 'none' && v !== 'retimed') return
+        const got = results[k + 1]!
+        if (takenAsListed(got, control, index, sigs, DRAWS.has(map)) !== false) return
         count.ruledOut++
-        ruledOutAs[v]++
+        ruledOutAs[got.length === 0 ? 'none' : (got as number[]).some((g) => g === index || sameResult(sigs[g]!, sigs[index]!)) ? 'rival' : 'notThis']++
         ruledOutIn[map] = (ruledOutIn[map] ?? 0) + 1
         const list = ruled.get(s.slot) ?? ruled.set(s.slot, []).get(s.slot)!
         list.push([s.id, s.meta])
@@ -222,19 +226,27 @@ await flush(map, batch)
 bridge.close()
 recipes.close()
 
-// What each recipe's own listed inputs start, now that every recipe of the game has its number.
+// What else each recipe's own listed inputs fit, now that every recipe of the game has its number.
+// ("starts" and "runsAt" are what earlier versions of this tool wrote: the first recipe the game returned.)
+const FACTS = ['"also":', '"alsoAt":', '"among":', '"starts":', '"runsAt":']
 for (const ref of found) {
   const want = wanted.get(ref)
   const line = lines[ref]!
-  if (!want && !line.includes('"starts":') && !line.includes('"runsAt":') && !line.includes('"among":')) continue
+  if (!want && !FACTS.some((f) => line.includes(f))) continue
   const raw = JSON.parse(line) as Record<string, unknown>
-  const starts = want?.starts === undefined ? undefined : refOfSig.get(want.starts)
-  if (want?.starts !== undefined && starts === undefined) count.startsNotInBook++
-  const next = { ...(starts !== undefined ? { starts } : {}), ...(want?.runsAt ? { runsAt: want.runsAt } : {}), ...(want?.among !== undefined ? { among: want.among } : {}), ...(want?.amongOrMore ? { amongOrMore: true } : {}) }
-  if (next.starts !== undefined) count.starts++
-  if (next.runsAt) count.runsAt++
+  // One number per set of products: the lowest of the recipes that make them (the others are the same line again).
+  const also: number[] = []
+  for (const sigsOfProducts of want?.also ?? []) {
+    const refs = sigsOfProducts.flatMap((s) => refOfSig.get(s) ?? []).filter((n) => n !== ref)
+    if (refs.length > 0) also.push(Math.min(...refs))
+    else count.alsoNotInBook++
+  }
+  also.sort((a, b) => a - b)
+  const next = { ...(also.length > 0 ? { also } : {}), ...(want?.alsoAt ? { alsoAt: want.alsoAt } : {}), ...(want?.among !== undefined ? { among: want.among } : {}), ...(want?.amongOrMore ? { amongOrMore: true } : {}) }
+  if (next.also) count.also++
+  if (next.alsoAt) count.alsoAt++
   if (next.among !== undefined) count.among++
-  const { starts: _s, runsAt: _r, among: _a, amongOrMore: _m, ...rest } = raw
+  const { also: _o, alsoAt: _t, starts: _s, runsAt: _r, among: _a, amongOrMore: _m, ...rest } = raw
   const written = JSON.stringify({ ...rest, ...next })
   if (written === JSON.stringify(raw)) continue
   lines[ref] = written
@@ -242,7 +254,8 @@ for (const ref of found) {
 }
 count.recipes = changedRefs.size
 replace('recipes.jsonl', lines.join('\n'))
-if (arg('report')) fs.writeFileSync(arg('report')!, JSON.stringify({ elsewhere }))
+replace('unified.json', unifiedJson)
+if (arg('report')) fs.writeFileSync(arg('report')!, JSON.stringify({ contested }))
 const refusedIn: Record<string, number> = {}
 for (const r of refused) refusedIn[r.map] = (refusedIn[r.map] ?? 0) + 1
-console.log(`recipes.jsonl: ${JSON.stringify({ ...count, ores: ores.size, ruledOutAs, ruledOutIn, listedStarts, refusedIn, firstRefused: refused.slice(0, 3) })}`)
+console.log(`recipes.jsonl: ${JSON.stringify({ ...count, ores: ores.size, ruledOutAs, ruledOutIn, listedFits, refusedIn, firstRefused: refused.slice(0, 3) })}`)

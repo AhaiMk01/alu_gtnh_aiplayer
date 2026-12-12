@@ -488,7 +488,7 @@ function machineProblems(m: MachineInfo, recipe: Recipe | undefined): string[] {
   if (m.kind !== 'multiblock' && m.storedEU === 0 && !unread) problems.push('NO POWER')
   if (m.switchedOff === true) problems.push('switched off')
   const volts = m.kind === 'multiblock' ? m.inputVoltage : (voltsOf(m.tier) ?? m.inputVoltage)
-  const eut = recipe ? asRun(recipe).eut : undefined
+  const eut = recipe ? leastEut(recipe) : undefined
   if (!unread && eut !== undefined && volts !== undefined && eut > volts) problems.push(`the recipe needs ${tierOf(eut)}, it is ${m.tier ?? `${volts} V`}`)
   if (recipe?.special !== undefined && m.heat !== undefined && recipe.special > m.heat) problems.push(`the recipe needs ${recipe.special} K, its coils reach ${m.heat} K`)
   return problems
@@ -561,8 +561,8 @@ export function availability(h: RecipeHandler, recipes: readonly Recipe[], aroun
   const untested = (around.others ?? []).filter((o) => o.ways.includes(h.key))
   const tryOn = untested.length > 0 ? `CAN TRY on ${otherText(untested[0]!)}${untested.length > 1 ? ` (and ${untested.length - 1} more)` : ''}: ${UNREAD_NOTE}` : undefined
   if (candidates.length === 0) return tryOn ? { rank: 1, text: tryOn } : { rank: 3, text: `no such machine within ${MACHINES_REACH} blocks` }
-  // 拿最省电的那条配方来比：它都做不了，别的更做不了
-  const easiest = [...recipes].sort((a, b) => (a.eut ?? 0) - (b.eut ?? 0) || (a.special ?? 0) - (b.special ?? 0))[0]
+  // 拿最省电的那条配方来比（配方页里另登记了一遍更省电的也算：leastEut）：它都做不了，别的更做不了
+  const easiest = [...recipes].sort((a, b) => (leastEut(a) ?? 0) - (leastEut(b) ?? 0) || (a.special ?? 0) - (b.special ?? 0))[0]
   const judged = candidates.map((m) => ({ m, problems: machineProblems(m, easiest) }))
   const ready = judged.filter((j) => j.problems.length === 0)
   if (ready.length > 0) {
@@ -602,28 +602,39 @@ interface LineOptions {
   /** 查的是哪个物品：给了就在后面算出“每个成品耗多少”。same 是和它可以互换的别的 id，出的是它们也算。 */
   target?: { id: string; meta: number; same?: readonly { id: string; meta: number }[] }
   have?: Carried
-  /** 配方册：给了就在“机器开的是另一条”后面写出那一条出什么。 */
+  /** 配方册：给了就在“这些材料还对得上另一条”后面写出那一条出什么。 */
   book?: RecipeBook
 }
 
 /**
- * 机器实际跑这条配方的每刻耗电和时长：配方页里同样的材料、同样的产物登记了两遍时，机器开的是另一遍（runsAt），
- * 这条列的数就不是它跑的数。
+ * 配方页里把同一条配方（同样的材料、同样的产物）登记了不止一遍、耗电或时长不一样时（Recipe.alsoAt），机器跑哪一遍是游戏定的。
+ * 所以问“这台机器带不带得动”看最省电的那一遍（leastEut），问“等多久”看最慢的那一遍（longestTicks）。
  */
-export function asRun(recipe: Recipe): { eut?: number; ticks?: number } {
-  if (recipe.runsAt) return { eut: recipe.runsAt[0], ticks: recipe.runsAt[1] }
-  return { ...(recipe.eut !== undefined ? { eut: recipe.eut } : {}), ...(recipe.ticks !== undefined ? { ticks: recipe.ticks } : {}) }
+export function leastEut(recipe: Recipe): number | undefined {
+  return recipe.eut === undefined ? undefined : Math.min(recipe.eut, ...(recipe.alsoAt ?? []).map((a) => a[0]))
 }
 
-/** 把这条配方自己列的材料放进机器，机器做的不是它列的这样时，照实写在这一行后面（游戏里问出来的，见 Recipe.starts）。 */
-export function startsText(recipe: Recipe, nm: Namer, book: RecipeBook | undefined): string {
+export function longestTicks(recipe: Recipe): number | undefined {
+  return recipe.ticks === undefined ? undefined : Math.max(recipe.ticks, ...(recipe.alsoAt ?? []).map((a) => a[1]))
+}
+
+/** 这些材料最多写出这么多条“还对得上的”，其余只写个数。 */
+const ALSO_SHOWN = 3
+
+/** 这条配方自己列的材料在这台机器里还对得上别的配方时，照实写在这一行后面（游戏里问出来的，见 Recipe.also）。 */
+export function alsoText(recipe: Recipe, nm: Namer, book: RecipeBook | undefined): string {
   if (recipe.among !== undefined) return ` [these inputs fit ${recipe.among}${recipe.amongOrMore ? ' or more' : ''} recipes of this machine, and it draws one of them at random]`
-  if (recipe.starts !== undefined) {
-    const other = book?.get(recipe.starts)
-    return ` [these inputs also fit #${recipe.starts}${other ? ` (→ ${outputText(other, nm)})` : ''}: asked with just these inputs, the game started that one]`
+  let text = ''
+  if (recipe.alsoAt) text += ` [or ${recipe.alsoAt.map((a) => `${a[0]} EU/t for ${seconds(a[1])}`).join(', or ')}: the machine holds this recipe more than once, and the game picks which it runs]`
+  if (recipe.also) {
+    const shown = recipe.also.slice(0, ALSO_SHOWN).map((ref) => {
+      const other = book?.get(ref)
+      return `#${ref}${other ? ` (→ ${outputText(other, nm)})` : ''}`
+    })
+    const more = recipe.also.length - shown.length
+    text += ` [these inputs also fit ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}: the game picks which one starts, and its pick changes between server starts, so check what comes out]`
   }
-  if (recipe.runsAt) return ` [the machine runs these inputs at ${recipe.runsAt[0]} EU/t for ${seconds(recipe.runsAt[1])}, not as listed: its recipe map holds this recipe twice]`
-  return ''
+  return text
 }
 
 function outputText(recipe: Recipe, nm: Namer): string {
@@ -673,7 +684,7 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
   if (recipe.special !== undefined) power.push(/blast/i.test(recipe.handler.key) ? `coil heat ${recipe.special} K` : `special value ${recipe.special}`)
   if (recipe.handler.grid) power.push(isHandCraft(recipe) ? (fitsPocketGrid(recipe) ? 'fits your 2x2 grid' : 'needs a crafting table (3x3)') : 'grid too big for you')
   // 游戏标成“NEI 里显示用的”那些：照常列出来，带一个标记；这是什么意思在结果末尾说一次（FAKE_FACT）
-  return `${power.length > 0 ? `${line} — ${power.join(', ')}` : line}${startsText(recipe, nm, opts.book)}${recipe.fake ? ` ${FAKE_TAG}` : ''}`
+  return `${power.length > 0 ? `${line} — ${power.join(', ')}` : line}${alsoText(recipe, nm, opts.book)}${recipe.fake ? ` ${FAKE_TAG}` : ''}`
 }
 
 /** 配方行后面的标记，和它是什么意思（GregTech 的 mFakeRecipe：给 NEI 显示用的配方）。 */
@@ -997,7 +1008,7 @@ async function carriedNow(ctx: ToolContext, items: ItemTable | undefined): Promi
 
 async function overclockNote(ctx: ToolContext, r: Recipe, input: RecipeQuery): Promise<string> {
   if (!input.machine && !input.tier) return ''
-  const { eut, ticks } = asRun(r)
+  const { eut, ticks } = r
   if (!r.handler.key.startsWith('gt.recipe.') || !eut || !ticks || r.fake) return ' [overclock unavailable: not a GT base recipe with known EU/t and ticks, or an NEI display-only recipe]'
   try {
     const oc = await ctx.bridge.recipeOverclock({ bot: ctx.botName, recipeKey: r.handler.key, eut, ticks, ...(input.machine ? { machine: input.machine } : { tier: input.tier! }) })
@@ -1219,9 +1230,9 @@ export function recipeData(r: Recipe, nm: Namer): Record<string, unknown> {
     ...(r.ticks !== undefined ? { ticks: r.ticks } : {}),
     // 游戏标成“NEI 里显示用的”（见 FAKE_FACT）
     ...(r.fake ? { fake: true } : {}),
-    // 放进它自己列的材料时机器做的不是这一条（见 Recipe.starts）
-    ...(r.starts !== undefined ? { starts: r.starts } : {}),
-    ...(r.runsAt ? { runsAt: { eut: r.runsAt[0], ticks: r.runsAt[1] } } : {}),
+    // 它自己列的材料在这台机器里还对得上别的配方（见 Recipe.also）
+    ...(r.also ? { also: r.also } : {}),
+    ...(r.alsoAt ? { alsoAt: r.alsoAt.map(([eut, ticks]) => ({ eut, ticks })) } : {}),
     ...(r.among !== undefined ? { among: r.among, ...(r.amongOrMore ? { amongOrMore: true } : {}) } : {}),
   }
 }
@@ -1300,10 +1311,11 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
   if (asked.kind === 'fluid') {
     refs = fluidRefs(recipes, packdata.fluids, asked.fluid.fluid, 'uses')
   } else {
-    // 点名要“同一种东西的另一个 id”的机器配方也算用到它
+    // 点名要“同一种东西的另一个 id”的 GregTech 机器配方也算用到它（只有它的机器这样收；手工合成、别的 mod 的机器只认点名的）
     const named = items?.unifiedInto(asked.id, asked.meta) ?? []
     const own = recipes.usesOf(asked.id, asked.meta, asked.info?.ores ?? [])
-    refs = named.length > 0 ? [...new Set([...own, ...named.flatMap((o) => recipes.usesOf(o.id, o.meta))])].sort((a, b) => a - b) : own
+    const inMachines = named.flatMap((o) => recipes.usesOf(o.id, o.meta)).filter((ref) => recipes.handlerOfRecipe(ref)?.gregtech === true)
+    refs = inMachines.length > 0 ? [...new Set([...own, ...inMachines])].sort((a, b) => a - b) : own
     // 其中有一格把它排除在外的（not）不算，除非这条配方别的格收它
     const out = recipes.rulesOut(asked.id, asked.meta)
     if (out.length > 0) {
@@ -1462,8 +1474,8 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, mold
     const count = slot.n === 0 ? 1 : slot.n * rounds
     const stays = slot.n === 0 ? { stays: true as const } : {}
     if (slot.kind === 'item') {
-      // 配方点名的那个 id 身上不够、而这一格也收的另一种够：放那一种（机器当它们是同一种东西）
-      const twin = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? have.standInsFor(slot).find((x) => x.count >= count) : undefined
+      // 配方点名的那个 id 身上不够、而这一格也收的另一种够：放那一种（GregTech 的机器当它们是同一种东西；别的机器只认点名的）
+      const twin = have && recipe.handler.gregtech && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? have.standInsFor(slot).find((x) => x.count >= count) : undefined
       if (twin) plan.inputs.push({ id: twin.id, meta: twin.meta, count, ...stays })
       else plan.inputs.push({ id: slot.id, ...(slot.meta === ANY_META ? {} : { meta: slot.meta }), count, ...stays })
       continue

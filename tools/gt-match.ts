@@ -91,15 +91,22 @@ export interface Sig {
   eut: number
   ticks: number
   ins: string
+  fins: string
   outs: string
   fouts: string
 }
-export const parseSig = (s: RawSig): Sig => ({ eut: s[0], ticks: s[1], ins: s[2], outs: s[4], fouts: s[5] })
-const sameProducts = (a: Sig, b: Sig): boolean => a.outs === b.outs && a.fouts === b.fouts
+export const parseSig = (s: RawSig): Sig => ({ eut: s[0], ticks: s[1], ins: s[2], fins: s[3], outs: s[4], fouts: s[5] })
+export const sameProducts = (a: Sig, b: Sig): boolean => a.outs === b.outs && a.fouts === b.fouts
 export const sameResult = (a: Sig, b: Sig): boolean => a.eut === b.eut && a.ticks === b.ticks && sameProducts(a, b)
 
 /** recipe.gtMatch lists at most this many of the recipes a set of inputs fits (docs/PROTOCOL.md): a list this long may be cut short. */
 export const MATCHES_LISTED = 24
+
+/**
+ * Machines that do not start the first recipe their inputs fit, but draw one of all that fit: the space elevator's
+ * mining module (TileEntityModuleMiner.process: a weighted draw among the matches within its distance setting).
+ */
+export const DRAWS: ReadonlySet<string> = new Set(['gt.recipe.spaceMining'])
 
 /** The game's answer for a batch: its recipes that came up, and per set of inputs the ones it fits, the one a machine starts first (or why it could not be asked). */
 export interface Answer {
@@ -138,7 +145,8 @@ export async function ask<G>(bridge: Bridge, map: string, groups: G[], inputsOf:
   }
 }
 
-// What the machine does with a set of inputs, going by the first recipe the lookup returns (the one it starts):
+// What the lookup returns first for a set of inputs, against the listed recipe. Only for tallies in reports: which of
+// several recipes comes first differs between server starts, so nothing that is written into the pack data goes by it.
 //   same    it starts the listed recipe itself
 //   twin    it starts another recipe with the same EU/t, time and products
 //   retimed it starts another recipe with the same products at another EU/t or time
@@ -154,10 +162,41 @@ export function verdictOf(got: number[] | string, listedIndex: number, sigs: Sig
   return sameResult(first, want) ? 'twin' : sameProducts(first, want) ? 'retimed' : 'other'
 }
 
-/** Which of the matches for a recipe's own listed inputs is that recipe itself: the one whose inputs are the listed ones. */
+/**
+ * Does a slot take this item in place of the one it names? `got` is the recipes the inputs fit with the item in that
+ * slot, `control` the ones the recipe's own listed inputs fit, `listedIndex` the recipe itself.
+ * It does when the listed recipe (or one with the same EU/t, time and products) is among `got`, and `got` brings no
+ * recipe the listed inputs do not fit as well: then the machine does with the item what it does with the named one.
+ * The answer goes by all the recipes the inputs fit, not by the first: which of several a machine starts is not
+ * fixed (the same pack and world answer in another order after a server restart).
+ * In a machine that draws among all its inputs fit (`draws`), and where a list was cut short: when the listed
+ * recipe is among `got`, or `got` is `control`. undefined when the game could not be asked.
+ */
+export function takenAsListed(got: number[] | string, control: number[], listedIndex: number, sigs: Sig[], draws: boolean): boolean | undefined {
+  if (typeof got === 'string') return undefined
+  if (got.length === 0) return false
+  if (draws || got.length >= MATCHES_LISTED || control.length >= MATCHES_LISTED) return got.includes(listedIndex) || (got.length === control.length && got.every((i, at) => i === control[at]))
+  const same = (a: number, b: number): boolean => a === b || sameResult(sigs[a]!, sigs[b]!)
+  return got.some((g) => same(g, listedIndex)) && got.every((g) => control.some((c) => same(g, c)))
+}
+
+/**
+ * Which of the matches for a recipe's own listed inputs is that recipe itself: one whose item inputs are the listed
+ * ones, and of those the one that agrees with the recipe book's line in the most of EU/t, time, fluids and products
+ * (two recipes can take the same items and differ in a fluid).
+ */
 export function listedOf(r: Recipe, matched: number[], sigs: Sig[]): number | undefined {
   const ins = r.in.map((s) => (s.kind === 'item' ? `${s.id}/${s.meta}*${s.n}` : s.any[0] ? `${s.any[0][0]}/${s.any[0][1]}*${s.n}` : '?')).join(',')
   const exact = matched.filter((i) => sigs[i]!.ins.replaceAll('#', '') === ins)
-  const fits = (i: number): boolean => (r.eut === undefined || sigs[i]!.eut === r.eut) && (r.ticks === undefined || sigs[i]!.ticks === r.ticks)
-  return exact.find(fits) ?? exact[0]
+  const fins = r.fin.map((f) => `${f.f}*${f.mb}`).join(',')
+  const outs = r.out.map((o) => `${o.id}/${o.meta}*${o.n}`).join(',')
+  const fouts = r.fout.map((f) => `${f.f}*${f.mb}`).join(',')
+  const agrees = (i: number): number => {
+    const s = sigs[i]!
+    // EU/t and time first, as one: a line that gives them is the recipe that has them
+    return 4 * Number((r.eut === undefined || s.eut === r.eut) && (r.ticks === undefined || s.ticks === r.ticks)) + Number(s.fins === fins) + Number(s.outs.replaceAll('#', '') === outs) + Number(s.fouts === fouts)
+  }
+  let best: number | undefined
+  for (const i of exact) if (best === undefined || agrees(i) > agrees(best)) best = i
+  return best
 }
