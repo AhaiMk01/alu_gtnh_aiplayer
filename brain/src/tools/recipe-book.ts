@@ -618,7 +618,8 @@ function machineProblems(m: MachineInfo, recipe: Recipe | undefined): string[] {
   if (m.kind !== 'multiblock' && m.storedEU === 0 && !unread) problems.push('NO POWER')
   if (m.switchedOff === true) problems.push('switched off')
   const volts = m.kind === 'multiblock' ? m.inputVoltage : (voltsOf(m.tier) ?? m.inputVoltage)
-  if (!unread && recipe?.eut !== undefined && volts !== undefined && recipe.eut > volts) problems.push(`the recipe needs ${tierOf(recipe.eut)}, it is ${m.tier ?? `${volts} V`}`)
+  const eut = recipe ? asRun(recipe).eut : undefined
+  if (!unread && eut !== undefined && volts !== undefined && eut > volts) problems.push(`the recipe needs ${tierOf(eut)}, it is ${m.tier ?? `${volts} V`}`)
   if (recipe?.special !== undefined && m.heat !== undefined && recipe.special > m.heat) problems.push(`the recipe needs ${recipe.special} K, its coils reach ${m.heat} K`)
   return problems
 }
@@ -731,6 +732,28 @@ interface LineOptions {
   /** 查的是哪个物品：给了就在后面算出“每个成品耗多少”。same 是和它可以互换的别的 id，出的是它们也算。 */
   target?: { id: string; meta: number; same?: readonly { id: string; meta: number }[] }
   have?: Carried
+  /** 配方册：给了就在“机器开的是另一条”后面写出那一条出什么。 */
+  book?: RecipeBook
+}
+
+/**
+ * 机器实际跑这条配方的每刻耗电和时长：配方页里同样的材料、同样的产物登记了两遍时，机器开的是另一遍（runsAt），
+ * 这条列的数就不是它跑的数。
+ */
+export function asRun(recipe: Recipe): { eut?: number; ticks?: number } {
+  if (recipe.runsAt) return { eut: recipe.runsAt[0], ticks: recipe.runsAt[1] }
+  return { ...(recipe.eut !== undefined ? { eut: recipe.eut } : {}), ...(recipe.ticks !== undefined ? { ticks: recipe.ticks } : {}) }
+}
+
+/** 把这条配方自己列的材料放进机器，机器做的不是它列的这样时，照实写在这一行后面（游戏里问出来的，见 Recipe.starts）。 */
+export function startsText(recipe: Recipe, nm: Namer, book: RecipeBook | undefined): string {
+  if (recipe.among !== undefined) return ` [these inputs fit ${recipe.among} recipes of this machine, and it draws one of them at random]`
+  if (recipe.starts !== undefined) {
+    const other = book?.get(recipe.starts)
+    return ` [given just these inputs the machine starts #${recipe.starts} instead${other ? `: → ${outputText(other, nm)}` : ''}]`
+  }
+  if (recipe.runsAt) return ` [the machine runs these inputs at ${recipe.runsAt[0]} EU/t for ${seconds(recipe.runsAt[1])}, not as listed: its recipe map holds this recipe twice]`
+  return ''
 }
 
 function outputText(recipe: Recipe, nm: Namer): string {
@@ -780,7 +803,7 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
   if (recipe.special !== undefined) power.push(/blast/i.test(recipe.handler.key) ? `coil heat ${recipe.special} K` : `special value ${recipe.special}`)
   if (recipe.handler.grid) power.push(isHandCraft(recipe) ? (fitsPocketGrid(recipe) ? 'fits your 2x2 grid' : 'needs a crafting table (3x3)') : 'grid too big for you')
   // 游戏标成“NEI 里显示用的”那些：照常列出来，带一个标记；这是什么意思在结果末尾说一次（FAKE_FACT）
-  return `${power.length > 0 ? `${line} — ${power.join(', ')}` : line}${recipe.fake ? ` ${FAKE_TAG}` : ''}`
+  return `${power.length > 0 ? `${line} — ${power.join(', ')}` : line}${startsText(recipe, nm, opts.book)}${recipe.fake ? ` ${FAKE_TAG}` : ''}`
 }
 
 /** 配方行后面的标记，和它是什么意思（GregTech 的 mFakeRecipe：给 NEI 显示用的配方）。 */
@@ -1104,9 +1127,10 @@ async function carriedNow(ctx: ToolContext, items: ItemTable | undefined): Promi
 
 async function overclockNote(ctx: ToolContext, r: Recipe, input: RecipeQuery): Promise<string> {
   if (!input.machine && !input.tier) return ''
-  if (!r.handler.key.startsWith('gt.recipe.') || !r.eut || !r.ticks || r.fake) return ' [overclock unavailable: not a GT base recipe with known EU/t and ticks, or an NEI display-only recipe]'
+  const { eut, ticks } = asRun(r)
+  if (!r.handler.key.startsWith('gt.recipe.') || !eut || !ticks || r.fake) return ' [overclock unavailable: not a GT base recipe with known EU/t and ticks, or an NEI display-only recipe]'
   try {
-    const oc = await ctx.bridge.recipeOverclock({ bot: ctx.botName, recipeKey: r.handler.key, eut: r.eut, ticks: r.ticks, ...(input.machine ? { machine: input.machine } : { tier: input.tier! }) })
+    const oc = await ctx.bridge.recipeOverclock({ bot: ctx.botName, recipeKey: r.handler.key, eut, ticks, ...(input.machine ? { machine: input.machine } : { tier: input.tier! }) })
     if (oc.unavailable) return ` [overclock unavailable: ${oc.unavailable}]`
     if (oc.ticks === undefined || oc.eut === undefined) return ' [overclock unavailable: game returned no calculation]'
     return ` [NEI prediction: ${oc.ticks} ticks (${oc.ticks / 20} s), ${oc.eut} EU/t; ${oc.scope}; source: ${oc.source}]`
@@ -1220,7 +1244,7 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     const paged = pageOf(list, input.page, RECIPES_PER_PAGE)
     if (!paged) return fail(`There is no page ${input.page}: ${list.length} recipe(s)${scope}, ${Math.ceil(list.length / RECIPES_PER_PAGE)} page(s).`)
     const have = await carriedNow(ctx, items)
-    const lines = await Promise.all(paged.shown.map(async (r) => `${chosen.length > 1 ? `[${r.handler.name}] ` : ''}${recipeLine(r, nm, { ...wanted, ...(have ? { have } : {}) })}${await overclockNote(ctx, r, input)}`))
+    const lines = await Promise.all(paged.shown.map(async (r) => `${chosen.length > 1 ? `[${r.handler.name}] ` : ''}${recipeLine(r, nm, { ...wanted, book: recipes, ...(have ? { have } : {}) })}${await overclockNote(ctx, r, input)}`))
     const range = list.length > paged.shown.length ? `recipes ${paged.first}–${paged.first + paged.shown.length - 1} of ${list.length} (page ${paged.page} of ${paged.pages})` : `${list.length} recipe(s)`
     const kinds = await kindsNotes(ctx, paged.shown)
     return {
@@ -1253,7 +1277,7 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
       if (r.fake) anyFake = true
       const blocked = candidates.length > 0 && w.avail.rank === 0 ? candidates.map((m) => machineProblems(m, r)) : []
       const cannot = blocked.length > 0 && blocked.every((p) => p.length > 0) ? ` [NOT on the machine(s) here: ${blocked[0]!.join(', ')}]` : ''
-      lines.push(`   ${recipeLine(r, nm, wanted)}${cannot}${fluidFact(r, candidates)}`)
+      lines.push(`   ${recipeLine(r, nm, { ...wanted, book: recipes })}${cannot}${fluidFact(r, candidates)}`)
     }
     if (count > shown.length) {
       lines.push(`   … ${count - shown.length} more recipe(s) of this way are not shown (often one per material). See them with way "${wayLabel(w.handler, ways)}", narrowed with "contains" (a word of an ingredient), page by page.`)
@@ -1316,6 +1340,10 @@ export function recipeData(r: Recipe, nm: Namer): Record<string, unknown> {
     ...(r.ticks !== undefined ? { ticks: r.ticks } : {}),
     // 游戏标成“NEI 里显示用的”（见 FAKE_FACT）
     ...(r.fake ? { fake: true } : {}),
+    // 放进它自己列的材料时机器做的不是这一条（见 Recipe.starts）
+    ...(r.starts !== undefined ? { starts: r.starts } : {}),
+    ...(r.runsAt ? { runsAt: { eut: r.runsAt[0], ticks: r.runsAt[1] } } : {}),
+    ...(r.among !== undefined ? { among: r.among } : {}),
   }
 }
 
@@ -1360,7 +1388,7 @@ export async function findUsesLocal(ctx: ToolContext, input: RecipeQuery): Promi
     } else {
       page = paged.page; pages = paged.pages
       shown = paged.shown.flatMap((ref) => { const r = recipes.get(ref); return r ? [r] : [] })
-      lines.push(`${total} recipe(s); page ${page} of ${pages}.`, ...shown.map((r) => `[${r.handler.name}] ${recipeLine(r, nm)}`))
+      lines.push(`${total} recipe(s); page ${page} of ${pages}.`, ...shown.map((r) => `[${r.handler.name}] ${recipeLine(r, nm, { book: recipes })}`))
     }
   } else {
     lines.push(...ways.map((w) => `- ${w.name}: ${w.recipes} recipe(s); way "${w.way}".`), 'Give way, contains (product or ingredient), and page to inspect these machine recipes separately from ingredient uses.')
@@ -1397,6 +1425,13 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
     const named = nm.standsInFor(asked.id, asked.meta)
     const own = recipes.usesOf(asked.id, asked.meta, asked.info?.ores ?? [])
     refs = named.length > 0 ? [...new Set([...own, ...named.flatMap((o) => recipes.usesOf(o.id, o.meta))])].sort((a, b) => a - b) : own
+    // 其中有一格把它排除在外的（not）不算，除非这条配方别的格收它
+    const out = recipes.rulesOut(asked.id, asked.meta)
+    if (out.length > 0) {
+      const taken = (ref: number): boolean => recipes.get(ref)?.in.some((s) => (s.kind === 'item' ? slotTakes(items, s, asked) : s.any.some(([id, meta]) => id === asked.id && (meta === asked.meta || meta === ANY_META)))) ?? true
+      const dropped = new Set(out.filter((ref) => !taken(ref)))
+      if (dropped.size > 0) refs = refs.filter((ref) => !dropped.has(ref))
+    }
   }
   // data 里问的是哪样东西：物品在 item，流体在 fluid
   const item = asked.kind === 'item' ? { item: { id: asked.id, meta: asked.meta, name: nm.name(asked.id, asked.meta) } } : { fluid: { ...asked.fluid } }
@@ -1455,7 +1490,7 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
     for (const ref of paged.shown) {
       const r = loaded?.get(ref) ?? recipes.get(ref)
       if (!r) continue
-      lines.push(`${chosen.length > 1 ? `[${r.handler.name}] ` : ''}${recipeLine(r, nm)}`)
+      lines.push(`${chosen.length > 1 ? `[${r.handler.name}] ` : ''}${recipeLine(r, nm, { book: recipes })}`)
       shown.push(recipeData(r, nm))
       if (r.fake) usesFake = true
     }

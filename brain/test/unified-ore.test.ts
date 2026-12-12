@@ -15,6 +15,7 @@ import { useLocalNames } from '../src/tools/format.ts'
 import { ALL_TOOLS, runTool } from '../src/tools/index.ts'
 import type { ToolContext, ToolResult } from '../src/tools/index.ts'
 import { serves, thingKeyOfSlot } from '../src/tools/material-tree.ts'
+import { asRun } from '../src/tools/recipe-book.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
 import { tmpDir } from './helpers.ts'
 
@@ -63,6 +64,10 @@ const X = {
   otherIronOre: { id: 'demo:ironore', meta: 0 },
   crushedIron: { id: 'gregtech:gt.metaitem.01', meta: 5032 },
   oreBox: { id: 'demo:board', meta: 13 },
+  paste: { id: 'demo:paste', meta: 0 },
+  slowBox: { id: 'demo:board', meta: 14 },
+  shadowedBox: { id: 'demo:board', meta: 15 },
+  drawnBox: { id: 'demo:board', meta: 16 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
@@ -107,6 +112,10 @@ const ITEMS = [
   { ...X.otherIronOre, name: '铁矿石（别的 mod）', en: 'Iron Ore (other)', ores: ['oreIron'] },
   { ...X.crushedIron, name: '粉碎的铁矿石', en: 'Crushed Iron Ore' },
   { ...X.oreBox, name: '矿盒', en: 'Ore Box' },
+  { ...X.paste, name: '浆糊', en: 'Paste' },
+  { ...X.slowBox, name: '慢盒', en: 'Slow Box' },
+  { ...X.shadowedBox, name: '被挡住的盒', en: 'Shadowed Box' },
+  { ...X.drawnBox, name: '抽到的盒', en: 'Drawn Box' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
 const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 17, read: 'gregtech' }]
@@ -131,6 +140,11 @@ const RECIPES = [
   // 这一格不认深层铁矿石（放它进去机器开的是它自己的另一条配方）：拿游戏核对出来、写在这一格上的 not
   { h: ASSEMBLER, in: [{ ...slot(X.gtIronOre, 1), not: [[X.deepIronOre.id, X.deepIronOre.meta]] }], out: [slot(X.crushedIron, 2)], eut: 2, ticks: 400 },
   { h: ASSEMBLER, in: [slot(X.gtIronOre, 1)], out: [slot(X.oreBox, 1)], eut: 16, ticks: 100 },
+  // 拿游戏核对出来、写在配方上的：放进它自己列的材料，机器跑的是登记了两遍的另一遍（runsAt）、
+  // 开的是产物不一样的另一条（starts）、在对得上的几条里随机抽（among）
+  { h: ASSEMBLER, in: [slot(X.paste, 1)], out: [slot(X.slowBox, 1)], eut: 4, ticks: 16, runsAt: [2, 400] },
+  { h: ASSEMBLER, in: [slot(X.paste, 2)], out: [slot(X.shadowedBox, 1)], eut: 16, ticks: 100, starts: 17 },
+  { h: ASSEMBLER, in: [slot(X.paste, 3)], out: [slot(X.drawnBox, 1)], eut: 16, ticks: 100, among: 4 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
@@ -147,6 +161,9 @@ const DYE_RECIPE = 13
 const PRISMARINE_RECIPE = 14
 const CRUSH_ORE_RECIPE = 15
 const ORE_BOX_RECIPE = 16
+const SLOW_RECIPE = 17
+const SHADOWED_RECIPE = 18
+const DRAWN_RECIPE = 19
 const at = (p: { id: string; meta: number }): string => `${p.id}/${p.meta}`
 // 游戏的统一表（放进去的 → 被当成的），照 2026-12-12 测试服里 GregTech 答的样子：贴片件被当成普通件，真电路被当成占位电路板，
 // 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的，精炼铁板被当成钢板（两样没有共同的矿辞名）。
@@ -198,7 +215,8 @@ function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta
     return (game.callsOf('task.start').at(-1)!.task as { inputs: unknown[] }).inputs
   }
   const recipeLine = async (target: { id: string; meta: number }, ref: number) => (await run('find_recipes', target)).content.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`#${ref}:`))
-  return { packdata, run, fed, recipeLine }
+  const lastTask = () => game.callsOf('task.start').at(-1)!.task as Record<string, unknown>
+  return { packdata, run, fed, recipeLine, lastTask }
 }
 
 describe('机器配方里的材料件：GregTech 统一的才可以互换', () => {
@@ -406,9 +424,50 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.equal(serves(slotOf(X.steelPlate), X.refinedIronPlate, items), true)
   })
 
+  it('查用途不算把它排除在外的配方：深层铁矿石只算收它的那一条，别的 mod 的铁矿石两条都算', async (t) => {
+    const s = setup(t, [], UNIFIED)
+    assert.deepEqual(s.packdata.recipes!.rulesOut(X.deepIronOre.id, X.deepIronOre.meta), [CRUSH_ORE_RECIPE])
+    const deep = await s.run('find_uses', { ...X.deepIronOre, way: ASSEMBLER })
+    assert.match(deep.content, /#16: /)
+    assert.doesNotMatch(deep.content, /#15: /)
+    const other = await s.run('find_uses', { ...X.otherIronOre, way: ASSEMBLER })
+    assert.match(other.content, /#15: /)
+    assert.match(other.content, /#16: /)
+  })
+
   it('unified.json 读不了时当它没有，照前缀估，不报错', async (t) => {
     const s = setup(t, [], 'not json')
     assert.equal(s.packdata.items?.knowsUnified, false)
     assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
+  })
+})
+
+describe('放进配方自己列的材料，机器做的不是它列的这样（游戏里问出来、写在配方上的）', () => {
+  it('配方页里登记了两遍、机器跑的是另一遍：行尾写出机器实际的耗电和时长，等多久也照它算', async (t) => {
+    const s = setup(t, [{ ...X.paste, count: 8 }])
+    const line = (await s.recipeLine(X.slowBox, SLOW_RECIPE))!
+    assert.match(line, /ULV \(4 EU\/t\), 0\.8 s \[the machine runs these inputs at 2 EU\/t for 20 s, not as listed: its recipe map holds this recipe twice\]$/)
+    assert.deepEqual(asRun(s.packdata.recipes!.get(SLOW_RECIPE)!), { eut: 2, ticks: 400 })
+    assert.deepEqual(asRun(s.packdata.recipes!.get(SHADOWED_RECIPE)!), { eut: 16, ticks: 100 })
+    await s.run('process_items', { machine: MACHINE, recipe: SLOW_RECIPE, leave: true })
+    assert.deepEqual(s.lastTask().recipe, { ref: SLOW_RECIPE, rounds: 1, ticks: 400 })
+  })
+
+  it('机器开的是产物不一样的另一条：行尾写出是哪一条、出什么；照这条配方去做时结果里也写', async (t) => {
+    const s = setup(t, [{ ...X.paste, count: 8 }])
+    const line = (await s.recipeLine(X.shadowedBox, SHADOWED_RECIPE))!
+    assert.match(line, / \[given just these inputs the machine starts #17 instead: → 1× 慢盒\]$/)
+    assert.match((await s.run('process_items', { machine: MACHINE, recipe: SHADOWED_RECIPE })).content, /\[given just these inputs the machine starts #17 instead: → 1× 慢盒\]/)
+    assert.doesNotMatch((await s.run('process_items', { machine: MACHINE, recipe: ORE_BOX_RECIPE })).content, /given just these inputs/)
+  })
+
+  it('机器在对得上的几条里随机抽一条（采矿模块）：行尾写明对得上几条', async (t) => {
+    const s = setup(t)
+    assert.match((await s.recipeLine(X.drawnBox, DRAWN_RECIPE))!, / \[these inputs fit 4 recipes of this machine, and it draws one of them at random\]$/)
+  })
+
+  it('没有这几项的配方，行尾什么都不加', async (t) => {
+    const s = setup(t)
+    assert.doesNotMatch((await s.recipeLine(X.oreBox, ORE_BOX_RECIPE))!, /the machine|these inputs/)
   })
 })
