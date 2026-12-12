@@ -144,6 +144,8 @@ public final class BridgeApi {
                 J.str(p, "machine", null));
         });
         bridge.register("recipe.overclock", p -> alu.aiplayer.act.MachineOverclock.calculate(world(p), p));
+        bridge.register("recipe.gtMatch", alu.aiplayer.craft.GtRecipeLookup::match);
+        bridge.register("item.gtUnified", alu.aiplayer.craft.GtRecipeLookup::unified);
         bridge.register("world.machines", p -> {
             int[] c = centre(p);
             return WorldQueries.machines(
