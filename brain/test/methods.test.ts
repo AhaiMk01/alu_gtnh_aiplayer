@@ -203,6 +203,32 @@ describe('基地的做法', () => {
     )
   })
 
+  it('游戏的事实重新导出过，同一个物品的键、同一格的写法变了（矿辞名下多了一种机器不收的）：记的那条照样认得回来；再给它记一条，换掉旧键下的那条', async (t) => {
+    const s = setup(t)
+    // 记的时候：钢杆是 stickSteel 名下唯一的一种（键按矿辞名），压模机那条配方的钢锭一格也按 ingotSteel 写
+    await s.run('work', 'set_base_method', { ...P.steelRod, recipe: R.rodExtrude, by: 'owner' })
+    assert.deepEqual(s.methods.list().map((m) => m.key), ['thing:ore:stickSteel'])
+    assert.deepEqual((s.methods.list()[0] as { recipe: { in: [string, number][] } }).recipe.in.map(([mark]) => mark).filter((mark) => mark.startsWith('ore:')), ['ore:ingotSteel'])
+    // 后来：两个矿辞名下各多了一种没被 GregTech 当成它的，点名的格子不再按矿辞名算
+    for (const item of [{ id: 'tic:rod', meta: 0, name: '匠魂钢杆', ores: ['stickSteel'] }, { id: 'tic:ingot', meta: 0, name: '匠魂钢锭', ores: ['ingotSteel'] }]) fs.appendFileSync(path.join(s.dir, 'items.jsonl'), `${JSON.stringify(item)}\n`)
+    const again = setup(t, { dir: s.dir })
+    const line = `The base's methods have a recipe for this thing: #${R.rodExtrude} (压模机) — your owner, ${DAY}.`
+    assert.equal((await again.run('work', 'find_recipes', { ...P.steelRod })).lines[1], line)
+    const env = { book: again.packdata.recipes, items: again.packdata.items }
+    const listed = methodsList(again.methods, env) as { entries: { key: string; recipeNow?: number | null; stale?: boolean }[] }
+    assert.deepEqual(listed.entries.map((m) => [m.key, m.recipeNow, m.stale]), [['thing:ore:stickSteel', R.rodExtrude, false]])
+    // total_materials 照它走
+    assert.match((await again.run('work', 'total_materials', { ...P.steelRod, count: 2 })).text, /base method for it \(owner\)/)
+    // 匠魂钢杆不是它：记在钢杆名下的管不到
+    assert.equal((await again.run('work', 'find_recipes', { id: 'tic:rod', meta: 0 })).lines.some((l) => l.includes("base's methods have a recipe")), false)
+    // 再记一次（现在的键是 id/meta）：旧键下的那条换掉，不留两条
+    const changed = await again.run('work', 'set_base_method', { ...P.steelRod, recipe: R.rodHand, by: 'self', why: '不用电' })
+    assert.equal(changed.ok, true)
+    assert.match(changed.lines[0]!, /^Changed in the base's methods: /)
+    assert.match(changed.lines[1]!, /^It replaces: 钢杆 ← #39 压模机: .* \[key thing:ore:stickSteel\]$/)
+    assert.deepEqual(again.methods.list().map((m) => m.key), [`thing:${P.steelRod.id}/${P.steelRod.meta}`])
+  })
+
   it('“板怎么做”的记录管不到双层板、小撮粉这些自己另算一种的零件；“导线”写成 wireGt 管得到各种粗细的；限定了材料的在先，其次是前缀写得更细的', () => {
     const part = (prefix: string, material?: string): Method => ({ kind: 'part', key: material ? `part:${prefix}:${material}` : `part:${prefix}`, prefix, way: '卷板机', by: 'owner', at: NOW, why: '', ...(material ? { material } : {}) })
     const hit = (methods: Method[], ore: string) => {

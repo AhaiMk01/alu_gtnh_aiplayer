@@ -2,6 +2,9 @@
 //   - base_methods：看；set_base_method：记一条、改一条、删一条。两条线都有（主人在聊天里教的，对话线可以直接记）。
 //   - 一条记录写得对不对在这里查：做法的名字认不认得、配方做不做得出那样东西；面板的写接口用的也是这一个（buildMethod）。
 //   - 一条配方记成认得回来的特征（recipeMark），用的时候对回现在的编号（resolveMark）。
+//   - 记下来的键和特征是照当时的配方册、统一表写的；这两样一变，同一个物品、同一条配方的写法就可能变
+//     （点名的格子换成了矿辞名的；一个矿辞名下多了一种机器不收的，键就从矿辞名变回 id/meta）。所以认的时候不拿字面硬对：
+//     一样东西的记录按它算数的那几种物品找（thingMethodsFor），一条配方按每一格收不收记下来的那样东西对（resolveMark）。
 //   - 一样东西归哪条“一类零件”的记录（partMethodFor）、算不算“当现成的”（readyMethodFor）；两条配方算不算“用的料一样”（sameIngredients）。
 //   - 它本来会看的地方带上相关的那一条：查做法（methodNoteForThing）、看机器（methodNoteForMachine）。
 // 工具只陈述记录里写了什么，不替它判断这条记录好不好。
@@ -96,6 +99,41 @@ export function recipeMark(recipe: Recipe, items: ItemTable | undefined): Recipe
 
 const markKey = (m: RecipeMark): string => JSON.stringify([m.way, m.in, m.out, m.fin, m.fout])
 
+/** 特征里写的一样东西（slotMark 的写法）说的是哪些物品；电路号、流体没有。 */
+function itemsOfMark(mark: string, items: ItemTable | undefined): { id: string; meta: number }[] {
+  if (mark.startsWith('ore:')) return (items?.withOre(mark.slice(4)) ?? []).filter((o) => o.meta !== ANY_META)
+  const cut = (k: string): { id: string; meta: number } => ({ id: k.slice(0, k.lastIndexOf('/')), meta: k.endsWith('/*') ? ANY_META : Number(k.slice(k.lastIndexOf('/') + 1)) })
+  if (mark.startsWith('any:')) return mark.slice(4).split(',').map(cut)
+  return mark.startsWith('circuit:') || mark.startsWith('fluid:') ? [] : [cut(mark)]
+}
+
+/** 记下来的一格和现在这条配方的一格是不是同一格：写法一样，或者这一格收记下来的那样东西（写法随配方册和统一表变，收什么不变）。 */
+function markFits(mark: string, slot: RecipeSlot, items: ItemTable | undefined, exact: boolean): boolean {
+  if (slotMark(slot, items) === mark) return true
+  if (exact || mark.startsWith('circuit:') || circuitOf(slot) !== undefined) return false
+  return itemsOfMark(mark, items).some((m) => (m.meta === ANY_META ? slot.kind === 'item' && slot.id === m.id : serves(slot, m, items)))
+}
+
+/** 这条配方是不是记下来的那一条：同一种做法，产物、流体一样，原料一格对一格（数量一样，markFits）。 */
+function fitsMark(mark: RecipeMark, recipe: Recipe, items: ItemTable | undefined): boolean {
+  if (recipe.handler.key !== mark.way) return false
+  const now = recipeMark(recipe, items)
+  if (JSON.stringify([now.out, now.fin, now.fout]) !== JSON.stringify([mark.out, mark.fin, mark.fout])) return false
+  const free = mergedSlots(recipe.in)
+  if (free.length !== mark.in.length) return false
+  const left: [string, number][] = []
+  // 写法一样的先对上，剩下的再按“收不收”对
+  for (const [exact, marks] of [[true, mark.in], [false, left]] as const) {
+    for (const m of marks) {
+      const at = free.findIndex((s) => s.n === m[1] && markFits(m[0], s, items, exact))
+      if (at !== -1) free.splice(at, 1)
+      else if (exact) left.push(m)
+      else return false
+    }
+  }
+  return true
+}
+
 /** 特征里写着它出什么：做得出这些产物的配方就是候选。 */
 function candidatesOf(mark: RecipeMark, book: RecipeBook): number[] {
   const refs = new Set<number>()
@@ -109,20 +147,40 @@ function candidatesOf(mark: RecipeMark, book: RecipeBook): number[] {
 
 /**
  * 记下来的那条配方现在是哪一条：先看原来的编号还是不是它；不是了（配方册重新导出过），在做得出同样产物的配方里
- * 找特征一样的。找不到是 undefined：这条记录失效了。
+ * 找特征一样的。字面一样的没有，再照同样的先后找每一格都收记下来的那样东西的（fitsMark：配方册、统一表变过，
+ * 同一格的写法变了）。找不到是 undefined：这条记录失效了。
  */
 export function resolveMark(mark: RecipeMark, book: RecipeBook | undefined, items: ItemTable | undefined, candidates: () => readonly number[] = () => (book ? candidatesOf(mark, book) : [])): Recipe | undefined {
   if (!book) return undefined
   const wanted = markKey(mark)
-  const same = (recipe: Recipe | undefined): recipe is Recipe => recipe !== undefined && markKey(recipeMark(recipe, items)) === wanted
   const direct = book.get(mark.ref)
-  if (same(direct)) return direct
-  for (const ref of candidates()) {
-    if (book.handlerOfRecipe(ref)?.key !== mark.way) continue
-    const recipe = book.get(ref)
-    if (same(recipe)) return recipe
+  let read: Recipe[] | undefined
+  const others = (): Recipe[] => (read ??= candidates().filter((ref) => ref !== mark.ref && book.handlerOfRecipe(ref)?.key === mark.way).flatMap((ref) => book.get(ref) ?? []))
+  for (const same of [(recipe: Recipe): boolean => markKey(recipeMark(recipe, items)) === wanted, (recipe: Recipe): boolean => fitsMark(mark, recipe, items)]) {
+    if (direct && same(direct)) return direct
+    const found = others().find(same)
+    if (found) return found
   }
   return undefined
+}
+
+/**
+ * 基地的做法里给这样东西记的配方，先用的在前：键正好是它的；再是记在它算数的某一种物品名下的、记在它点名的那个物品的
+ * 某个矿辞名下的（键是照写下来那时候的配方册和统一表算的，同一个物品现在的键可能不一样）。后两种只算记的那条配方
+ * 真出这样东西的某一种的：记在“任意 LV 电路板”名下的，管不到登记在同一个矿辞名下的微型处理器。
+ */
+export function thingMethodsFor(methods: Pick<MethodAccess, 'thingFor'>, thing: { key: string; members: readonly { id: string; meta: number }[] }, items: ItemTable | undefined): ThingMethod[] {
+  const found = new Set<ThingMethod>()
+  const own = methods.thingFor(thing.key)
+  if (own) found.add(own)
+  if (thing.key.startsWith('fluid:')) return [...found]
+  const makes = (m: ThingMethod | undefined): m is ThingMethod => m !== undefined && m.recipe.out.some(([k]) => thing.members.some((x) => `${x.id}/${x.meta}` === k))
+  const first = thing.members[0]
+  for (const key of [...thing.members.map((x) => `${x.id}/${x.meta}`), ...(first ? (items?.get(first.id, first.meta)?.ores ?? []).map((ore) => `ore:${ore}`) : [])]) {
+    const other = methods.thingFor(key)
+    if (makes(other)) found.add(other)
+  }
+  return [...found]
 }
 
 // ── 一样东西归哪条“一类零件”的记录 ──
@@ -413,13 +471,26 @@ export function buildMethod(input: MethodInput, env: MethodEnv): { entry: Method
   return { entry: { ...common, kind: 'thing', key: thingKey(thing), thing, name: nm.name(id, meta), recipe: recipeMark(recipe, env.items) } }
 }
 
+/**
+ * 记下一条，返回它换掉的旧记录：同一个键的；给一样具体的物品记配方时，还有照以前的配方册记在别的键下、说的是同一样东西的
+ * （thingMethodsFor 找得到的），免得同一样东西留着两条。
+ */
+export function recordMethod(methods: MethodAccess, entry: Method, items: ItemTable | undefined): Method[] {
+  const same = methods.get(entry.key)
+  const made = entry.kind === 'thing' && !entry.thing.startsWith('fluid:') ? itemsOfMark(entry.thing, items).filter((x) => entry.recipe.out.some(([k]) => k === `${x.id}/${x.meta}`)) : []
+  const others = made.length > 0 ? thingMethodsFor(methods, { key: (entry as ThingMethod).thing, members: made }, items).filter((m) => m.key !== entry.key) : []
+  methods.set(entry)
+  for (const m of others) methods.remove(m.key)
+  return [...(same ? [same] : []), ...others]
+}
+
 // ── 带在别处的那一条 ──
 
 /** 查一样东西的做法时：基地的做法里有没有定过它（这一样，或者它这一类零件）。 */
 export function methodNoteForThing(methods: MethodAccess | undefined, env: { book?: RecipeBook | undefined; items?: ItemTable | undefined }, thing: { key: string; members: readonly { id: string; meta: number }[] }): string | undefined {
   if (!methods) return undefined
   const lines: string[] = []
-  const own = methods.thingFor(thing.key)
+  const own = thingMethodsFor(methods, thing, env.items)[0]
   if (own) {
     const now = resolveMark(own.recipe, env.book, env.items)
     lines.push(
@@ -530,12 +601,12 @@ export const setBaseMethod: Tool = {
     }
     const built = buildMethod(i, { ...env, fluids: ctx.packdata?.fluids, now: ctx.now(), ...(machineName ? { machineName } : {}) })
     if ('error' in built) return fail(built.error)
-    const before = methods.get(built.entry.key)
+    let before: Method[]
     try {
-      methods.set(built.entry)
+      before = recordMethod(methods, built.entry, env.items)
     } catch (e) {
       return fail(errorText(e))
     }
-    return `${before ? 'Changed in' : 'Recorded in'} the base's methods: ${methodLine(built.entry, env)}${before ? `\nIt replaces: ${methodLine(before, env)}` : ''}`
+    return `${before.length > 0 ? 'Changed in' : 'Recorded in'} the base's methods: ${methodLine(built.entry, env)}${before.map((m) => `\nIt replaces: ${methodLine(m, env)}`).join('')}`
   },
 }

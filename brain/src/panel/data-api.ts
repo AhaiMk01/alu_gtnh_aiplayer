@@ -12,7 +12,7 @@ import type { BridgeApi } from '../bridge/api.ts'
 import type { TaskInfo } from '../bridge/protocol.ts'
 import type { DesignWorkspace } from '../design/index.ts'
 import type { FluidTable, GuideBook, GuideEntry, ItemTable, ItemTooltip, RecipeBook, TooltipTable } from '../packdata/index.ts'
-import { buildMethod, methodLine, methodState } from '../tools/methods.ts'
+import { buildMethod, methodLine, methodState, recordMethod } from '../tools/methods.ts'
 import type { MethodAccess, MethodInput } from '../tools/methods.ts'
 import { blueprintData } from '../tools/blueprint.ts'
 import { dataWithLocalNames } from '../tools/format.ts'
@@ -393,13 +393,13 @@ export function methodsPut(methods: MethodAccess | undefined, body: Record<strin
   if (!methods) return reject(503, 'unavailable', '这个大脑上没有“基地的做法”这份存储')
   const built = buildMethod({ ...(body as MethodInput), by: body.by === 'self' ? 'self' : 'owner' }, { ...env, now })
   if ('error' in built) return reject(400, 'bad_request', built.error)
-  const replaced = methods.get(built.entry.key)
+  let replaced: ReturnType<typeof recordMethod>
   try {
-    methods.set(built.entry)
+    replaced = recordMethod(methods, built.entry, env.items)
   } catch (e) {
     return reject(400, 'bad_request', errorText(e))
   }
-  return { entry: { ...built.entry, ...methodState(built.entry, env), line: methodLine(built.entry, env) }, replaced: replaced !== undefined }
+  return { entry: { ...built.entry, ...methodState(built.entry, env), line: methodLine(built.entry, env) }, replaced: replaced.length > 0 }
 }
 
 /** DELETE /api/methods { key }：删一条。 */
