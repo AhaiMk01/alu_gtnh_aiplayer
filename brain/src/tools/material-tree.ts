@@ -3,8 +3,8 @@
 // 路线怎么选不归这里管：每样东西用哪条配方（或者不做、要现成的），由调用的人给的选择函数说了算（Choose）。
 // 选择函数可以是“只用点了名的那几条”、可以是查一张记好的表、也可以是照一份优先的做法挑——这里都一样走。
 // 这里只定和“选哪条”无关的事：
-//   - 什么算同一样东西：登记在材料件矿辞名下的物品（钢锭、钢板……）按矿辞名算一样，哪个 mod 的都行；
-//     配方里写“任何 xxx”的一格按那个矿辞名；别的按 id/meta；流体按注册名。见 TreeThing.key。
+//   - 什么算同一样东西：配方里写“任何 xxx”的一格按那个矿辞名；机器配方点名一个物品的格子，收的正好是一个矿辞名下的
+//     全部时也按那个矿辞名（只有一家出的钢板、点名“任意 LV 电路板”的格子），不然按 id/meta；流体按注册名。见 TreeThing.key。
 //     两格写法不同、定下来却是同一条配方的同一样产物时（“铜箔”和“铜箔或退火铜箔”），并成一样，数量加在一起。
 //   - 环：选定的配方要用到树上在它上面的东西（锭磨成粉、粉再炼回锭），这条配方不往下走，这样东西当原料，记下是哪条配方绕回去的。
 //   - 不消耗的（模具、手工工具、配方里数量是 0 的）：整棵树只要一个。做不做它也问选择函数（asked.kept）。
@@ -15,7 +15,8 @@
 import { ANY_META } from '../packdata/index.ts'
 import type { Recipe, RecipeBook, RecipeFluid, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable } from '../packdata/items.ts'
-import { circuitOf, isTool, mergedSlots, slotTakes, unifiedOre } from './recipe-book.ts'
+import { slotTakes, standIns } from '../packdata/takes.ts'
+import { circuitOf, isTool, mergedSlots } from './recipe-book.ts'
 
 /** 一样东西最多看这么多种物品（一个矿辞名下登记的）、这么多条配方。 */
 const MEMBERS_MAX = 80
@@ -26,8 +27,10 @@ export const TREE_MAX_THINGS = 4000
 
 export interface TreeThing<N = unknown> {
   /**
-   * 这样东西是谁，在一本配方册里是稳定的（可以拿来当表的键）：
-   * ore:<矿辞名>（材料件，或者“任何 xxx”）、<id>/<meta>、<id>/*（任何 meta）、any:<id/meta,…>（列出来的任一种）、fluid:<注册名>。
+   * 这样东西是谁（走一棵树时拿来当表的键）：
+   * ore:<矿辞名>（“任何 xxx”，或者收的正好是这个名下全部的点名格子）、<id>/<meta>、<id>/*（任何 meta）、any:<id/meta,…>（列出来的任一种）、fluid:<注册名>。
+   * 同一个物品的键会随配方册和统一表变（点名的格子换成了矿辞名的、名下多了一种不收的）：存下来以后还要认的，
+   * 认的时候看 members，不拿键硬对（tools/methods.ts 的 thingMethodsFor、resolveMark）。
    */
   key: string
   /** 物品：配方里要它的那一格（叫名字用；点名要过的话是点名的那一格）。 */
@@ -113,12 +116,12 @@ export interface TreeResult<N = unknown> {
 }
 
 /**
- * 配方里的一格是“哪样东西”（TreeThing.key）：登记在材料件矿辞名下的物品按矿辞名算一样（哪个 mod 的都行），
- * “任何 xxx”按矿辞名，别的按 id/meta。
+ * 配方里的一格是“哪样东西”（TreeThing.key）：两格收的东西一样才是同一样。写着矿辞名的格子按矿辞名；点名一个物品的格子，
+ * 它收的正好是某个矿辞名下的全部时也按那个矿辞名（ItemTable.sameAsOre），不然按 id/meta（它另收的几样记在 members 里）。
  */
 export function thingKeyOfSlot(slot: RecipeSlot, items: ItemTable | undefined): string {
   if (slot.kind === 'item') {
-    const ore = slot.meta === ANY_META ? undefined : unifiedOre(items, slot.id, slot.meta)
+    const ore = slot.meta === ANY_META || slot.not ? undefined : items?.sameAsOre(slot.id, slot.meta)
     if (ore !== undefined) return `ore:${ore}`
     return slot.meta === ANY_META ? `${slot.id}/*` : `${slot.id}/${slot.meta}`
   }
@@ -130,15 +133,31 @@ export const thingKeyOfFluid = (fluid: string): string => `fluid:${fluid}`
 /** 把成品拆回材料的那几页（电弧炉回收、研磨机回收……）。 */
 export const isRecycling = (way: RecipeHandler | undefined): boolean => /recycling/i.test(way?.key ?? '')
 
+/**
+ * 一格要的这样东西，算数的是哪几种物品（TreeThing.members；查库存、找做它的配方都照这个）：点名的那个在最前，
+ * 再是这一格还收的（packdata/takes.ts）；按矿辞名算的，是配方里列出来的加上物品表里登记在那个名下的。
+ */
+export function membersOfSlot(slot: RecipeSlot, items: ItemTable | undefined, key: string = thingKeyOfSlot(slot, items)): { id: string; meta: number }[] {
+  const out = new Map<string, { id: string; meta: number }>()
+  const add = (id: string, meta: number): void => {
+    if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
+  }
+  const ore = slot.kind === 'ore' ? slot.ore : key.startsWith('ore:') ? key.slice(4) : undefined
+  if (ore !== undefined) {
+    for (const [id, meta] of slot.kind === 'item' ? [[slot.id, slot.meta] as const] : slot.any) add(id, meta)
+    for (const item of items?.withOre(ore) ?? []) add(item.id, item.meta)
+  } else if (slot.kind === 'item') {
+    out.set('', { id: slot.id, meta: slot.meta === ANY_META ? 0 : slot.meta })
+    for (const o of standIns(items, slot)) add(o.id, o.meta)
+  } else {
+    return slot.any.slice(0, MEMBERS_MAX).map(([id, meta]) => ({ id, meta: meta === ANY_META ? 0 : meta }))
+  }
+  return [...out.values()].slice(0, MEMBERS_MAX)
+}
+
 /** 这条配方出的这样东西，合不合那一格原料的要求。 */
 export function serves(slot: RecipeSlot, out: { id: string; meta: number }, items: ItemTable | undefined): boolean {
-  if (slot.kind === 'item') {
-    if (slot.id === out.id && (slot.meta === ANY_META || slot.meta === out.meta)) return true
-    // 这一格还收的别的物品也合（EnderIO 的玄钢锭和 GregTech 的玄钢锭；点名“任意 LV 电路板”的格子和每一种 LV 电路）
-    return slotTakes(items, slot, out)
-  }
-  if (slot.any.some(([id, meta]) => id === out.id && (meta === ANY_META || meta === out.meta))) return true
-  return slot.kind === 'ore' && items?.get(out.id, out.meta)?.ores?.includes(slot.ore) === true
+  return slotTakes(items, slot, out)
 }
 
 export class MaterialTree<N = unknown> {
@@ -171,19 +190,19 @@ export class MaterialTree<N = unknown> {
     const key = this.keyOfSlot(slot)
     let thing = this.things.get(key)
     if (!thing) {
-      const members =
-        slot.kind === 'item'
-          ? key.startsWith('ore:')
-            ? this.membersOf(key.slice(4), [[slot.id, slot.meta]])
-            : [{ id: slot.id, meta: slot.meta === ANY_META ? 0 : slot.meta }]
-          : slot.kind === 'ore'
-            ? this.membersOf(slot.ore, slot.any)
-            : slot.any.slice(0, MEMBERS_MAX).map(([id, meta]) => ({ id, meta: meta === ANY_META ? 0 : meta }))
-      thing = { key, slot, members, level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
+      thing = { key, slot, members: membersOfSlot(slot, this.items, key), level: 0, inputs: [], needed: 0, fromStock: 0, rounds: 0, keptOnly: false }
       this.things.set(key, thing)
     } else if (thing.slot && thing.slot.kind !== 'item' && slot.kind === 'item') {
       // 同一样东西先被“任何 xxx”要过、现在被点名要：叫名字用点了名的那一种
       thing.slot = slot
+    } else if (thing.slot?.kind === 'item' && slot.kind === 'item' && slot.not) {
+      // 两条配方点名同一个物品，这一条另写着不认的：这样东西只算两条都收的
+      const had = thing.slot.not ?? []
+      const more = slot.not.filter(([id, meta]) => !had.some((n) => n[0] === id && n[1] === meta))
+      if (more.length > 0) {
+        thing.slot = { ...thing.slot, not: [...had, ...more] }
+        thing.members = thing.members.filter((m, at) => at === 0 || !more.some(([id, meta]) => id === m.id && meta === m.meta))
+      }
     }
     return thing
   }
@@ -196,14 +215,6 @@ export class MaterialTree<N = unknown> {
       this.things.set(key, thing)
     }
     return thing
-  }
-
-  /** 一个矿辞名下的物品：配方里列出来的，加上物品表里登记的。 */
-  private membersOf(ore: string, listed: readonly [string, number][]): { id: string; meta: number }[] {
-    const out = new Map<string, { id: string; meta: number }>()
-    for (const [id, meta] of listed) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
-    for (const item of this.items?.withOre(ore) ?? []) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
-    return [...out.values()].slice(0, MEMBERS_MAX)
   }
 
   /** 并到别的东西上的，算那一样。 */

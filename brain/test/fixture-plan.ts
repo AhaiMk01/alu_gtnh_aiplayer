@@ -233,10 +233,14 @@ export const RECIPES: Record<string, unknown>[] = [
   { h: SHAPED, in: [ore('circuitBasic', [P.circuit(0), P.circuit(1), P.circuit(2)], 0), item(P.steelIngot, 1, 1)], out: [item(P.board, 1)] },
 ]
 
+/** 游戏的统一表：这个基地的机器配方点名的是 EnderIO 的玄钢锭，GregTech 的那个被当成它。 */
+export const UNIFIED = { [`${P.darkIngotGt.id}/${P.darkIngotGt.meta}`]: `${P.darkIngot.id}/${P.darkIngot.meta}` }
+
 export function writePlanFixture(dir: string): void {
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'items.jsonl'), `${ITEMS.map((i) => JSON.stringify(i)).join('\n')}\n`)
   fs.writeFileSync(path.join(dir, 'handlers.json'), JSON.stringify(HANDLERS))
+  fs.writeFileSync(path.join(dir, 'unified.json'), JSON.stringify(UNIFIED))
   fs.writeFileSync(path.join(dir, 'recipes.jsonl'), `${RECIPES.map((r) => JSON.stringify(r)).join('\n')}\n`)
 }
 

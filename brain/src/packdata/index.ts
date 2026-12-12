@@ -145,18 +145,19 @@ function loadQuests(dir: string, meta: Record<string, unknown>, log: (message: s
 
 /**
  * unified.json：GregTech 把哪个物品当成哪个（从跑着的服务器问来的，docs/PACKDATA.md）。返回接在物品表那一行后面的话。
- * 没有这个文件时什么都不说：机器配方里点名的物品能不能用同矿辞名的别的顶替，那时按矿辞名的前缀估。
+ * 没有它、读不了它时不猜：机器配方里点名的物品只当那一格收它自己（packdata/takes.ts）。
  */
 function loadUnified(dir: string, table: ItemTable): string {
+  const without = '机器配方里点名一个物品的格子只当它收这一个，别的 id 的同一种东西不拿来顶（tools/export-gt-facts.ts 问跑着的服务器写这张表）。'
   try {
     const content = readText(path.join(dir, 'unified.json'))
-    if (content === undefined) return ''
+    if (content === undefined) return `没有 GregTech 的统一表（unified.json）：${without}`
     const raw: unknown = JSON.parse(content)
     if (!isRecord(raw)) throw new Error('不是一个对象')
     table.setUnified(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'))
     return `GregTech 的统一表（unified.json）：${table.unifiedCount} 个物品在机器配方里被当成另一个。`
   } catch (e) {
-    return `GregTech 的统一表（unified.json）读不了（${errorText(e)}）：哪些物品在机器配方里可以互相顶替改按矿辞名的前缀估。`
+    return `GregTech 的统一表（unified.json）读不了（${errorText(e)}）：${without}`
   }
 }
 

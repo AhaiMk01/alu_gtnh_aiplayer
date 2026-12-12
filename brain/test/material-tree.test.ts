@@ -15,7 +15,7 @@ import { useLocalNames } from '../src/tools/format.ts'
 import { MaterialTree, isRecycling } from '../src/tools/material-tree.ts'
 import type { Choose, TreeResult, TreeThing } from '../src/tools/material-tree.ts'
 import { namer, slotName } from '../src/tools/recipe-book.ts'
-import { HANDLERS, ITEMS, P, R, RECIPES } from './fixture-plan.ts'
+import { HANDLERS, ITEMS, P, R, RECIPES, UNIFIED } from './fixture-plan.ts'
 import { tmpDir } from './helpers.ts'
 
 const SHAPED = 'codechicken.nei.recipe.ShapedRecipeHandler'
@@ -76,6 +76,7 @@ function setup(t: { after(fn: () => void): void }) {
   fs.writeFileSync(path.join(tmp.dir, 'items.jsonl'), lines([...ITEMS, ...MORE_ITEMS]))
   fs.writeFileSync(path.join(tmp.dir, 'handlers.json'), JSON.stringify([...HANDLERS, { key: 'gt.recipe.fluidextractor', name: '流体提取机', mod: 'GregTech', machines: [], read: 'gregtech' }]))
   fs.writeFileSync(path.join(tmp.dir, 'recipes.jsonl'), lines([...RECIPES, ...MORE_RECIPES]))
+  fs.writeFileSync(path.join(tmp.dir, 'unified.json'), JSON.stringify(UNIFIED))
   const packdata = loadPackData(tmp.dir)
   t.after(() => packdata.recipes?.close())
   useLocalNames(packdata.items)

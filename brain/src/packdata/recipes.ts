@@ -68,14 +68,18 @@ export interface Recipe {
   /** 游戏把这条标成了“NEI 里显示用的”（GregTech 的 mFakeRecipe）：机器不是照普通办法逐条对的。不是说它做不出来。 */
   fake?: true
   /**
-   * 游戏里问出来的（tools/verify-gt-substitutes.ts --upgrade-recipes）：把这条配方自己列的材料放进机器，机器开的不是它时——
-   * starts：开的是产物不一样的另一条配方，这是那一条的编号；
-   * runsAt：开的是产物一样、耗电或时长不一样的另一条（配方页里登记了两遍），这是机器实际跑的 [每刻耗电, 时长（刻）]；
-   * among：这台机器不是开第一条对得上的，而是在对得上的全部配方里随机抽一条（太空电梯的采矿模块），这是对得上的条数。
+   * 游戏里问出来的（tools/export-gt-facts.ts）：这条配方自己列的材料，在这台机器里还对得上别的配方——
+   * also：产物不一样的那几条的编号；
+   * alsoAt：产物一样、耗电或时长不一样的（配方页里把这条登记了不止一遍），各是 [每刻耗电, 时长（刻）]；
+   * among：这台机器不是开一条，而是在对得上的全部配方里随机抽一条（太空电梯的采矿模块），这是对得上的条数；
+   * 游戏列对得上的配方有上限，列满了时带 amongOrMore：至少这么多条。
+   * 只记“还对得上哪些”，不记“机器开哪条”：对得上几条时先开哪条是 GregTech 自己的顺序，同一个整合包、同一份存档，
+   * 服务器两次启动问出来的就不一样（研磨机、流体提取机、装罐机里都见过）。
    */
-  starts?: number
-  runsAt?: [eut: number, ticks: number]
+  also?: number[]
+  alsoAt?: [eut: number, ticks: number][]
   among?: number
+  amongOrMore?: boolean
 }
 
 export const ANY_META = 32767
@@ -439,9 +443,18 @@ export class RecipeBook {
     if (typeof r.ticks === 'number') recipe.ticks = r.ticks
     if (typeof r.special === 'number' && r.special !== 0) recipe.special = r.special
     if (r.fake === true) recipe.fake = true
-    if (typeof r.starts === 'number' && Number.isInteger(r.starts) && r.starts >= 0 && r.starts !== ref) recipe.starts = r.starts
-    if (Array.isArray(r.runsAt) && typeof r.runsAt[0] === 'number' && typeof r.runsAt[1] === 'number') recipe.runsAt = [r.runsAt[0], r.runsAt[1]]
-    if (typeof r.among === 'number' && r.among > 1) recipe.among = r.among
+    if (Array.isArray(r.also)) {
+      const also = r.also.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n !== ref)
+      if (also.length > 0) recipe.also = also
+    }
+    if (Array.isArray(r.alsoAt)) {
+      const alsoAt = r.alsoAt.filter((a): a is [number, number] => Array.isArray(a) && typeof a[0] === 'number' && typeof a[1] === 'number').map((a): [number, number] => [a[0], a[1]])
+      if (alsoAt.length > 0) recipe.alsoAt = alsoAt
+    }
+    if (typeof r.among === 'number' && r.among > 1) {
+      recipe.among = r.among
+      if (r.amongOrMore === true) recipe.amongOrMore = true
+    }
     return recipe
   }
 

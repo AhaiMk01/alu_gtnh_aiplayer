@@ -62,7 +62,7 @@ function setup(t: { after(fn: () => void): void }, opts: { inventory?: { id: str
 describe('配方册：读进来', () => {
   it('启动时读一遍建索引：游戏标成“NEI 里显示用”的配方照常进索引、照常读得到（带着这个标记），日志里说有几条；坏行跳过并说明，编号就是行号', (t) => {
     const s = setup(t)
-    assert.ok(s.lines.includes('物品表：52 种物品。'), s.lines.join('\n'))
+    assert.ok(s.lines.includes('物品表：52 种物品。GregTech 的统一表（unified.json）：2 个物品在机器配方里被当成另一个。'), s.lines.join('\n'))
     const loaded = s.lines.find((l) => l.startsWith('配方册：'))!
     assert.match(loaded, /^配方册：30 条配方、11 个配方页，做得出 13 种物品（读了 \d+ 毫秒；其中 2 条游戏标成了“NEI 里显示用的”，照常查得到；1 行认不出来，跳过了）。$/)
     const book = s.packdata.recipes!
@@ -260,15 +260,19 @@ describe('find_recipes：查做法', () => {
     assert.equal(offline.length, 14)
   })
 
-  it('同一种东西有两个 id（玄钢锭）：查哪个都给出做法，说明它们可以互换', async (t) => {
+  it('同一种东西有两个 id（玄钢锭，游戏把 GregTech 的那个当成 EnderIO 的）：查哪个都给出做法，说明给的是做哪一个的', async (t) => {
     const s = setup(t)
+    // 没有配方做 GregTech 的那个 id（高炉出的是 EnderIO 的）：给做 EnderIO 那个的配方，写明
     const gt = (await s.run('find_recipes', { id: 'gregtech:gt.metaitem.01', meta: 11364 })).content.split('\n')
     assert.equal(
       gt[0],
-      '玄钢锭 [gregtech:gt.metaitem.01/11364] can be made 1 way(s), 2 recipe(s) in all. Recipes that make 玄钢锭 [EnderIO:itemAlloy/6] are included: under the ore name ingotDarkSteel it is the same thing (GregTech machines and "any ingotDarkSteel" recipes take either). ' + LISTED,
+      '玄钢锭 [gregtech:gt.metaitem.01/11364] can be made 1 way(s), 2 recipe(s) in all. No recipe makes this id itself; these are the recipes that make 玄钢锭 [EnderIO:itemAlloy/6], which GregTech treats it as (a machine recipe that names 玄钢锭 [EnderIO:itemAlloy/6] takes either). ' + LISTED,
     )
     assert.match(gt[2]!, /^ {3}#6: 1× 玄钢粉 /)
-    // 机器配方里点名的是另一个 id：写明同名矿辞下的都行
+    // 查 EnderIO 的那个：它自己的两条，不用另加说明
+    const enderio = (await s.run('find_recipes', { id: 'EnderIO:itemAlloy', meta: 6 })).content.split('\n')
+    assert.equal(enderio[0], '玄钢锭 [EnderIO:itemAlloy/6] can be made 1 way(s), 2 recipe(s) in all. ' + LISTED)
+    // 机器配方里点名的是 EnderIO 的那个：写明 GregTech 的那个也收
     assert.match((await s.run('find_recipes', { id: 'gregtech:gt.metaitem.01', meta: 17364 })).content, /#8: 1× 玄钢锭 \[EnderIO:itemAlloy\/6\] \(or any ingotDarkSteel\); needs programmed circuit 1 → 1× 玄钢板/)
   })
 

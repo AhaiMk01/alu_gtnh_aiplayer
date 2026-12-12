@@ -1,4 +1,5 @@
-// 机器配方里点名的物品，同一个矿辞名下的别的物品放进去行不行：以 GregTech 自己的“统一”（OrePrefixes 里标了 unifiable 的前缀）为准。
+// 机器配方里点名一个物品的格子，还收哪些别的物品：只照游戏里问来的（统一表 unified.json，和配方册里写在格子、配方上的那几项）。
+// 大脑自己不猜：没有统一表时，点名的格子只当它收点名的那个。
 // 入口是模型用的工具（find_recipes、find_uses、process_items）和 total_materials 靠的“这一格是哪样东西”；
 // 资料是一本自造的小配方册（只有这里用），游戏是按方法名应答的假服务器。
 
@@ -9,13 +10,15 @@ import { describe, it } from 'node:test'
 import { BridgeApi } from '../src/bridge/api.ts'
 import { loadPackData } from '../src/packdata/index.ts'
 import type { RecipeSlot } from '../src/packdata/index.ts'
+import { ItemTable } from '../src/packdata/items.ts'
 import { ManualStore } from '../src/store/manuals.ts'
 import { MemoryStore } from '../src/store/memory.ts'
 import { useLocalNames } from '../src/tools/format.ts'
 import { ALL_TOOLS, runTool } from '../src/tools/index.ts'
 import type { ToolContext, ToolResult } from '../src/tools/index.ts'
-import { serves, thingKeyOfSlot } from '../src/tools/material-tree.ts'
-import { asRun } from '../src/tools/recipe-book.ts'
+import { MaterialTree, serves, thingKeyOfSlot } from '../src/tools/material-tree.ts'
+import { availability, carried, leastEut, longestTicks, namer, processPlan, recipeData } from '../src/tools/recipe-book.ts'
+import type { Surroundings } from '../src/tools/recipe-book.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
 import { tmpDir } from './helpers.ts'
 
@@ -68,6 +71,9 @@ const X = {
   slowBox: { id: 'demo:board', meta: 14 },
   shadowedBox: { id: 'demo:board', meta: 15 },
   drawnBox: { id: 'demo:board', meta: 16 },
+  pressedPlate: { id: 'demo:board', meta: 17 },
+  craftedPlate: { id: 'demo:board', meta: 18 },
+  bothBox: { id: 'demo:board', meta: 19 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
@@ -116,9 +122,19 @@ const ITEMS = [
   { ...X.slowBox, name: '慢盒', en: 'Slow Box' },
   { ...X.shadowedBox, name: '被挡住的盒', en: 'Shadowed Box' },
   { ...X.drawnBox, name: '抽到的盒', en: 'Drawn Box' },
+  { ...X.pressedPlate, name: '压过的板', en: 'Pressed Plate' },
+  { ...X.craftedPlate, name: '手搓的板', en: 'Crafted Plate' },
+  { ...X.bothBox, name: '两样盒', en: 'Both Box' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
-const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 17, read: 'gregtech' }]
+const COMPRESSOR = 'ic2.compressor'
+const SHAPED = 'codechicken.nei.recipe.ShapedRecipeHandler'
+const HANDLERS = [
+  { key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 17, read: 'gregtech' },
+  // 别的 mod 的机器、合成格：点名的格子只认点名的那个
+  { key: COMPRESSOR, name: '压缩机', mod: 'IC2', machines: [{ id: 'IC2:blockMachine', meta: 5 }], read: 'all' },
+  { key: SHAPED, name: '有序合成', mod: 'Minecraft', grid: true, machines: [{ id: 'minecraft:crafting_table', meta: 0 }], read: 'all' },
+]
 const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
 const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
@@ -140,11 +156,17 @@ const RECIPES = [
   // 这一格不认深层铁矿石（放它进去机器开的是它自己的另一条配方）：拿游戏核对出来、写在这一格上的 not
   { h: ASSEMBLER, in: [{ ...slot(X.gtIronOre, 1), not: [[X.deepIronOre.id, X.deepIronOre.meta]] }], out: [slot(X.crushedIron, 2)], eut: 2, ticks: 400 },
   { h: ASSEMBLER, in: [slot(X.gtIronOre, 1)], out: [slot(X.oreBox, 1)], eut: 16, ticks: 100 },
-  // 拿游戏核对出来、写在配方上的：放进它自己列的材料，机器跑的是登记了两遍的另一遍（runsAt）、
-  // 开的是产物不一样的另一条（starts）、在对得上的几条里随机抽（among）
-  { h: ASSEMBLER, in: [slot(X.paste, 1)], out: [slot(X.slowBox, 1)], eut: 4, ticks: 16, runsAt: [2, 400] },
-  { h: ASSEMBLER, in: [slot(X.paste, 2)], out: [slot(X.shadowedBox, 1)], eut: 16, ticks: 100, starts: 17 },
+  // 拿游戏核对出来、写在配方上的：它自己列的材料在这台机器里还对得上别的配方——配方页里把它登记了两遍（alsoAt）、
+  // 产物不一样的另一条（also）；机器在对得上的几条里随机抽（among）
+  { h: ASSEMBLER, in: [slot(X.paste, 1)], out: [slot(X.slowBox, 1)], eut: 4, ticks: 16, alsoAt: [[2, 400]] },
+  { h: ASSEMBLER, in: [slot(X.paste, 2)], out: [slot(X.shadowedBox, 1)], eut: 16, ticks: 100, also: [17] },
   { h: ASSEMBLER, in: [slot(X.paste, 3)], out: [slot(X.drawnBox, 1)], eut: 16, ticks: 100, among: 4 },
+  { h: ASSEMBLER, in: [slot(X.paste, 5)], out: [slot(X.drawnBox, 2)], eut: 16, ticks: 100, among: 24, amongOrMore: true },
+  // 别的 mod 的机器、手工合成点名钢板
+  { h: COMPRESSOR, in: [slot(X.steelPlate, 1)], out: [slot(X.pressedPlate, 1)] },
+  { h: SHAPED, in: [{ ...slot(X.steelPlate, 1), g: 0 }], out: [slot(X.craftedPlate, 1)] },
+  // 两样原料各是点名铁矿石的配方做的（一条写着不认深层铁矿石，一条没写）
+  { h: ASSEMBLER, in: [slot(X.oreBox, 1), slot(X.crushedIron, 1)], out: [slot(X.bothBox, 1)], eut: 16, ticks: 100 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
@@ -164,6 +186,9 @@ const ORE_BOX_RECIPE = 16
 const SLOW_RECIPE = 17
 const SHADOWED_RECIPE = 18
 const DRAWN_RECIPE = 19
+const DRAWN_MANY_RECIPE = 20
+const DEVICE_RECIPE = 21
+const BOTH_BOX_RECIPE = 23
 const at = (p: { id: string; meta: number }): string => `${p.id}/${p.meta}`
 // 游戏的统一表（放进去的 → 被当成的），照 2026-12-12 测试服里 GregTech 答的样子：贴片件被当成普通件，真电路被当成占位电路板，
 // 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的，精炼铁板被当成钢板（两样没有共同的矿辞名）。
@@ -182,15 +207,17 @@ const UNIFIED = {
   [at(X.otherIronOre)]: at(X.gtIronOre),
 }
 
-function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = [], unified?: Record<string, string> | string) {
+/** unified：统一表；null 是没有这个文件，字符串是原样写进文件的内容（读不了的文件）。 */
+function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = [], unified: Record<string, string> | string | null = UNIFIED) {
   const tmp = tmpDir()
   t.after(tmp.cleanup)
   fs.mkdirSync(tmp.dir, { recursive: true })
   fs.writeFileSync(path.join(tmp.dir, 'items.jsonl'), `${ITEMS.map((i) => JSON.stringify(i)).join('\n')}\n`)
   fs.writeFileSync(path.join(tmp.dir, 'handlers.json'), JSON.stringify(HANDLERS))
   fs.writeFileSync(path.join(tmp.dir, 'recipes.jsonl'), `${RECIPES.map((r) => JSON.stringify(r)).join('\n')}\n`)
-  if (unified !== undefined) fs.writeFileSync(path.join(tmp.dir, 'unified.json'), typeof unified === 'string' ? unified : JSON.stringify(unified))
-  const packdata = loadPackData(tmp.dir)
+  if (unified !== null) fs.writeFileSync(path.join(tmp.dir, 'unified.json'), typeof unified === 'string' ? unified : JSON.stringify(unified))
+  const log: string[] = []
+  const packdata = loadPackData(tmp.dir, (line) => log.push(line))
   t.after(() => packdata.recipes?.close())
   useLocalNames(packdata.items)
   t.after(() => useLocalNames(undefined))
@@ -216,34 +243,34 @@ function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta
   }
   const recipeLine = async (target: { id: string; meta: number }, ref: number) => (await run('find_recipes', target)).content.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`#${ref}:`))
   const lastTask = () => game.callsOf('task.start').at(-1)!.task as Record<string, unknown>
-  return { packdata, run, fed, recipeLine, lastTask }
+  return { packdata, log, run, fed, recipeLine, lastTask }
 }
 
-describe('机器配方里的材料件：GregTech 统一的才可以互换', () => {
-  it('配方点名普通电阻，贴片电阻在同一个矿辞名（componentCircuitResistor）下：配方里标出“或任何这个矿辞名”', async (t) => {
-    const s = setup(t)
-    assert.match((await s.recipeLine(X.resistorBoard, RESISTOR_RECIPE))!, /^#0: 2× 电阻 \[gregtech:gt\.metaitem\.01\/32716\] \(or any componentCircuitResistor\) → /)
+describe('机器配方点名一个物品的格子还收哪些别的物品：照游戏的统一表（unified.json）', () => {
+  const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
+
+  it('点名电容的格子收贴片电容：标“或任何 componentCircuitCapacitor”，身上只有贴片电容时放它', async (t) => {
+    const s = setup(t, [{ ...X.smdCapacitor, count: 1 }])
+    assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /^#8: 1× 电容 \[gregtech:gt\.metaitem\.01\/32718\] \(or any componentCircuitCapacitor\)/)
+    assert.deepEqual(await s.fed(CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
   })
 
-  it('查贴片电阻的做法、用途时，把普通电阻那边的也算上，并说明', async (t) => {
-    const s = setup(t)
-    assert.match((await s.run('find_recipes', X.smdResistor)).content, /Recipes that make 电阻 \[gregtech:gt\.metaitem\.01\/32716\] are included: under the ore name componentCircuitResistor it is the same thing/)
-    assert.match((await s.run('find_uses', X.smdResistor)).content, /^贴片电阻 \[gregtech:gt\.metaitem\.03\/32011\] is an ingredient of 1 recipe\(s\), in 1 way\(s\)[^\n]*\n- 组装机: 1 recipe\(s\), e\.g\. makes 电阻板/)
+  it('反过来不行：点名贴片电容的格子不收电容，不标“或任何”，身上只有电容也不放它', async (t) => {
+    const s = setup(t, [{ ...X.capacitor, count: 1 }])
+    const line = (await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!
+    assert.doesNotMatch(line, /or any/)
+    assert.deepEqual(await s.fed(SMD_CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
   })
 
-  it('身上只有贴片电阻时，process_items 放贴片电阻', async (t) => {
+  it('一次要好几个时，拿身上够数的那一种顶（点名电阻要 4 个，身上只有 4 个贴片电阻）', async (t) => {
     const s = setup(t, [{ ...X.smdResistor, count: 4 }])
     assert.deepEqual(await s.fed(RESISTOR_RECIPE, 2), [{ ...X.smdResistor, count: 4 }])
   })
 
-  it('“任意LV电路板”这种占位物品（dreamcraft:CircuitLV，矿辞名 circuitBasic）：配方里标出“或任何这个矿辞名”', async (t) => {
-    const s = setup(t)
+  it('“任意LV电路板”这种占位物品（dreamcraft:CircuitLV）收每一种真电路：标“或任何 circuitBasic”，身上只有真的时放真的', async (t) => {
+    const s = setup(t, [{ ...X.otherLvCircuit, count: 3 }])
     assert.match((await s.recipeLine(X.circuitBoard, CIRCUIT_RECIPE))!, /^#1: 1× 任意LV电路板 \[dreamcraft:CircuitLV\] \(or any circuitBasic\) → /)
-  })
-
-  it('身上只有真的 LV 电路板时，process_items 放真的', async (t) => {
-    const s = setup(t, [{ ...X.lvCircuit, count: 3 }])
-    assert.deepEqual(await s.fed(CIRCUIT_RECIPE, 3), [{ ...X.lvCircuit, count: 3 }])
+    assert.deepEqual(await s.fed(CIRCUIT_RECIPE, 3), [{ ...X.otherLvCircuit, count: 3 }])
   })
 
   // 同一级的几种真电路 GregTech 不统一成一样东西：点名哪一种就只收哪一种。正式服 2026-12-09、12-11 的记录：
@@ -261,113 +288,88 @@ describe('机器配方里的材料件：GregTech 统一的才可以互换', () =
     assert.doesNotMatch((await s.run('find_recipes', X.processorBoard)).content, /different kinds fit/)
   })
 
-  it('查一种真电路的做法：不把做同级别的电路的配方算进来；查占位的“任意LV电路板”：做哪种真电路的都算', async (t) => {
+  it('查做法：占位的“任意LV电路板”把做哪种真电路的配方都算上并说明；有自己做法的真电路只给它自己的；自己没有做法的贴片电阻，给做它被当成的电阻的，写明', async (t) => {
     const s = setup(t)
-    assert.doesNotMatch((await s.run('find_recipes', X.lvCircuit)).content, /are included/)
-    assert.match((await s.run('find_recipes', X.anyLvCircuit)).content, /Recipes that make 集成逻辑电路板 \[gregtech:gt\.metaitem\.01\/32701\] are included: under the ore name circuitBasic/)
+    assert.match(
+      (await s.run('find_recipes', X.anyLvCircuit)).content,
+      /Recipes that make 集成逻辑电路板 \[gregtech:gt\.metaitem\.01\/32701\] are included: a GregTech machine recipe that names 任意LV电路板 \[dreamcraft:CircuitLV\] takes it in its place\./,
+    )
+    const real = (await s.run('find_recipes', X.otherLvCircuit)).content
+    assert.match(real, /^集成逻辑电路板 \[gregtech:gt\.metaitem\.01\/32701\] can be made 1 way\(s\), 1 recipe\(s\) in all\. Listed/)
+    const smd = (await s.run('find_recipes', X.smdResistor)).content
+    assert.match(smd, /No recipe makes this id itself; these are the recipes that make 电阻 \[gregtech:gt\.metaitem\.01\/32716\], which GregTech treats it as \(a machine recipe that names 电阻 \[gregtech:gt\.metaitem\.01\/32716\] takes either\)\./)
+    assert.match(smd, /#4: /)
   })
 
-  it('查一种真电路的用途：点名它自己的、点名“任意LV电路板”的都算，点名同级另一种电路的不算', async (t) => {
+  it('查用途：放得进哪些配方就算哪些。真电路算点名它自己的和点名“任意LV电路板”的，不算点名同级另一种的；贴片电容算点名电容的，电容不算点名贴片电容的', async (t) => {
     const s = setup(t)
-    const own = (await s.run('find_uses', X.lvCircuit)).content
-    assert.match(own, /is an ingredient of 2 recipe\(s\)/)
+    assert.match((await s.run('find_uses', X.lvCircuit)).content, /is an ingredient of 2 recipe\(s\)/)
     const other = (await s.run('find_uses', X.otherLvCircuit)).content
     assert.match(other, /is an ingredient of 1 recipe\(s\)/)
     assert.match(other, /makes 电路板/)
     assert.doesNotMatch(other, /处理器板/)
+    assert.match((await s.run('find_uses', X.smdResistor)).content, /^贴片电阻 \[gregtech:gt\.metaitem\.03\/32011\] is an ingredient of 1 recipe\(s\), in 1 way\(s\)[^\n]*\n- 组装机: 1 recipe\(s\), e\.g\. makes 电阻板/)
+    assert.match((await s.run('find_uses', X.smdCapacitor)).content, /is an ingredient of 2 recipe\(s\)/)
+    assert.match((await s.run('find_uses', X.capacitor)).content, /is an ingredient of 1 recipe\(s\)/)
   })
 
-  it('一条配方的产物合不合一格的要求：点名占位电路板的格子，哪种真电路都合；点名一种真电路的格子，只有它自己合', (t) => {
-    const s = setup(t)
-    const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
-    assert.equal(serves(slotOf(X.anyLvCircuit), X.lvCircuit, s.packdata.items), true)
-    assert.equal(serves(slotOf(X.anyLvCircuit), X.otherLvCircuit, s.packdata.items), true)
-    assert.equal(serves(slotOf(X.lvCircuit), X.lvCircuit, s.packdata.items), true)
-    assert.equal(serves(slotOf(X.lvCircuit), X.otherLvCircuit, s.packdata.items), false)
-    assert.equal(serves(slotOf(X.lvCircuit), X.anyLvCircuit, s.packdata.items), false)
-  })
-
-  it('GregTech 的齿轮（gearGt）统一，别的 mod 的铁齿轮（gearIron）不统一：配方点名别的 mod 的齿轮时，不标“或任何”，身上只有 GregTech 的齿轮也不放它', async (t) => {
-    const s = setup(t, [{ ...X.gtGear, count: 1 }])
-    assert.doesNotMatch((await s.recipeLine(X.buildcraftGearBox, BUILDCRAFT_GEAR_RECIPE))!, /or any/)
-    assert.deepEqual(await s.fed(BUILDCRAFT_GEAR_RECIPE), [{ ...X.buildcraftGear, count: 1 }])
-  })
-
-  it('配方点名 GregTech 的齿轮时同样：身上只有别的 mod 的铁齿轮，不放它', async (t) => {
-    const s = setup(t, [{ ...X.buildcraftGear, count: 1 }])
-    assert.doesNotMatch((await s.recipeLine(X.gearBox, GEAR_RECIPE))!, /or any/)
-    assert.deepEqual(await s.fed(GEAR_RECIPE), [{ ...X.gtGear, count: 1 }])
-  })
-
-  it('“任何铜”这类材料组（wireGt01AnyCopper）只是分组，不是统一：共用它的两种线不互换', async (t) => {
-    const s = setup(t, [{ ...X.otherWire, count: 1 }])
-    assert.doesNotMatch((await s.recipeLine(X.wireBox, WIRE_RECIPE))!, /or any/)
-    assert.deepEqual(await s.fed(WIRE_RECIPE), [{ ...X.wire, count: 1 }])
-  })
-
-  it('total_materials 算“同一样东西”的键：占位电路板按矿辞名（circuitBasic），点名的真电路是它自己，别的 mod 的齿轮不并进 GregTech 的', (t) => {
-    const s = setup(t)
-    const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
-    const key = (p: { id: string; meta: number }) => thingKeyOfSlot(slotOf(p), s.packdata.items)
-    assert.equal(key(X.anyLvCircuit), 'ore:circuitBasic')
-    assert.equal(key(X.lvCircuit), 'gregtech:gt.metaitem.03/32078')
-    assert.equal(key(X.resistor), 'ore:componentCircuitResistor')
-    assert.equal(key(X.smdResistor), 'ore:componentCircuitResistor')
-    assert.equal(key(X.gtGear), 'ore:gearGtIron')
-    assert.equal(key(X.buildcraftGear), 'BuildCraft|Core:ironGearItem/0')
-    assert.equal(key(X.wire), 'demo:wire/0')
-  })
-})
-
-describe('有游戏的统一表（unified.json）时，哪一格收别的物品以它为准', () => {
-  const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
-
-  it('点名电容的格子收贴片电容：标“或任何 componentCircuitCapacitor”，身上只有贴片电容时放它', async (t) => {
-    const s = setup(t, [{ ...X.smdCapacitor, count: 1 }], UNIFIED)
-    assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /^#8: 1× 电容 \[gregtech:gt\.metaitem\.01\/32718\] \(or any componentCircuitCapacitor\)/)
-    assert.deepEqual(await s.fed(CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
-  })
-
-  it('反过来不行：点名贴片电容的格子不收电容，不标“或任何”，身上只有电容也不放它', async (t) => {
-    const s = setup(t, [{ ...X.capacitor, count: 1 }], UNIFIED)
-    const line = (await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!
-    assert.doesNotMatch(line, /or any/)
-    assert.deepEqual(await s.fed(SMD_CAPACITOR_RECIPE), [{ ...X.smdCapacitor, count: 1 }])
-  })
-
-  it('没有统一表时只能按前缀估，点名贴片电容的也会标“或任何”：这是估错的那一类', async (t) => {
-    const s = setup(t)
-    assert.match((await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
+  it('表里没有的不互相顶：别的 mod 的铁齿轮和 GregTech 的齿轮、同在“任何铜”（wireGt01AnyCopper）下的两种线、dustSpace 下的月尘和火星尘', async (t) => {
+    const gears = setup(t, [{ ...X.gtGear, count: 1 }])
+    assert.doesNotMatch((await gears.recipeLine(X.buildcraftGearBox, BUILDCRAFT_GEAR_RECIPE))!, /or any/)
+    assert.deepEqual(await gears.fed(BUILDCRAFT_GEAR_RECIPE), [{ ...X.buildcraftGear, count: 1 }])
+    const otherGears = setup(t, [{ ...X.buildcraftGear, count: 1 }])
+    assert.doesNotMatch((await otherGears.recipeLine(X.gearBox, GEAR_RECIPE))!, /or any/)
+    assert.deepEqual(await otherGears.fed(GEAR_RECIPE), [{ ...X.gtGear, count: 1 }])
+    const wires = setup(t, [{ ...X.otherWire, count: 1 }])
+    assert.doesNotMatch((await wires.recipeLine(X.wireBox, WIRE_RECIPE))!, /or any/)
+    assert.deepEqual(await wires.fed(WIRE_RECIPE), [{ ...X.wire, count: 1 }])
+    const dust = setup(t, [{ ...X.marsDust, count: 1 }])
+    assert.doesNotMatch((await dust.recipeLine(X.moonBrick, MOON_DUST_RECIPE))!, /or any/)
+    assert.deepEqual(await dust.fed(MOON_DUST_RECIPE), [{ ...X.moonDust, count: 1 }])
   })
 
   it('矿辞名下只有一部分被当成它（匠魂的锡锭不算 GregTech 的锡锭）：标“或任何 ingotTin”并写明不收的那个，不拿匠魂的锡锭顶', async (t) => {
-    const s = setup(t, [{ ...X.tinkersTin, count: 1 }], UNIFIED)
+    const s = setup(t, [{ ...X.tinkersTin, count: 1 }])
     assert.match((await s.recipeLine(X.tinBox, TIN_RECIPE))!, /^#10: 1× 锡锭 \[gregtech:gt\.metaitem\.01\/11057\] \(or any ingotTin except 锡锭（匠魂） \[TConstruct:materials\/10\]\) →/)
     assert.deepEqual(await s.fed(TIN_RECIPE), [{ ...X.gtTin, count: 1 }])
   })
 
   it('同一格：身上有别的 mod 的锡锭和匠魂的锡锭时，放别的 mod 的那个', async (t) => {
-    const s = setup(t, [{ ...X.tinkersTin, count: 5 }, { ...X.otherTin, count: 1 }], UNIFIED)
+    const s = setup(t, [{ ...X.tinkersTin, count: 5 }, { ...X.otherTin, count: 1 }])
     assert.deepEqual(await s.fed(TIN_RECIPE), [{ ...X.otherTin, count: 1 }])
   })
 
   it('被当成它的东西和它没有共同的矿辞名（精炼铁板当钢板）：把那样东西写出来，身上只有它时放它', async (t) => {
-    const s = setup(t, [{ ...X.refinedIronPlate, count: 1 }], UNIFIED)
+    const s = setup(t, [{ ...X.refinedIronPlate, count: 1 }])
     assert.match((await s.recipeLine(X.plateBox, STEEL_PLATE_RECIPE))!, /^#12: 1× 钢板 \[gregtech:gt\.metaitem\.01\/17305\] \(or 精炼铁板 \[IC2:itemPlates\/5\]\) →/)
     assert.deepEqual(await s.fed(STEEL_PLATE_RECIPE), [{ ...X.refinedIronPlate, count: 1 }])
     assert.match((await s.run('find_uses', X.refinedIronPlate)).content, /is an ingredient of 1 recipe\(s\)/)
   })
 
+  it('只有 GregTech 的机器这样收：别的 mod 的机器、手工合成点名钢板的配方不标精炼铁板、不拿它顶，查精炼铁板的用途也不算它们', async (t) => {
+    const s = setup(t, [{ ...X.refinedIronPlate, count: 4 }])
+    const book = s.packdata.recipes!
+    assert.match((await s.recipeLine(X.pressedPlate, DEVICE_RECIPE))!, /^#21: 1× 钢板 \[gregtech:gt\.metaitem\.01\/17305\] → 1× 压过的板$/)
+    const have = carried([{ slot: 0, name: 'Refined Iron Plate', ...X.refinedIronPlate, count: 4 }], s.packdata.items)
+    assert.deepEqual(processPlan(book.get(DEVICE_RECIPE)!, 1, have).inputs, [{ ...X.steelPlate, count: 1 }])
+    assert.deepEqual(processPlan(book.get(STEEL_PLATE_RECIPE)!, 1, have).inputs, [{ ...X.refinedIronPlate, count: 1 }])
+    // 钢板自己：三条都用到它；精炼铁板：只有组装机的那一条收它
+    assert.match((await s.run('find_uses', X.steelPlate)).content, /is an ingredient of 3 recipe\(s\)/)
+    const uses = (await s.run('find_uses', X.refinedIronPlate)).content
+    assert.match(uses, /is an ingredient of 1 recipe\(s\), in 1 way\(s\)/)
+    assert.doesNotMatch(uses, /压缩机|有序合成/)
+  })
+
   it('配方自己按矿辞名收的一格：身上带的是那个矿辞名下没列出来的一种时放它，什么都没带时写列出来的第一种', async (t) => {
-    const carrying = setup(t, [{ ...X.otherCyanDye, count: 1 }], UNIFIED)
+    const carrying = setup(t, [{ ...X.otherCyanDye, count: 1 }])
     assert.match((await carrying.recipeLine(X.dyedBox, DYE_RECIPE))!, /^#13: 1× any dyeCyan \(e\.g\. 青色染料 \[minecraft:dye\/6\]\) →/)
     assert.deepEqual(await carrying.fed(DYE_RECIPE), [{ ...X.otherCyanDye, count: 1 }])
-    const empty = setup(t, [], UNIFIED)
+    const empty = setup(t)
     assert.deepEqual(await empty.fed(DYE_RECIPE), [{ ...X.cyanDye, count: 1 }])
   })
 
   it('被当成“这个 id 哪个 meta 都算”的几样（三种海晶石）：点名其中一种的格子收另外两种', async (t) => {
-    const s = setup(t, [{ ...X.darkPrismarine, count: 1 }], UNIFIED)
+    const s = setup(t, [{ ...X.darkPrismarine, count: 1 }])
     assert.match((await s.recipeLine(X.prismarineShard, PRISMARINE_RECIPE))!, /^#14: 1× 海晶石 \[Botania:prismarine\] \(or any blockPrismarine\) →/)
     assert.deepEqual(await s.fed(PRISMARINE_RECIPE), [{ ...X.darkPrismarine, count: 1 }])
     assert.match((await s.run('find_uses', X.prismarineBricks)).content, /is an ingredient of 1 recipe\(s\)/)
@@ -375,13 +377,47 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.equal(serves(slotOf(X.prismarineBricks), X.prismarine, s.packdata.items), true)
   })
 
+  it('“哪个 meta 都算”照统一表说的算：被当成另一个 id 的不互相顶；既有被当成它的、它这个 id 又哪个 meta 都算的，两样都收；没进表的那个 meta 也收，叫法照样有', () => {
+    const table = new ItemTable([
+      { id: 'a:a', meta: 0, name: '甲零', ores: ['blockB'] },
+      { id: 'a:a', meta: 1, name: '甲一', ores: ['blockB'] },
+      { id: 'b:b', meta: 0, name: '乙零', ores: ['blockB'] },
+      { id: 'b:b', meta: 1, name: '乙一', ores: ['blockB'] },
+      { id: 'b:b', meta: 5, name: '乙五', ores: ['blockB'] },
+      { id: 'c:c', meta: 0, name: '丙', ores: ['blockB'] },
+    ])
+    table.setUnified([
+      // 两种甲被当成“乙的哪个 meta 都算”；乙一也是；丙被当成乙零
+      ['a:a/0', 'b:b/32767'],
+      ['a:a/1', 'b:b/32767'],
+      ['b:b/1', 'b:b/32767'],
+      ['c:c/0', 'b:b/0'],
+    ])
+    const names = (list: readonly { name: string }[]) => list.map((i) => i.name).sort()
+    // 点名甲的格子：甲没被谁当成，什么都不另收（两种甲不互相顶）
+    assert.deepEqual(names(table.takenBy('a:a', 0)), [])
+    assert.equal(table.unifies({ id: 'a:a', meta: 0 }, { id: 'a:a', meta: 1 }), false)
+    // 点名乙零的格子：被当成它的丙，和被当成“乙哪个 meta 都算”的三样
+    assert.deepEqual(names(table.takenBy('b:b', 0)), ['丙', '乙一', '甲一', '甲零'])
+    // 点名乙五（没进表）的格子：那三样；它们合起来的叫法照样有
+    assert.deepEqual(names(table.takenBy('b:b', 5)), ['乙一', '甲一', '甲零'])
+    assert.equal(table.takenOre('b:b', 5), 'blockB')
+    // 点名乙一的格子不收它自己第二遍
+    assert.deepEqual(names(table.takenBy('b:b', 1)), ['甲一', '甲零'])
+    // 反过来：甲零放得进点名乙的每一个 meta 的格子；丙只放得进点名乙零的
+    assert.deepEqual(names(table.unifiedInto('a:a', 0)), ['乙一', '乙五', '乙零'])
+    assert.deepEqual(names(table.unifiedInto('b:b', 1)), ['乙五', '乙零'])
+    assert.deepEqual(names(table.unifiedInto('c:c', 0)), ['乙零'])
+    for (const named of table.unifiedInto('a:a', 0)) assert.equal(table.unifies(named, { id: 'a:a', meta: 0 }), true)
+  })
+
   it('配方的一格写着不认某一样（not）：那条配方不标它、不拿它顶、它做出来的不合这一格；同一个物品在别的配方里照收', async (t) => {
-    const s = setup(t, [{ ...X.deepIronOre, count: 4 }], UNIFIED)
+    const s = setup(t, [{ ...X.deepIronOre, count: 4 }])
     assert.match((await s.recipeLine(X.crushedIron, CRUSH_ORE_RECIPE))!, /^#15: 1× 铁矿石 \[gregtech:gt\.blockores2\/32\] \(or any oreIron except 深层铁矿石 \[etfuturum:deepslate_iron_ore\]\) →/)
     assert.deepEqual(await s.fed(CRUSH_ORE_RECIPE), [{ ...X.gtIronOre, count: 1 }])
     assert.match((await s.recipeLine(X.oreBox, ORE_BOX_RECIPE))!, /^#16: 1× 铁矿石 \[gregtech:gt\.blockores2\/32\] \(or any oreIron\) →/)
     assert.deepEqual(await s.fed(ORE_BOX_RECIPE), [{ ...X.deepIronOre, count: 1 }])
-    const both = setup(t, [{ ...X.deepIronOre, count: 4 }, { ...X.otherIronOre, count: 1 }], UNIFIED)
+    const both = setup(t, [{ ...X.deepIronOre, count: 4 }, { ...X.otherIronOre, count: 1 }])
     assert.deepEqual(await both.fed(CRUSH_ORE_RECIPE), [{ ...X.otherIronOre, count: 1 }])
     const crush = s.packdata.recipes!.get(CRUSH_ORE_RECIPE)!.in[0]!
     assert.equal(serves(crush, X.deepIronOre, s.packdata.items), false)
@@ -389,43 +425,8 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.equal(serves(s.packdata.recipes!.get(ORE_BOX_RECIPE)!.in[0]!, X.deepIronOre, s.packdata.items), true)
   })
 
-  it('前缀像材料件、其实各是各的（dustSpace 下的月尘、火星尘）：不标“或任何”，不互相顶', async (t) => {
-    const withTable = setup(t, [{ ...X.marsDust, count: 1 }], UNIFIED)
-    assert.doesNotMatch((await withTable.recipeLine(X.moonBrick, MOON_DUST_RECIPE))!, /or any/)
-    assert.deepEqual(await withTable.fed(MOON_DUST_RECIPE), [{ ...X.moonDust, count: 1 }])
-  })
-
-  it('电路照旧：点名“任意LV电路板”的收每一种真电路，点名一种真电路的只收它', async (t) => {
-    const s = setup(t, [{ ...X.otherLvCircuit, count: 1 }], UNIFIED)
-    assert.match((await s.recipeLine(X.circuitBoard, CIRCUIT_RECIPE))!, /\(or any circuitBasic\)/)
-    assert.deepEqual(await s.fed(CIRCUIT_RECIPE), [{ ...X.otherLvCircuit, count: 1 }])
-    assert.doesNotMatch((await s.recipeLine(X.processorBoard, NAMED_CIRCUIT_RECIPE))!, /or any/)
-    assert.deepEqual(await s.fed(NAMED_CIRCUIT_RECIPE), [{ ...X.lvCircuit, count: 1 }])
-  })
-
-  it('查用途：贴片电容放得进点名电容的配方，算它的用途；电容放不进点名贴片电容的，不算', async (t) => {
-    const s = setup(t, [], UNIFIED)
-    assert.match((await s.run('find_uses', X.smdCapacitor)).content, /is an ingredient of 2 recipe\(s\)/)
-    assert.match((await s.run('find_uses', X.capacitor)).content, /is an ingredient of 1 recipe\(s\)/)
-  })
-
-  it('total_materials 的“同一样东西”和“这样产物合不合这一格”也照它：贴片电容那一格是它自己，只有它自己合；锡锭那一格不合匠魂的锡锭', (t) => {
-    const s = setup(t, [], UNIFIED)
-    const items = s.packdata.items
-    assert.equal(thingKeyOfSlot(slotOf(X.capacitor), items), 'ore:componentCircuitCapacitor')
-    assert.equal(thingKeyOfSlot(slotOf(X.smdCapacitor), items), 'gregtech:gt.metaitem.03/32020')
-    assert.equal(thingKeyOfSlot(slotOf(X.gtTin), items), 'ore:ingotTin')
-    assert.equal(thingKeyOfSlot(slotOf(X.tinkersTin), items), 'TConstruct:materials/10')
-    assert.equal(thingKeyOfSlot(slotOf(X.steelPlate), items), 'gregtech:gt.metaitem.01/17305')
-    assert.equal(serves(slotOf(X.capacitor), X.smdCapacitor, items), true)
-    assert.equal(serves(slotOf(X.smdCapacitor), X.capacitor, items), false)
-    assert.equal(serves(slotOf(X.gtTin), X.otherTin, items), true)
-    assert.equal(serves(slotOf(X.gtTin), X.tinkersTin, items), false)
-    assert.equal(serves(slotOf(X.steelPlate), X.refinedIronPlate, items), true)
-  })
-
   it('查用途不算把它排除在外的配方：深层铁矿石只算收它的那一条，别的 mod 的铁矿石两条都算', async (t) => {
-    const s = setup(t, [], UNIFIED)
+    const s = setup(t)
     assert.deepEqual(s.packdata.recipes!.rulesOut(X.deepIronOre.id, X.deepIronOre.meta), [CRUSH_ORE_RECIPE])
     const deep = await s.run('find_uses', { ...X.deepIronOre, way: ASSEMBLER })
     assert.match(deep.content, /#16: /)
@@ -435,39 +436,145 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.match(other.content, /#16: /)
   })
 
-  it('unified.json 读不了时当它没有，照前缀估，不报错', async (t) => {
-    const s = setup(t, [], 'not json')
-    assert.equal(s.packdata.items?.knowsUnified, false)
-    assert.match((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
+  it('一棵树上两条配方点名同一个物品、一条写着不认某一样：这样东西只算两条都收的', (t) => {
+    // 这张表里别的 mod 的铁矿石没被当成 GregTech 的：点名铁矿石的格子不再和 oreIron 是一样东西，两条配方的这一格并成一样
+    const { [at(X.otherIronOre)]: _dropped, ...unified } = UNIFIED
+    const s = setup(t, [], unified)
+    const tree = new MaterialTree(s.packdata.recipes, s.packdata.items, (_thing, options) => {
+      const recipe = options.first()
+      return recipe ? { recipe } : {}
+    })
+    tree.walk({ slot: slotOf(X.bothBox) })
+    const ore = tree.all().filter((thing) => thing.members.some((m) => m.id === X.gtIronOre.id))
+    assert.equal(ore.length, 1)
+    assert.equal(ore[0]!.key, 'gregtech:gt.blockores2/32')
+    assert.deepEqual(ore[0]!.members, [X.gtIronOre])
+    assert.equal(serves(ore[0]!.slot!, X.deepIronOre, s.packdata.items), false)
+    assert.equal(s.packdata.recipes!.get(BOTH_BOX_RECIPE)!.in.length, 2)
+  })
+
+  it('一条配方的产物合不合一格的要求（total_materials 往下拆时问的）：这一格收它才合', (t) => {
+    const items = setup(t).packdata.items
+    assert.equal(serves(slotOf(X.anyLvCircuit), X.lvCircuit, items), true)
+    assert.equal(serves(slotOf(X.anyLvCircuit), X.otherLvCircuit, items), true)
+    assert.equal(serves(slotOf(X.lvCircuit), X.lvCircuit, items), true)
+    assert.equal(serves(slotOf(X.lvCircuit), X.otherLvCircuit, items), false)
+    assert.equal(serves(slotOf(X.lvCircuit), X.anyLvCircuit, items), false)
+    assert.equal(serves(slotOf(X.capacitor), X.smdCapacitor, items), true)
+    assert.equal(serves(slotOf(X.smdCapacitor), X.capacitor, items), false)
+    assert.equal(serves(slotOf(X.gtTin), X.otherTin, items), true)
+    assert.equal(serves(slotOf(X.gtTin), X.tinkersTin, items), false)
+    assert.equal(serves(slotOf(X.steelPlate), X.refinedIronPlate, items), true)
+  })
+
+  it('total_materials 算“同一样东西”的键：这一格收的正好是一个矿辞名下的全部，才和写着那个矿辞名的格子算一样东西', (t) => {
+    const items = setup(t).packdata.items
+    const key = (p: { id: string; meta: number }) => thingKeyOfSlot(slotOf(p), items)
+    // 收的正好是名下全部：占位电路板和 circuitBasic、电容和 componentCircuitCapacitor、只有它一个的 gearGtIron
+    assert.equal(key(X.anyLvCircuit), 'ore:circuitBasic')
+    assert.equal(key(X.capacitor), 'ore:componentCircuitCapacitor')
+    assert.equal(key(X.resistor), 'ore:componentCircuitResistor')
+    assert.equal(key(X.gtGear), 'ore:gearGtIron')
+    // 名下有这一格不收的：点名的真电路、贴片件、别的 mod 的齿轮、“任何铜”下的线、名下有匠魂锡锭的锡锭
+    assert.equal(key(X.lvCircuit), 'gregtech:gt.metaitem.03/32078')
+    assert.equal(key(X.smdCapacitor), 'gregtech:gt.metaitem.03/32020')
+    assert.equal(key(X.buildcraftGear), 'BuildCraft|Core:ironGearItem/0')
+    assert.equal(key(X.wire), 'demo:wire/0')
+    assert.equal(key(X.gtTin), 'gregtech:gt.metaitem.01/11057')
+    assert.equal(key(X.tinkersTin), 'TConstruct:materials/10')
+    // 收的比名下的多（钢板还收精炼铁板，精炼铁板不在 plateSteel 下）
+    assert.equal(key(X.steelPlate), 'gregtech:gt.metaitem.01/17305')
+    // 写着不认某一样的格子，和别的配方里点名同一个物品的格子不是一样东西
+    assert.equal(thingKeyOfSlot(setup(t).packdata.recipes!.get(CRUSH_ORE_RECIPE)!.in[0]!, items), 'gregtech:gt.blockores2/32')
   })
 })
 
-describe('放进配方自己列的材料，机器做的不是它列的这样（游戏里问出来、写在配方上的）', () => {
-  it('配方页里登记了两遍、机器跑的是另一遍：行尾写出机器实际的耗电和时长，等多久也照它算', async (t) => {
+describe('没有统一表时不猜：点名一个物品的格子只当它收这一个', () => {
+  const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
+
+  it('启动时说明没有这张表、后果是什么、怎么得到它', (t) => {
+    const s = setup(t, [], null)
+    assert.equal(s.packdata.items?.knowsUnified, false)
+    assert.match(s.log.join('\n'), /没有 GregTech 的统一表（unified\.json）：机器配方里点名一个物品的格子只当它收这一个/)
+  })
+
+  it('点名电容、点名“任意LV电路板”的配方都不标“或任何”，身上只有贴片电容、真电路时不拿它们顶', async (t) => {
+    const s = setup(t, [{ ...X.smdCapacitor, count: 1 }, { ...X.lvCircuit, count: 1 }], null)
+    assert.doesNotMatch((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /or any/)
+    assert.doesNotMatch((await s.recipeLine(X.circuitBoard, CIRCUIT_RECIPE))!, /or any/)
+    assert.deepEqual(await s.fed(CAPACITOR_RECIPE), [{ ...X.capacitor, count: 1 }])
+    assert.deepEqual(await s.fed(CIRCUIT_RECIPE), [{ ...X.anyLvCircuit, count: 1 }])
+    assert.match((await s.run('find_uses', X.smdCapacitor)).content, /is an ingredient of 1 recipe\(s\)/)
+    assert.doesNotMatch((await s.run('find_recipes', X.anyLvCircuit)).content, /are included/)
+  })
+
+  it('配方自己按矿辞名收的一格不靠这张表：照样收那个矿辞名下的每一种', async (t) => {
+    const s = setup(t, [{ ...X.otherCyanDye, count: 1 }], null)
+    assert.deepEqual(await s.fed(DYE_RECIPE), [{ ...X.otherCyanDye, count: 1 }])
+  })
+
+  it('“同一样东西”也不猜：只有一个物品的矿辞名（gearGtIron）和点名它的格子是一样东西，别的各是各的', (t) => {
+    const items = setup(t, [], null).packdata.items
+    assert.equal(thingKeyOfSlot(slotOf(X.gtGear), items), 'ore:gearGtIron')
+    assert.equal(thingKeyOfSlot(slotOf(X.capacitor), items), 'gregtech:gt.metaitem.01/32718')
+    assert.equal(thingKeyOfSlot(slotOf(X.anyLvCircuit), items), 'dreamcraft:CircuitLV/0')
+    assert.equal(serves(slotOf(X.capacitor), X.smdCapacitor, items), false)
+    assert.equal(serves(slotOf(X.capacitor), X.capacitor, items), true)
+  })
+
+  it('unified.json 读不了时当它没有，不报错，启动时说明', async (t) => {
+    const s = setup(t, [], 'not json')
+    assert.equal(s.packdata.items?.knowsUnified, false)
+    assert.match(s.log.join('\n'), /GregTech 的统一表（unified\.json）读不了/)
+    assert.doesNotMatch((await s.recipeLine(X.capacitorBoard, CAPACITOR_RECIPE))!, /or any/)
+  })
+})
+
+describe('配方自己列的材料在这台机器里还对得上别的配方（游戏里问出来、写在配方上的；机器开哪条是游戏定的，不记）', () => {
+  it('配方页里把它登记了两遍：行尾写出另一遍的耗电和时长、哪一遍由游戏定；等多久照最慢的一遍，带不带得动照最省电的一遍', async (t) => {
     const s = setup(t, [{ ...X.paste, count: 8 }])
     const line = (await s.recipeLine(X.slowBox, SLOW_RECIPE))!
-    assert.match(line, /ULV \(4 EU\/t\), 0\.8 s \[the machine runs these inputs at 2 EU\/t for 20 s, not as listed: its recipe map holds this recipe twice\]$/)
-    assert.deepEqual(asRun(s.packdata.recipes!.get(SLOW_RECIPE)!), { eut: 2, ticks: 400 })
-    assert.deepEqual(asRun(s.packdata.recipes!.get(SHADOWED_RECIPE)!), { eut: 16, ticks: 100 })
+    assert.ok(line.endsWith('ULV (4 EU/t), 0.8 s [or 2 EU/t for 20 s: the machine holds this recipe more than once, and the game picks which it runs]'), line)
+    const slow = s.packdata.recipes!.get(SLOW_RECIPE)!
+    assert.deepEqual([leastEut(slow), longestTicks(slow)], [2, 400])
+    const plain = s.packdata.recipes!.get(SHADOWED_RECIPE)!
+    assert.deepEqual([leastEut(plain), longestTicks(plain)], [16, 100])
     await s.run('process_items', { machine: MACHINE, recipe: SLOW_RECIPE, leave: true })
     assert.deepEqual(s.lastTask().recipe, { ref: SLOW_RECIPE, rounds: 1, ticks: 400 })
   })
 
-  it('机器开的是产物不一样的另一条：行尾写出是哪一条、出什么；照这条配方去做时结果里也写', async (t) => {
-    const s = setup(t, [{ ...X.paste, count: 8 }])
-    const line = (await s.recipeLine(X.shadowedBox, SHADOWED_RECIPE))!
-    assert.match(line, / \[given just these inputs the machine starts #17 instead: → 1× 慢盒\]$/)
-    assert.match((await s.run('process_items', { machine: MACHINE, recipe: SHADOWED_RECIPE })).content, /\[given just these inputs the machine starts #17 instead: → 1× 慢盒\]/)
-    assert.doesNotMatch((await s.run('process_items', { machine: MACHINE, recipe: ORE_BOX_RECIPE })).content, /given just these inputs/)
+  it('挑最省电的那条问机器带不带得动时，配方页里另登记的更省电的一遍也算', (t) => {
+    const s = setup(t)
+    const base = s.packdata.recipes!.get(RESISTOR_RECIPE)!
+    // 一条列着 480 EU/t、另登记了一遍 16 EU/t 的；一条只有 128 EU/t 的
+    const twice = { ...base, eut: 480, alsoAt: [[16, 24]] as [number, number][] }
+    const plain = { ...base, ref: 99, eut: 128 }
+    const around = { machines: [{ x: 0, y: 64, z: 0, name: 'Basic Assembler', recipeKey: ASSEMBLER, tier: 'LV', storedEU: 1000 }], machinesTotal: 1, tables: [] } as Surroundings
+    assert.match(availability(base.handler, [plain, twice], around).text, /^CAN RUN NOW/)
+    assert.match(availability(base.handler, [plain], around).text, /the recipe needs MV, it is LV/)
   })
 
-  it('机器在对得上的几条里随机抽一条（采矿模块）：行尾写明对得上几条', async (t) => {
+  it('同样的材料还对得上产物不一样的另一条：行尾写出是哪一条、出什么、哪条开工由游戏定；照这条配方去做时结果里也写', async (t) => {
+    const s = setup(t, [{ ...X.paste, count: 8 }])
+    const note = ' [these inputs also fit #17 (→ 1× 慢盒): the game picks which one starts, and its pick changes between server starts, so check what comes out]'
+    assert.ok((await s.recipeLine(X.shadowedBox, SHADOWED_RECIPE))!.endsWith(note))
+    assert.ok((await s.run('process_items', { machine: MACHINE, recipe: SHADOWED_RECIPE })).content.includes(note))
+    assert.doesNotMatch((await s.run('process_items', { machine: MACHINE, recipe: ORE_BOX_RECIPE })).content, /these inputs also fit/)
+    // 给程序用的数据里原样带着
+    const nm = namer(s.packdata.items)
+    assert.deepEqual(recipeData(s.packdata.recipes!.get(SHADOWED_RECIPE)!, nm).also, [17])
+    assert.deepEqual(recipeData(s.packdata.recipes!.get(SLOW_RECIPE)!, nm).alsoAt, [{ eut: 2, ticks: 400 }])
+  })
+
+  it('机器在对得上的几条里随机抽一条（采矿模块）：行尾写明对得上几条；游戏那张单子列满了时写“至少”', async (t) => {
     const s = setup(t)
-    assert.match((await s.recipeLine(X.drawnBox, DRAWN_RECIPE))!, / \[these inputs fit 4 recipes of this machine, and it draws one of them at random\]$/)
+    const lines = (await s.run('find_recipes', { ...X.drawnBox, way: ASSEMBLER })).content.split('\n')
+    assert.match(lines.find((l) => l.startsWith(`#${DRAWN_RECIPE}:`))!, / \[these inputs fit 4 recipes of this machine, and it draws one of them at random\]$/)
+    assert.match(lines.find((l) => l.startsWith(`#${DRAWN_MANY_RECIPE}:`))!, / \[these inputs fit 24 or more recipes of this machine, and it draws one of them at random\]$/)
   })
 
   it('没有这几项的配方，行尾什么都不加', async (t) => {
     const s = setup(t)
-    assert.doesNotMatch((await s.recipeLine(X.oreBox, ORE_BOX_RECIPE))!, /the machine|these inputs/)
+    assert.doesNotMatch((await s.recipeLine(X.oreBox, ORE_BOX_RECIPE))!, /the machine|these inputs|this machine/)
   })
 })
