@@ -16,7 +16,8 @@
 //   - the inputs a GregTech recipe fills by ore name say so ({"ore":…,"any":[…]} in place of the one item the recipe
 //     shows); the mod's exporter (NeiExport) writes these itself since it reads those inputs;
 //   - a slot that names an item lists under "not" the stand-ins (items unified.json counts as the named one) with
-//     which the machine starts a recipe that makes something else, or none.
+//     which the machine does not run this recipe: it starts none, or another one (other products, or the same
+//     products at another EU/t or time).
 // Lines keep their places, so recipe numbers stay. Run it again after every export.
 //
 // --per-pair N   at most N recipes per (recipe map, named item, given item); 0 (default) = every recipe
@@ -415,6 +416,9 @@ async function upgradeRecipes(out: string): Promise<void> {
   const refused: { ref: number; map: string; error: string }[] = []
   const byOre = new Map<string, number>()
   const ruledOutIn = new Map<string, number>()
+  const ruledOutAs = { other: 0, none: 0, retimed: 0 }
+  // What the machine starts when it is given a recipe's own listed inputs.
+  const listedStarts: Record<string, number> = {}
   if (!items!.knowsUnified) console.error('no unified.json in this pack data: only ore slots are written (run tools/export-gt-unified.py first for the "not" lists)')
 
   const flush = async (map: string, batch: Probe[]): Promise<void> => {
@@ -455,6 +459,8 @@ async function upgradeRecipes(out: string): Promise<void> {
         count.notFound++
         continue
       }
+      const first = verdictOf(control as number[], index, sigs)
+      listedStarts[first] = (listedStarts[first] ?? 0) + 1
       const raw = JSON.parse(lines[r.ref]!) as { in: Record<string, unknown>[] }
       if (!Array.isArray(raw.in) || raw.in.length !== r.in.length) {
         count.mismatched++
@@ -487,8 +493,11 @@ async function upgradeRecipes(out: string): Promise<void> {
       p.standIns.forEach((s, k) => {
         count.standIns++
         const v = verdictOf(results[k + 1]!, index, sigs)
-        if (v !== 'other' && v !== 'none') return
+        // "twin" stays: the recipe that starts is the same in power, time and products. Any other recipe, even one
+        // with the same products, is not this recipe: its line in the recipe book says what it takes and costs.
+        if (v !== 'other' && v !== 'none' && v !== 'retimed') return
         count.ruledOut++
+        ruledOutAs[v]++
         ruledOutIn.set(map, (ruledOutIn.get(map) ?? 0) + 1)
         const list = ruled.get(s.slot) ?? ruled.set(s.slot, []).get(s.slot)!
         list.push([s.id, s.meta])
@@ -544,7 +553,7 @@ async function upgradeRecipes(out: string): Promise<void> {
   fs.writeFileSync(out, lines.join('\n'))
   const refusedIn: Record<string, number> = {}
   for (const r of refused) refusedIn[r.map] = (refusedIn[r.map] ?? 0) + 1
-  console.log(JSON.stringify({ ...count, ores: byOre.size, ruledOutIn: Object.fromEntries(ruledOutIn), refusedIn, firstRefused: refused.slice(0, 3) }))
+  console.log(JSON.stringify({ ...count, ores: byOre.size, ruledOutAs, ruledOutIn: Object.fromEntries(ruledOutIn), listedStarts, refusedIn, firstRefused: refused.slice(0, 3) }))
 }
 
 if (arg('explain') !== undefined) await explain(Number(arg('explain')))
