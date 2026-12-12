@@ -4,10 +4,17 @@
 // For every GregTech recipe in the recipe book and every input slot that names one item, every other item that
 // shares an ore name with the named item is put in its place, and the recipe map is asked which recipes those
 // inputs match (recipe.gtMatch: the lookup a machine does before it starts). A control with the listed inputs
-// goes first: a recipe the lookup does not find as listed is left out and counted.
+// goes first: a recipe the lookup does not find as listed is left out and counted. A slot the recipe book writes as
+// an ore name is tried with every item under that name.
 //
 //   node tools/verify-gt-substitutes.ts --packdata <dir> --count
 //   node tools/verify-gt-substitutes.ts --packdata <dir> --port 25592 --token-file <file> --out <report.json>
+//
+//   node tools/verify-gt-substitutes.ts --packdata <dir> --port 25592 --token-file <file> --write-ore-slots <recipes.jsonl>
+//
+// --write-ore-slots writes a copy of the recipe book in which the inputs a GregTech recipe fills by ore name say so
+// ({"ore":…,"any":[…]} in place of the one item the recipe shows): what the mod's exporter (NeiExport) writes since
+// it reads those inputs, for a recipe book exported before that. Lines keep their places, so recipe numbers stay.
 //
 // --per-pair N   at most N recipes per (recipe map, named item, given item); 0 (default) = every recipe
 // --max-members  ore names with more members than this are left out (default 64)
@@ -16,7 +23,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import { ANY_META, loadPackData } from '../brain/src/packdata/index.ts'
 import type { Recipe } from '../brain/src/packdata/index.ts'
-import { unifiedOre } from '../brain/src/tools/recipe-book.ts'
+import { takes, unifiedOre } from '../brain/src/tools/recipe-book.ts'
 
 type Stack = [id: string, meta: number, count: number]
 interface Case {
@@ -28,6 +35,8 @@ interface Case {
   /** The ore name the brain goes by when it says "fits", else the first ore name the two share. */
   ore: string
   claim: boolean
+  /** The slot is written as an ore name in the recipe book (the recipe fills it by that name). */
+  oreSlot?: boolean
   items: Stack[]
   fluids: [string, number][]
 }
@@ -94,8 +103,21 @@ function* groups(skipped: Map<string, number>): Generator<Case[]> {
     const fluids = r.fin.map((f): [string, number] => [f.f, f.mb])
     const group: Case[] = [{ ref, map: r.handler.key, named: '', given: '', ore: '', claim: true, items: base, fluids }]
     r.in.forEach((s, i) => {
+      // A slot that goes by an ore name: the brain says every item under that name fits.
+      if (s.kind === 'ore' && s.any[0]) {
+        const shown = { id: s.any[0][0], meta: s.any[0][1] }
+        for (const m of items!.withOre(s.ore)) {
+          if (m.meta === ANY_META || (m.id === shown.id && m.meta === shown.meta)) continue
+          const pair = `${r.handler.key}|${key(shown)}|${key(m)}`
+          const n = perPair.get(pair) ?? 0
+          if (PER_PAIR > 0 && n >= PER_PAIR) continue
+          perPair.set(pair, n + 1)
+          group.push({ ref, map: r.handler.key, named: key(shown), given: key(m), ore: s.ore, claim: true, oreSlot: true, items: base.map((b, j): Stack => (j === i ? [m.id, m.meta, b[2]] : b)), fluids })
+        }
+        return
+      }
       if (s.kind !== 'item' || s.meta === ANY_META) return
-      // What the brain says: recipeLine writes "(or any <ore>)" and process_items feeds a twin when unifiedOre names an ore.
+      // What the brain says: recipeLine writes "(or any <ore>)" and process_items feeds a stand-in when the slot takes it.
       const ore = unifiedOre(items!, s.id, s.meta)
       for (const [given, shared] of sharers(s.id, s.meta, skipped)) {
         const pair = `${r.handler.key}|${key(s)}|${given}`
@@ -104,8 +126,8 @@ function* groups(skipped: Map<string, number>): Generator<Case[]> {
         perPair.set(pair, n + 1)
         const cut = given.lastIndexOf('/')
         const [gid, gmeta] = [given.slice(0, cut), Number(given.slice(cut + 1))]
-        const claim = ore !== undefined && (items!.get(gid, gmeta)?.ores ?? []).includes(ore)
-        group.push({ ref, map: r.handler.key, named: key(s), given, ore: claim ? ore! : shared, claim, items: base.map((b, j): Stack => (j === i ? [gid, gmeta, b[2]] : b)), fluids })
+        const claim = takes(items!, s, { id: gid, meta: gmeta })
+        group.push({ ref, map: r.handler.key, named: key(s), given, ore: claim ? (ore ?? shared) : shared, claim, items: base.map((b, j): Stack => (j === i ? [gid, gmeta, b[2]] : b)), fluids })
       }
     })
     if (group.length === 1) {
@@ -205,6 +227,7 @@ interface PairTally {
   named: string
   given: string
   claim: boolean
+  oreSlot: boolean
   /** The listed recipe is among the matches, first or not: its slot takes the substitute. */
   accepts: number
   same: number
@@ -216,13 +239,14 @@ interface PairTally {
 }
 
 interface Sig { eut: number; ticks: number; ins: string; outs: string; fouts: string }
-type RawSig = [eut: number, ticks: number, ins: string, fins: string, outs: string, fouts: string]
+/** The seventh element, when the recipe has inputs that go by an ore name: per listed input null or [ore name, "id/meta"...]. */
+type RawSig = [eut: number, ticks: number, ins: string, fins: string, outs: string, fouts: string, ores?: (string[] | null)[]]
 const parseSig = (s: RawSig): Sig => ({ eut: s[0], ticks: s[1], ins: s[2], outs: s[4], fouts: s[5] })
 const sameResult = (a: Sig, b: Sig): boolean => a.eut === b.eut && a.ticks === b.ticks && a.outs === b.outs && a.fouts === b.fouts
 
 /** Which of the control's matches is the listed recipe itself: the one whose inputs are the listed ones. */
 function listedOf(r: Recipe, matched: number[], sigs: Sig[]): number | undefined {
-  const ins = r.in.map((s) => (s.kind === 'item' ? `${s.id}/${s.meta}*${s.n}` : '?')).join(',')
+  const ins = r.in.map((s) => (s.kind === 'item' ? `${s.id}/${s.meta}*${s.n}` : s.any[0] ? `${s.any[0][0]}/${s.any[0][1]}*${s.n}` : '?')).join(',')
   const exact = matched.filter((i) => sigs[i]!.ins.replaceAll('#', '') === ins)
   const fits = (i: number): boolean => (r.eut === undefined || sigs[i]!.eut === r.eut) && (r.ticks === undefined || sigs[i]!.ticks === r.ticks)
   return exact.find(fits) ?? exact[0]
@@ -236,7 +260,7 @@ async function run(): Promise<void> {
   const bridge = await Bridge.connect(port, fs.readFileSync(tokenFile, 'utf8').trim())
   const skipped = new Map<string, number>()
   const pairs = new Map<string, PairTally>()
-  const control = { found: 0, notFound: 0, twinFirst: 0, otherFirst: 0, unknownItem: 0, noMap: 0 }
+  const control = { found: 0, notFound: 0, twinFirst: 0, otherFirst: 0, unknownItem: 0, noMap: 0, refused: 0 }
   const notFound: { ref: number; map: string }[] = []
   const missingMaps = new Map<string, number>()
   const verdicts: Record<string, number> = {}
@@ -250,9 +274,18 @@ async function run(): Promise<void> {
     try {
       res = (await bridge.call('recipe.gtMatch', { map, cases: flat.map((c) => ({ items: c.items, fluids: c.fluids })) })) as typeof res
     } catch (e) {
-      if (!String(e).startsWith('Error: not_found')) throw e
-      missingMaps.set(map, (missingMaps.get(map) ?? 0) + batch.length)
-      control.noMap += batch.length
+      if (String(e).startsWith('Error: not_found')) {
+        missingMaps.set(map, (missingMaps.get(map) ?? 0) + batch.length)
+        control.noMap += batch.length
+        return
+      }
+      // One set of inputs the game refuses fails the whole request: halve it until that recipe is alone.
+      if (batch.length > 1) {
+        await flush(map, batch.slice(0, batch.length >> 1))
+        await flush(map, batch.slice(batch.length >> 1))
+        return
+      }
+      control.refused++
       return
     }
     const sigs = res.recipes.map(parseSig)
@@ -286,8 +319,9 @@ async function run(): Promise<void> {
         cases++
         verdicts[`${c.claim ? 'says fits' : 'says not'} / ${v}`] = (verdicts[`${c.claim ? 'says fits' : 'says not'} / ${v}`] ?? 0) + 1
         if (v === 'unknown') return
-        const k = `${c.named}|${c.given}`
-        const t = pairs.get(k) ?? pairs.set(k, { ore: c.ore, named: c.named, given: c.given, claim: c.claim, accepts: 0, same: 0, twin: 0, other: 0, none: 0, refs: [], maps: new Set() }).get(k)!
+        // The same two items can meet in a slot that names an item and in one that goes by an ore name: two tallies.
+        const k = `${c.named}|${c.given}|${c.claim ? 1 : 0}|${c.oreSlot ? c.ore : ''}`
+        const t = pairs.get(k) ?? pairs.set(k, { ore: c.ore, named: c.named, given: c.given, claim: c.claim, oreSlot: c.oreSlot === true, accepts: 0, same: 0, twin: 0, other: 0, none: 0, refs: [], maps: new Set() }).get(k)!
         t[v]++
         if (typeof got !== 'string' && got.includes(listedIndex)) t.accepts++
         t.maps.add(map)
@@ -339,5 +373,96 @@ async function explain(ref: number): Promise<void> {
   recipes!.close()
 }
 
+/** --write-ore-slots: the recipe book again, with the inputs the game fills by ore name written as ore slots. */
+async function writeOreSlots(out: string): Promise<void> {
+  const ALTERNATIVES_KEPT = 12
+  const file = `${arg('packdata') ?? 'brain/packdata'}/recipes.jsonl`
+  const lines = fs.readFileSync(file, 'utf8').split('\n')
+  const bridge = await Bridge.connect(Number(arg('port', '25592')), fs.readFileSync(arg('token-file')!, 'utf8').trim())
+  const count = { asked: 0, notFound: 0, recipes: 0, slots: 0, mismatched: 0, noMap: 0, refused: 0 }
+  const refused: { ref: number; map: string; error: string }[] = []
+  const byOre = new Map<string, number>()
+  const flush = async (map: string, batch: Recipe[]): Promise<void> => {
+    if (batch.length === 0) return
+    let res: { recipes: RawSig[]; results: (number[] | string)[] }
+    try {
+      res = (await bridge.call('recipe.gtMatch', { map, cases: batch.map((r) => ({ items: listed(r)!, fluids: r.fin.map((f) => [f.f, f.mb]) })) })) as typeof res
+    } catch (e) {
+      if (String(e).startsWith('Error: not_found')) {
+        count.noMap += batch.length
+        return
+      }
+      // One set of inputs the game refuses fails the whole request: halve it until that one is alone.
+      if (batch.length > 1) {
+        await flush(map, batch.slice(0, batch.length >> 1))
+        await flush(map, batch.slice(batch.length >> 1))
+        return
+      }
+      count.refused++
+      refused.push({ ref: batch[0]!.ref, map, error: String(e) })
+      return
+    }
+    const sigs = res.recipes.map(parseSig)
+    batch.forEach((r, n) => {
+      count.asked++
+      const got = res.results[n]!
+      const index = typeof got === 'string' ? undefined : listedOf(r, got, sigs)
+      if (index === undefined) {
+        count.notFound++
+        return
+      }
+      const ores = res.recipes[index]![6]
+      if (!ores) return
+      const raw = JSON.parse(lines[r.ref]!) as { in: Record<string, unknown>[] }
+      if (!Array.isArray(raw.in) || raw.in.length !== ores.length) {
+        count.mismatched++
+        return
+      }
+      let changed = false
+      ores.forEach((slot, i) => {
+        const shown = raw.in[i]!
+        if (!slot || typeof shown.id !== 'string' || typeof shown.meta !== 'number') return
+        const any: [string, number][] = [[shown.id, shown.meta]]
+        let more = 0
+        for (const alt of slot.slice(1)) {
+          const cut = alt.lastIndexOf('/')
+          const [id, meta] = [alt.slice(0, cut), Number(alt.slice(cut + 1))]
+          if (any.some((a) => a[0] === id && a[1] === meta) || !items!.get(id, meta)) continue
+          if (any.length >= ALTERNATIVES_KEPT) more++
+          else any.push([id, meta])
+        }
+        raw.in[i] = { n: shown.n, ...(shown.g === undefined ? {} : { g: shown.g }), ore: slot[0]!, any, ...(more > 0 ? { more } : {}) }
+        changed = true
+        count.slots++
+        byOre.set(slot[0]!, (byOre.get(slot[0]!) ?? 0) + 1)
+      })
+      if (changed) {
+        lines[r.ref] = JSON.stringify(raw)
+        count.recipes++
+      }
+    })
+  }
+  let map = ''
+  let batch: Recipe[] = []
+  for (let ref = 0; ref < recipes!.size; ref++) {
+    const r = recipes!.get(ref)
+    if (!r || !r.handler.gregtech || r.fake || r.in.length === 0 || !listed(r)) continue
+    if (r.handler.key !== map || batch.length >= 1500) {
+      await flush(map, batch)
+      batch = []
+      map = r.handler.key
+    }
+    batch.push(r)
+  }
+  await flush(map, batch)
+  bridge.close()
+  recipes!.close()
+  fs.writeFileSync(out, lines.join('\n'))
+  const refusedIn: Record<string, number> = {}
+  for (const r of refused) refusedIn[r.map] = (refusedIn[r.map] ?? 0) + 1
+  console.log(JSON.stringify({ ...count, ores: byOre.size, byOre: [...byOre].sort((a, b) => b[1] - a[1]), refusedIn, firstRefused: refused.slice(0, 3) }))
+}
+
 if (arg('explain') !== undefined) await explain(Number(arg('explain')))
+else if (arg('write-ore-slots') !== undefined) await writeOreSlots(arg('write-ore-slots')!)
 else await run()

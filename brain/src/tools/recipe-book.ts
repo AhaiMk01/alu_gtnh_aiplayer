@@ -85,7 +85,7 @@ export interface Namer {
   /** "钢板 [gregtech:gt.metaitem.01/17305]" */
   label(id: string, meta: number, special?: string): string
   item(id: string, meta: number): PackItemInfo | undefined
-  interchangeable(id: string, meta: number): { ore: string; others: PackItemInfo[] } | undefined
+  interchangeable(id: string, meta: number): Interchangeable | undefined
   standsInFor(id: string, meta: number): PackItemInfo[]
 }
 
@@ -148,18 +148,60 @@ export function unifiedOre(items: ItemTable | undefined, id: string, meta: numbe
   return ore
 }
 
-/** 机器配方点名它时，放得进去的别的物品（同一个材料件矿辞名下的）。 */
-function interchangeable(items: ItemTable | undefined, id: string, meta: number): { ore: string; others: PackItemInfo[] } | undefined {
+/**
+ * 机器配方点名这个物品的格子还收的别的物品。有统一表时就是表里被当成它的那些；没有时按矿辞名估（那个名下的每一种）。
+ */
+export function alsoTaken(items: ItemTable | undefined, id: string, meta: number): readonly PackItemInfo[] {
+  if (!items) return []
+  if (items.knowsUnified) return items.takenBy(id, meta)
   const ore = unifiedOre(items, id, meta)
-  if (!ore || !items) return undefined
-  const others = items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META)
-  return others.length > 0 ? { ore, others } : undefined
+  return ore === undefined ? [] : items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META)
+}
+
+/** 机器配方点名 named 的格子，收不收 given。 */
+export function takes(items: ItemTable | undefined, named: { id: string; meta: number }, given: { id: string; meta: number }): boolean {
+  if (named.id === given.id && named.meta === given.meta) return true
+  if (!items) return false
+  if (items.knowsUnified) {
+    const into = items.unifiedInto(given.id, given.meta)
+    return into !== undefined && into.id === named.id && into.meta === named.meta
+  }
+  const ore = unifiedOre(items, named.id, named.meta)
+  return ore !== undefined && items.get(given.id, given.meta)?.ores?.includes(ore) === true
+}
+
+export interface Interchangeable {
+  /** 放得进去的那些合起来叫的矿辞名；没有一个名字管得住它们时是 undefined。 */
+  ore: string | undefined
+  others: PackItemInfo[]
+  /** 登记在那个矿辞名下、这一格却不收的（ingotTin 名下的匠魂锡锭）。 */
+  except: PackItemInfo[]
+}
+
+/** 机器配方点名它时，放得进去的别的物品。 */
+function interchangeable(items: ItemTable | undefined, id: string, meta: number): Interchangeable | undefined {
+  const others = alsoTaken(items, id, meta)
+  if (others.length === 0) return undefined
+  const ore = unifiedOre(items, id, meta)
+  const except = ore === undefined ? [] : items!.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META && !others.includes(o))
+  return { ore, others: [...others], except }
+}
+
+/** “(or any ingotTin except 锡锭 [TConstruct:materials/10])”：点名的那格还收什么，写给模型看。 */
+export function orAnyText(same: Interchangeable, nm: Namer): string {
+  const some = (list: PackItemInfo[]): string => `${list.slice(0, 3).map((o) => nm.label(o.id, o.meta)).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`
+  if (same.ore === undefined) return ` (or ${some(same.others)})`
+  return ` (or any ${same.ore}${same.except.length > 0 ? ` except ${some(same.except)}` : ''})`
 }
 
 /** 反过来：机器配方点名哪些别的物品时，这个物品放得进去（真电路放得进点名“任意 XX 电路板”的格子，放不进点名另一种真电路的）。 */
 function standsInFor(items: ItemTable | undefined, id: string, meta: number): PackItemInfo[] {
   const out: PackItemInfo[] = []
   if (!items) return out
+  if (items.knowsUnified) {
+    const into = items.unifiedInto(id, meta)
+    return into ? [into] : out
+  }
   for (const ore of items.get(id, meta)?.ores ?? []) {
     for (const o of items.withOre(ore)) {
       if ((o.id === id && o.meta === meta) || o.meta === ANY_META || out.includes(o)) continue
@@ -214,6 +256,8 @@ export interface Carried {
   ofSlot(slot: RecipeSlot, unified?: boolean): number
   /** 身上登记在这个矿辞名下的东西，多的在前。 */
   underOre(ore: string): { id: string; meta: number; count: number }[]
+  /** 机器配方点名这个物品的格子还收的别的物品里，身上有的那些，多的在前。 */
+  standIns(id: string, meta: number): { id: string; meta: number; count: number }[]
 }
 
 export function carried(inventory: readonly InventoryItem[], items: ItemTable | undefined): Carried {
@@ -247,12 +291,27 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
     meta === ANY_META ? (byId.get(id) ?? 0) : (exact.get(`${id}/${meta}`) ?? 0) + (meta === 0 ? 0 : (byDamage.get(`${id}/${meta}`) ?? 0))
   const underOre = (ore: string) => [...(byOre.get(ore) ?? [])].sort((a, b) => b.count - a.count)
   const oreCount = (ore: string): number => (byOre.get(ore) ?? []).reduce((sum, x) => sum + x.count, 0)
+  const standIns = (id: string, meta: number): { id: string; meta: number; count: number }[] => {
+    if (meta === ANY_META) return []
+    if (!items?.knowsUnified) {
+      const ore = unifiedOre(items, id, meta)
+      return ore === undefined ? [] : underOre(ore).filter((x) => !(x.id === id && x.meta === meta))
+    }
+    return items
+      .takenBy(id, meta)
+      .map((o) => ({ id: o.id, meta: o.meta, count: of(o.id, o.meta) }))
+      .filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count)
+  }
   return {
     of,
     underOre,
+    standIns,
     ofSlot: (slot, unified = false) => {
       if (slot.kind === 'item') {
-        const ore = unified ? unifiedOre(items, slot.id, slot.meta) : undefined
+        if (!unified) return of(slot.id, slot.meta)
+        if (items?.knowsUnified) return of(slot.id, slot.meta) + standIns(slot.id, slot.meta).reduce((sum, x) => sum + x.count, 0)
+        const ore = unifiedOre(items, slot.id, slot.meta)
         return ore ? Math.max(of(slot.id, slot.meta), oreCount(ore)) : of(slot.id, slot.meta)
       }
       // 同一样会损耗的东西的几种损耗，是 NEI 把“任何损耗都行”画成的几个样子（储电背包的满电和空包）
@@ -676,7 +735,7 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
   const orAny = (s: RecipeSlot): string => {
     if (!machine || s.kind !== 'item') return ''
     const same = nm.interchangeable(s.id, s.meta)
-    return same ? ` (or any ${same.ore})` : ''
+    return same ? orAnyText(same, nm) : ''
   }
   const parts = [...consumed.map((s) => `${quantity(s.n)}× ${slotName(s, nm, true)}${orAny(s)}${have(s)}`), ...recipe.fin.map((f) => `${quantity(f.mb)} mB ${f.name} (fluid)`)]
   const needs: string[] = []
@@ -1456,7 +1515,7 @@ export interface ProcessPlan {
 }
 
 /** moldInside：配方要的模具、模头（不消耗的那格）已经在机器里了，不用带、不用放。 */
-export function processPlan(recipe: Recipe, rounds: number, have?: Carried, items?: ItemTable, moldInside = false): ProcessPlan {
+export function processPlan(recipe: Recipe, rounds: number, have?: Carried, moldInside = false): ProcessPlan {
   const plan: ProcessPlan = { inputs: [], ...(recipe.handler.gregtech ? { circuit: 0 } : {}), expect: [], fluids: recipe.fin.map((f) => ({ f: f.f, name: f.name, mb: f.mb * rounds })) }
   for (const slot of mergedSlots(recipe.in)) {
     const circuit = circuitOf(slot)
@@ -1469,15 +1528,17 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, item
     const count = slot.n === 0 ? 1 : slot.n * rounds
     const stays = slot.n === 0 ? { stays: true as const } : {}
     if (slot.kind === 'item') {
-      // 配方点名的那个 id 身上不够、而同一个材料件矿辞名下的另一种够：放那一种（机器当它们是同一种东西）
-      const ore = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? unifiedOre(items, slot.id, slot.meta) : undefined
-      const twin = ore ? have!.underOre(ore).find((x) => x.count >= count && !(x.id === slot.id && x.meta === slot.meta)) : undefined
+      // 配方点名的那个 id 身上不够、而这一格也收的另一种够：放那一种（机器当它们是同一种东西）
+      const twin = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? have.standIns(slot.id, slot.meta).find((x) => x.count >= count) : undefined
       if (twin) plan.inputs.push({ id: twin.id, meta: twin.meta, count, ...stays })
       else plan.inputs.push({ id: slot.id, ...(slot.meta === ANY_META ? {} : { meta: slot.meta }), count, ...stays })
       continue
     }
-    // 几种都行的（矿辞名或一组物品）：身上有哪种放哪种，都没有就写列出来的第一种
-    const pick = slot.any.find(([id, meta]) => (have?.of(id, meta) ?? 0) > 0) ?? slot.any[0]
+    // 几种都行的（矿辞名或一组物品）：身上有哪种放哪种，都没有就写列出来的第一种。矿辞名的格子列出来的只是前 12 种，
+    // 身上带的是没列出来的那种时也放它
+    const carriedListed = slot.any.find(([id, meta]) => (have?.of(id, meta) ?? 0) > 0)
+    const unlisted = carriedListed || slot.kind !== 'ore' ? undefined : have?.underOre(slot.ore)[0]
+    const pick = carriedListed ?? (unlisted ? ([unlisted.id, unlisted.meta] as [string, number]) : slot.any[0])
     // 同一样会损耗的东西列了几种损耗：身上的是哪种损耗都算（ofSlot 这样数）。列出来的那一种身上不够数、算上别的损耗才够或才多一些时，
     // 不带 meta 让身体按 id 认：带着 meta 身体只认那一种损耗，剩下的几个它不拿
     const sameId = slot.kind === 'any' && slot.any.every(([id]) => id === slot.any[0]![0]) && new Set(slot.any.map(([, meta]) => meta)).size > 1

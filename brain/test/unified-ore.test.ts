@@ -48,6 +48,12 @@ const X = {
   smdCapacitorBoard: { id: 'demo:board', meta: 8 },
   tinBox: { id: 'demo:board', meta: 9 },
   moonBrick: { id: 'demo:board', meta: 10 },
+  steelPlate: { id: 'gregtech:gt.metaitem.01', meta: 17305 },
+  refinedIronPlate: { id: 'IC2:itemPlates', meta: 5 },
+  plateBox: { id: 'demo:board', meta: 11 },
+  cyanDye: { id: 'minecraft:dye', meta: 6 },
+  otherCyanDye: { id: 'demo:cyandye', meta: 0 },
+  dyedBox: { id: 'demo:board', meta: 12 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
@@ -77,9 +83,15 @@ const ITEMS = [
   { ...X.smdCapacitorBoard, name: '贴片电容板', en: 'SMD Capacitor Board' },
   { ...X.tinBox, name: '锡盒', en: 'Tin Box' },
   { ...X.moonBrick, name: '月砖', en: 'Moon Brick' },
+  { ...X.steelPlate, name: '钢板', en: 'Steel Plate', ores: ['plateSteel'] },
+  { ...X.refinedIronPlate, name: '精炼铁板', en: 'Refined Iron Plate', ores: ['plateRefinedIron'] },
+  { ...X.plateBox, name: '板盒', en: 'Plate Box' },
+  { ...X.cyanDye, name: '青色染料', en: 'Cyan Dye', ores: ['dyeCyan'] },
+  { ...X.otherCyanDye, name: '青色染料（别的 mod）', en: 'Cyan Dye (other)', ores: ['dyeCyan'] },
+  { ...X.dyedBox, name: '染色盒', en: 'Dyed Box' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
-const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 12, read: 'gregtech' }]
+const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 14, read: 'gregtech' }]
 const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
 const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
@@ -94,6 +106,9 @@ const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.smdCapacitor, 1)], out: [slot(X.smdCapacitorBoard, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.gtTin, 1)], out: [slot(X.tinBox, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.moonDust, 1)], out: [slot(X.moonBrick, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.steelPlate, 1)], out: [slot(X.plateBox, 1)], eut: 16, ticks: 100 },
+  // 配方自己按矿辞名收的一格（GregTech 的 GTRecipe_WithAlt）：配方册里写成矿辞名，列出来的只是其中几种
+  { h: ASSEMBLER, in: [{ n: 1, ore: 'dyeCyan', any: [[X.cyanDye.id, X.cyanDye.meta]], more: 0 }], out: [slot(X.dyedBox, 1)], eut: 16, ticks: 100 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
@@ -105,15 +120,18 @@ const CAPACITOR_RECIPE = 8
 const SMD_CAPACITOR_RECIPE = 9
 const TIN_RECIPE = 10
 const MOON_DUST_RECIPE = 11
+const STEEL_PLATE_RECIPE = 12
+const DYE_RECIPE = 13
 const at = (p: { id: string; meta: number }): string => `${p.id}/${p.meta}`
 // 游戏的统一表（放进去的 → 被当成的），照 2026-12-12 测试服里 GregTech 答的样子：贴片件被当成普通件，真电路被当成占位电路板，
-// 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的。
+// 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的，精炼铁板被当成钢板（两样没有共同的矿辞名）。
 const UNIFIED = {
   [at(X.smdResistor)]: at(X.resistor),
   [at(X.smdCapacitor)]: at(X.capacitor),
   [at(X.lvCircuit)]: at(X.anyLvCircuit),
   [at(X.otherLvCircuit)]: at(X.anyLvCircuit),
   [at(X.otherTin)]: at(X.gtTin),
+  [at(X.refinedIronPlate)]: at(X.steelPlate),
 }
 
 function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = [], unified?: Record<string, string> | string) {
@@ -273,10 +291,30 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.match((await s.recipeLine(X.smdCapacitorBoard, SMD_CAPACITOR_RECIPE))!, /or any componentCircuitCapacitor/)
   })
 
-  it('矿辞名下只有一部分被当成它（匠魂的锡锭不算 GregTech 的锡锭）：不标“或任何 ingotTin”，不拿匠魂的锡锭顶', async (t) => {
+  it('矿辞名下只有一部分被当成它（匠魂的锡锭不算 GregTech 的锡锭）：标“或任何 ingotTin”并写明不收的那个，不拿匠魂的锡锭顶', async (t) => {
     const s = setup(t, [{ ...X.tinkersTin, count: 1 }], UNIFIED)
-    assert.doesNotMatch((await s.recipeLine(X.tinBox, TIN_RECIPE))!, /or any/)
+    assert.match((await s.recipeLine(X.tinBox, TIN_RECIPE))!, /^#10: 1× 锡锭 \[gregtech:gt\.metaitem\.01\/11057\] \(or any ingotTin except 锡锭（匠魂） \[TConstruct:materials\/10\]\) →/)
     assert.deepEqual(await s.fed(TIN_RECIPE), [{ ...X.gtTin, count: 1 }])
+  })
+
+  it('同一格：身上有别的 mod 的锡锭和匠魂的锡锭时，放别的 mod 的那个', async (t) => {
+    const s = setup(t, [{ ...X.tinkersTin, count: 5 }, { ...X.otherTin, count: 1 }], UNIFIED)
+    assert.deepEqual(await s.fed(TIN_RECIPE), [{ ...X.otherTin, count: 1 }])
+  })
+
+  it('被当成它的东西和它没有共同的矿辞名（精炼铁板当钢板）：把那样东西写出来，身上只有它时放它', async (t) => {
+    const s = setup(t, [{ ...X.refinedIronPlate, count: 1 }], UNIFIED)
+    assert.match((await s.recipeLine(X.plateBox, STEEL_PLATE_RECIPE))!, /^#12: 1× 钢板 \[gregtech:gt\.metaitem\.01\/17305\] \(or 精炼铁板 \[IC2:itemPlates\/5\]\) →/)
+    assert.deepEqual(await s.fed(STEEL_PLATE_RECIPE), [{ ...X.refinedIronPlate, count: 1 }])
+    assert.match((await s.run('find_uses', X.refinedIronPlate)).content, /is an ingredient of 1 recipe\(s\)/)
+  })
+
+  it('配方自己按矿辞名收的一格：身上带的是那个矿辞名下没列出来的一种时放它，什么都没带时写列出来的第一种', async (t) => {
+    const carrying = setup(t, [{ ...X.otherCyanDye, count: 1 }], UNIFIED)
+    assert.match((await carrying.recipeLine(X.dyedBox, DYE_RECIPE))!, /^#13: 1× any dyeCyan \(e\.g\. 青色染料 \[minecraft:dye\/6\]\) →/)
+    assert.deepEqual(await carrying.fed(DYE_RECIPE), [{ ...X.otherCyanDye, count: 1 }])
+    const empty = setup(t, [], UNIFIED)
+    assert.deepEqual(await empty.fed(DYE_RECIPE), [{ ...X.cyanDye, count: 1 }])
   })
 
   it('前缀像材料件、其实各是各的（dustSpace 下的月尘、火星尘）：不标“或任何”，不互相顶', async (t) => {
@@ -299,15 +337,19 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.match((await s.run('find_uses', X.capacitor)).content, /is an ingredient of 1 recipe\(s\)/)
   })
 
-  it('total_materials 的“同一样东西”和“这样产物合不合这一格”也照它：贴片电容那一格是它自己，只有它自己合', (t) => {
+  it('total_materials 的“同一样东西”和“这样产物合不合这一格”也照它：贴片电容那一格是它自己，只有它自己合；锡锭那一格不合匠魂的锡锭', (t) => {
     const s = setup(t, [], UNIFIED)
     const items = s.packdata.items
     assert.equal(thingKeyOfSlot(slotOf(X.capacitor), items), 'ore:componentCircuitCapacitor')
     assert.equal(thingKeyOfSlot(slotOf(X.smdCapacitor), items), 'gregtech:gt.metaitem.03/32020')
-    assert.equal(thingKeyOfSlot(slotOf(X.gtTin), items), 'gregtech:gt.metaitem.01/11057')
+    assert.equal(thingKeyOfSlot(slotOf(X.gtTin), items), 'ore:ingotTin')
+    assert.equal(thingKeyOfSlot(slotOf(X.tinkersTin), items), 'TConstruct:materials/10')
+    assert.equal(thingKeyOfSlot(slotOf(X.steelPlate), items), 'gregtech:gt.metaitem.01/17305')
     assert.equal(serves(slotOf(X.capacitor), X.smdCapacitor, items), true)
     assert.equal(serves(slotOf(X.smdCapacitor), X.capacitor, items), false)
+    assert.equal(serves(slotOf(X.gtTin), X.otherTin, items), true)
     assert.equal(serves(slotOf(X.gtTin), X.tinkersTin, items), false)
+    assert.equal(serves(slotOf(X.steelPlate), X.refinedIronPlate, items), true)
   })
 
   it('unified.json 读不了时当它没有，照前缀估，不报错', async (t) => {

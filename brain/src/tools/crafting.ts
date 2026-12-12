@@ -419,7 +419,7 @@ export const processItems: Tool = {
       if (!isMachineWay(recipe.handler)) {
         return fail(`Recipe #${i.recipe} is a "${recipe.handler.name}" recipe, not a machine recipe${recipe.handler.grid ? ': make it with craft_item' : ': this page has no supported machine mapping; other player actions may apply'}.`)
       }
-      const plan = processPlan(recipe, i.rounds ?? 1, await carriedOrNone(ctx), ctx.packdata?.items, i.moldInside === true)
+      const plan = processPlan(recipe, i.rounds ?? 1, await carriedOrNone(ctx), i.moldInside === true)
       // 自己另给了 inputs 的，放进去的是几轮就说不准了
       if (i.inputs === undefined) batch = { ref: recipe.ref, rounds: i.rounds ?? 1, ...(recipe.ticks !== undefined ? { ticks: recipe.ticks } : {}) }
       inputs ??= plan.inputs
