@@ -17,8 +17,13 @@
 //     shows); the mod's exporter (NeiExport) writes these itself since it reads those inputs;
 //   - a slot that names an item lists under "not" the stand-ins (items unified.json counts as the named one) with
 //     which the machine does not run this recipe: it starts none, or another one (other products, or the same
-//     products at another EU/t or time).
+//     products at another EU/t or time);
+//   - what the machine does when it is given a recipe's own listed inputs, when that is not this recipe:
+//     "starts" (the number of the recipe it starts, one with other products), "runsAt" ([EU/t, ticks] it runs at: a
+//     recipe with the same products that the recipe map holds a second time), and "among" (how many recipes those
+//     inputs fit, in a machine that draws one of them at random: DRAWS).
 // Lines keep their places, so recipe numbers stay. Run it again after every export.
+// --report <file> also writes every recipe whose listed inputs start another recipe, with both as the game has them.
 //
 // --per-pair N   at most N recipes per (recipe map, named item, given item); 0 (default) = every recipe
 // --max-members  ore names with more members than this are left out (default 64)
@@ -395,6 +400,12 @@ async function explain(ref: number): Promise<void> {
   recipes!.close()
 }
 
+/**
+ * Machines that do not start the first recipe their inputs fit, but draw one of all that fit: the space elevator's
+ * mining module (TileEntityModuleMiner.process: a weighted draw among the matches within its distance setting).
+ */
+const DRAWS = new Set(['gt.recipe.spaceMining'])
+
 /** One recipe to ask about: its listed inputs, then each stand-in the brain would put in a slot that names an item. */
 interface Probe {
   r: Recipe
@@ -412,13 +423,20 @@ async function upgradeRecipes(out: string): Promise<void> {
   const file = `${arg('packdata') ?? 'brain/packdata'}/recipes.jsonl`
   const lines = fs.readFileSync(file, 'utf8').split('\n')
   const bridge = await Bridge.connect(Number(arg('port', '25592')), fs.readFileSync(arg('token-file')!, 'utf8').trim())
-  const count = { asked: 0, notFound: 0, recipes: 0, oreSlots: 0, standIns: 0, ruledOut: 0, slotsWithNot: 0, mismatched: 0, noMap: 0, refused: 0 }
+  const count = { asked: 0, notFound: 0, recipes: 0, oreSlots: 0, standIns: 0, ruledOut: 0, slotsWithNot: 0, starts: 0, startsNotInBook: 0, runsAt: 0, among: 0, mismatched: 0, noMap: 0, refused: 0 }
+  const changedRefs = new Set<number>()
+  // The game's recipes by what they are (recipe map, EU/t, time, inputs, products), to name the one a machine starts.
+  const sigKey = (map: string, raw: RawSig): string => `${map}|${JSON.stringify(raw.slice(0, 6))}`
+  const refOfSig = new Map<string, number>()
+  const found: number[] = []
+  const wanted = new Map<number, { starts?: string; runsAt?: [number, number]; among?: number }>()
   const refused: { ref: number; map: string; error: string }[] = []
   const byOre = new Map<string, number>()
   const ruledOutIn = new Map<string, number>()
   const ruledOutAs = { other: 0, none: 0, retimed: 0 }
   // What the machine starts when it is given a recipe's own listed inputs.
   const listedStarts: Record<string, number> = {}
+  const elsewhere: { ref: number; map: string; verdict: Verdict; matches: number; listed: RawSig; started: RawSig }[] = []
   if (!items!.knowsUnified) console.error('no unified.json in this pack data: only ore slots are written (run tools/export-gt-unified.py first for the "not" lists)')
 
   const flush = async (map: string, batch: Probe[]): Promise<void> => {
@@ -461,6 +479,16 @@ async function upgradeRecipes(out: string): Promise<void> {
       }
       const first = verdictOf(control as number[], index, sigs)
       listedStarts[first] = (listedStarts[first] ?? 0) + 1
+      found.push(r.ref)
+      const own = sigKey(map, res.recipes[index]!)
+      if (!refOfSig.has(own)) refOfSig.set(own, r.ref)
+      if (DRAWS.has(map)) {
+        if ((control as number[]).length > 1) wanted.set(r.ref, { among: (control as number[]).length })
+      } else if (first === 'other' || first === 'retimed') {
+        const started = res.recipes[(control as number[])[0]!]!
+        wanted.set(r.ref, first === 'other' ? { starts: sigKey(map, started) } : { runsAt: [started[0], started[1]] })
+      }
+      if (first !== 'same') elsewhere.push({ ref: r.ref, map, verdict: first, matches: (control as number[]).length, listed: res.recipes[index]!, started: res.recipes[(control as number[])[0]!]! })
       const raw = JSON.parse(lines[r.ref]!) as { in: Record<string, unknown>[] }
       if (!Array.isArray(raw.in) || raw.in.length !== r.in.length) {
         count.mismatched++
@@ -518,7 +546,7 @@ async function upgradeRecipes(out: string): Promise<void> {
       })
       if (changed) {
         lines[r.ref] = JSON.stringify(raw)
-        count.recipes++
+        changedRefs.add(r.ref)
       }
     }
   }
@@ -550,7 +578,27 @@ async function upgradeRecipes(out: string): Promise<void> {
   await flush(map, batch)
   bridge.close()
   recipes!.close()
+  // What each recipe's own listed inputs start, now that every recipe of the game has its number.
+  for (const ref of found) {
+    const want = wanted.get(ref)
+    const line = lines[ref]!
+    if (!want && !line.includes('"starts":') && !line.includes('"runsAt":') && !line.includes('"among":')) continue
+    const raw = JSON.parse(line) as Record<string, unknown>
+    const starts = want?.starts === undefined ? undefined : refOfSig.get(want.starts)
+    if (want?.starts !== undefined && starts === undefined) count.startsNotInBook++
+    const next = { ...(starts !== undefined ? { starts } : {}), ...(want?.runsAt ? { runsAt: want.runsAt } : {}), ...(want?.among !== undefined ? { among: want.among } : {}) }
+    if (next.starts !== undefined) count.starts++
+    if (next.runsAt) count.runsAt++
+    if (next.among !== undefined) count.among++
+    const { starts: _s, runsAt: _r, among: _a, ...rest } = raw
+    const written = JSON.stringify({ ...rest, ...next })
+    if (written === JSON.stringify(raw)) continue
+    lines[ref] = written
+    changedRefs.add(ref)
+  }
+  count.recipes = changedRefs.size
   fs.writeFileSync(out, lines.join('\n'))
+  if (arg('report')) fs.writeFileSync(arg('report')!, JSON.stringify({ elsewhere }))
   const refusedIn: Record<string, number> = {}
   for (const r of refused) refusedIn[r.map] = (refusedIn[r.map] ?? 0) + 1
   console.log(JSON.stringify({ ...count, ores: byOre.size, ruledOutAs, ruledOutIn: Object.fromEntries(ruledOutIn), listedStarts, refusedIn, firstRefused: refused.slice(0, 3) }))

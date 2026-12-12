@@ -8,7 +8,7 @@ import { BridgeError } from '../bridge/protocol.ts'
 import type { BlockPos, StockQuery, StockResult } from '../bridge/protocol.ts'
 import { formatItemSearch, formatMachines, formatRecipes, formatStock, itemKey, nameOf, tankText } from './format.ts'
 import type { OtherMachineLine } from './format.ts'
-import { carried, craftGrid, findItemLocal, findRecipesLocal, findTables, findUsesLocal, fitsPocketGrid, fluidInside, isHandCraft, isMachineWay, otherMachines, processPlan, quantity, whereItStands } from './recipe-book.ts'
+import { asRun, carried, craftGrid, namer, startsText, findItemLocal, findRecipesLocal, findTables, findUsesLocal, fitsPocketGrid, fluidInside, isHandCraft, isMachineWay, otherMachines, processPlan, quantity, whereItStands } from './recipe-book.ts'
 import type { Carried } from './recipe-book.ts'
 import { guideNote, itemOfBlock } from './guide.ts'
 import { thingKeyOfFluid, thingKeyOfSlot } from './material-tree.ts'
@@ -408,6 +408,7 @@ export const processItems: Tool = {
     let circuit = i.circuit
     let expect = i.expect
     let fluidNote = ''
+    let startsNote = ''
     // 这一批是哪条配方的几轮、配方册上一轮多久：身体不认识这一项、原样带回（TaskInfo.params），放下就走时拿它算全部还要多久
     let batch: { ref: number; rounds: number; ticks?: number } | undefined
     if (i.recipe !== undefined) {
@@ -421,7 +422,10 @@ export const processItems: Tool = {
       }
       const plan = processPlan(recipe, i.rounds ?? 1, await carriedOrNone(ctx), i.moldInside === true)
       // 自己另给了 inputs 的，放进去的是几轮就说不准了
-      if (i.inputs === undefined) batch = { ref: recipe.ref, rounds: i.rounds ?? 1, ...(recipe.ticks !== undefined ? { ticks: recipe.ticks } : {}) }
+      const ticks = asRun(recipe).ticks
+      // 游戏里问出来的：放进这条配方列的材料，机器做的不是它列的这样。照做，把这件事写在结果里
+      if (i.inputs === undefined) startsNote = startsText(recipe, namer(ctx.packdata?.items), book)
+      if (i.inputs === undefined) batch = { ref: recipe.ref, rounds: i.rounds ?? 1, ...(ticks !== undefined ? { ticks } : {}) }
       inputs ??= plan.inputs
       circuit ??= plan.circuit
       expect ??= plan.expect.length > 0 ? plan.expect : undefined
@@ -435,6 +439,6 @@ export const processItems: Tool = {
     if (inputs.length > PROCESS_MAX_INPUTS) return fail(`That is ${inputs.length} different inputs; a machine takes at most ${PROCESS_MAX_INPUTS}.`)
     const leave = i.leave === true
     const started = await startTask(ctx, { type: 'process', machine: i.machine, inputs, circuit, fluids: i.fluids, expect, bus: i.bus, wait: i.wait, ...(leave ? { leave: true, ...(batch ? { recipe: batch } : {}) } : {}) }, i.queue)
-    return typeof started === 'string' ? `${started}${fluidNote}` : started
+    return typeof started === 'string' ? `${started}${fluidNote}${startsNote}` : started
   },
 }

@@ -67,6 +67,15 @@ export interface Recipe {
   special?: number
   /** 游戏把这条标成了“NEI 里显示用的”（GregTech 的 mFakeRecipe）：机器不是照普通办法逐条对的。不是说它做不出来。 */
   fake?: true
+  /**
+   * 游戏里问出来的（tools/verify-gt-substitutes.ts --upgrade-recipes）：把这条配方自己列的材料放进机器，机器开的不是它时——
+   * starts：开的是产物不一样的另一条配方，这是那一条的编号；
+   * runsAt：开的是产物一样、耗电或时长不一样的另一条（配方页里登记了两遍），这是机器实际跑的 [每刻耗电, 时长（刻）]；
+   * among：这台机器不是开第一条对得上的，而是在对得上的全部配方里随机抽一条（太空电梯的采矿模块），这是对得上的条数。
+   */
+  starts?: number
+  runsAt?: [eut: number, ticks: number]
+  among?: number
 }
 
 export const ANY_META = 32767
@@ -178,6 +187,8 @@ export class RecipeBook {
   private readonly handlerOf: Uint16Array
   private readonly makes: Map<string, number[]>
   private readonly used: Map<string, number[]>
+  /** 物品 → 有一格把它排除在外（not）的配方。 */
+  private readonly ruledOut: Map<string, number[]>
   /** 流体（注册名）→ 产出它的配方、用到它的配方。 */
   private readonly fluidMakes: Map<string, number[]>
   private readonly fluidUsed: Map<string, number[]>
@@ -214,6 +225,7 @@ export class RecipeBook {
     const handlerOf: number[] = []
     const makes = new Map<string, number[]>()
     const used = new Map<string, number[]>()
+    const ruledOut = new Map<string, number[]>()
     const fluidMakes = new Map<string, number[]>()
     const fluidUsed = new Map<string, number[]>()
     const fluidNames = new Map<string, string>()
@@ -257,7 +269,10 @@ export class RecipeBook {
         for (const i of r.in) {
           if (!isRecord(i)) continue
           if (typeof i.ore === 'string') add(used, orePosting(i.ore), ref)
-          else if (typeof i.id === 'string') add(used, itemPosting(i.id, typeof i.meta === 'number' ? i.meta : 0), ref)
+          else if (typeof i.id === 'string') {
+            add(used, itemPosting(i.id, typeof i.meta === 'number' ? i.meta : 0), ref)
+            for (const [id, meta] of pairs(i.not)) add(ruledOut, itemPosting(id, meta), ref)
+          }
           else for (const [id, meta] of pairs(i.any)) add(used, itemPosting(id, meta), ref)
         }
       }
@@ -294,7 +309,7 @@ export class RecipeBook {
       fs.closeSync(fd)
       throw e
     }
-    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, fake, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
+    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, ruledOut, fake, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
     return { book, bad, ms: Math.round(performance.now() - started) }
   }
 
@@ -306,6 +321,7 @@ export class RecipeBook {
     handlerOf: Uint16Array,
     makes: Map<string, number[]>,
     used: Map<string, number[]>,
+    ruledOut: Map<string, number[]>,
     fake: number,
     fluids: { makes: Map<string, number[]>; used: Map<string, number[]>; names: Map<string, string> },
     loadedSource: { dir: string; recipes: string; handlers: string | undefined },
@@ -318,6 +334,7 @@ export class RecipeBook {
     this.handlerOf = handlerOf
     this.makes = makes
     this.used = used
+    this.ruledOut = ruledOut
     this.fluidMakes = fluids.makes
     this.fluidUsed = fluids.used
     this.fluidNames = fluids.names
@@ -372,6 +389,11 @@ export class RecipeBook {
     return [...new Set(lists.flat())].sort((a, b) => a - b)
   }
 
+  /** 有一格把这个物品排除在外（那一格的 not 里有它）的配方的编号。 */
+  rulesOut(id: string, meta: number): readonly number[] {
+    return this.ruledOut.get(itemPosting(id, meta)) ?? EMPTY
+  }
+
   /** 产出这种流体（注册名，如 molten.steel）的配方的编号，按文件里的顺序。 */
   makesFluid(fluid: string): readonly number[] {
     return this.fluidMakes.get(fluid) ?? EMPTY
@@ -417,6 +439,9 @@ export class RecipeBook {
     if (typeof r.ticks === 'number') recipe.ticks = r.ticks
     if (typeof r.special === 'number' && r.special !== 0) recipe.special = r.special
     if (r.fake === true) recipe.fake = true
+    if (typeof r.starts === 'number' && Number.isInteger(r.starts) && r.starts >= 0 && r.starts !== ref) recipe.starts = r.starts
+    if (Array.isArray(r.runsAt) && typeof r.runsAt[0] === 'number' && typeof r.runsAt[1] === 'number') recipe.runsAt = [r.runsAt[0], r.runsAt[1]]
+    if (typeof r.among === 'number' && r.among > 1) recipe.among = r.among
     return recipe
   }
 
