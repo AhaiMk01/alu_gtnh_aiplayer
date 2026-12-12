@@ -54,6 +54,15 @@ const X = {
   cyanDye: { id: 'minecraft:dye', meta: 6 },
   otherCyanDye: { id: 'demo:cyandye', meta: 0 },
   dyedBox: { id: 'demo:board', meta: 12 },
+  prismarine: { id: 'Botania:prismarine', meta: 0 },
+  prismarineBricks: { id: 'Botania:prismarine', meta: 1 },
+  darkPrismarine: { id: 'Botania:prismarine', meta: 2 },
+  prismarineShard: { id: 'Botania:manaResource', meta: 10 },
+  gtIronOre: { id: 'gregtech:gt.blockores2', meta: 32 },
+  deepIronOre: { id: 'etfuturum:deepslate_iron_ore', meta: 0 },
+  otherIronOre: { id: 'demo:ironore', meta: 0 },
+  crushedIron: { id: 'gregtech:gt.metaitem.01', meta: 5032 },
+  oreBox: { id: 'demo:board', meta: 13 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
@@ -89,9 +98,18 @@ const ITEMS = [
   { ...X.cyanDye, name: '青色染料', en: 'Cyan Dye', ores: ['dyeCyan'] },
   { ...X.otherCyanDye, name: '青色染料（别的 mod）', en: 'Cyan Dye (other)', ores: ['dyeCyan'] },
   { ...X.dyedBox, name: '染色盒', en: 'Dyed Box' },
+  { ...X.prismarine, name: '海晶石', en: 'Prismarine', ores: ['blockPrismarine'] },
+  { ...X.prismarineBricks, name: '海晶石砖', en: 'Prismarine Bricks', ores: ['blockPrismarine'] },
+  { ...X.darkPrismarine, name: '深色海晶石', en: 'Dark Prismarine', ores: ['blockPrismarine'] },
+  { ...X.prismarineShard, name: '海晶碎片', en: 'Prismarine Shard' },
+  { ...X.gtIronOre, name: '铁矿石', en: 'Iron Ore', ores: ['oreIron'] },
+  { ...X.deepIronOre, name: '深层铁矿石', en: 'Deepslate Iron Ore', ores: ['oreIron'] },
+  { ...X.otherIronOre, name: '铁矿石（别的 mod）', en: 'Iron Ore (other)', ores: ['oreIron'] },
+  { ...X.crushedIron, name: '粉碎的铁矿石', en: 'Crushed Iron Ore' },
+  { ...X.oreBox, name: '矿盒', en: 'Ore Box' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
-const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 14, read: 'gregtech' }]
+const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 17, read: 'gregtech' }]
 const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
 const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
@@ -109,6 +127,10 @@ const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.steelPlate, 1)], out: [slot(X.plateBox, 1)], eut: 16, ticks: 100 },
   // 配方自己按矿辞名收的一格（GregTech 的 GTRecipe_WithAlt）：配方册里写成矿辞名，列出来的只是其中几种
   { h: ASSEMBLER, in: [{ n: 1, ore: 'dyeCyan', any: [[X.cyanDye.id, X.cyanDye.meta]], more: 0 }], out: [slot(X.dyedBox, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.prismarine, 1)], out: [slot(X.prismarineShard, 9)], eut: 2, ticks: 400 },
+  // 这一格不认深层铁矿石（放它进去机器开的是它自己的另一条配方）：拿游戏核对出来、写在这一格上的 not
+  { h: ASSEMBLER, in: [{ ...slot(X.gtIronOre, 1), not: [[X.deepIronOre.id, X.deepIronOre.meta]] }], out: [slot(X.crushedIron, 2)], eut: 2, ticks: 400 },
+  { h: ASSEMBLER, in: [slot(X.gtIronOre, 1)], out: [slot(X.oreBox, 1)], eut: 16, ticks: 100 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
@@ -122,6 +144,9 @@ const TIN_RECIPE = 10
 const MOON_DUST_RECIPE = 11
 const STEEL_PLATE_RECIPE = 12
 const DYE_RECIPE = 13
+const PRISMARINE_RECIPE = 14
+const CRUSH_ORE_RECIPE = 15
+const ORE_BOX_RECIPE = 16
 const at = (p: { id: string; meta: number }): string => `${p.id}/${p.meta}`
 // 游戏的统一表（放进去的 → 被当成的），照 2026-12-12 测试服里 GregTech 答的样子：贴片件被当成普通件，真电路被当成占位电路板，
 // 匠魂的锡锭不被当成 GregTech 的锡锭，太空尘各是各的，精炼铁板被当成钢板（两样没有共同的矿辞名）。
@@ -132,6 +157,12 @@ const UNIFIED = {
   [at(X.otherLvCircuit)]: at(X.anyLvCircuit),
   [at(X.otherTin)]: at(X.gtTin),
   [at(X.refinedIronPlate)]: at(X.steelPlate),
+  // “这个 id 哪个 meta 都算”：三种海晶石都被当成 Botania:prismarine/32767
+  [at(X.prismarine)]: 'Botania:prismarine/32767',
+  [at(X.prismarineBricks)]: 'Botania:prismarine/32767',
+  [at(X.darkPrismarine)]: 'Botania:prismarine/32767',
+  [at(X.deepIronOre)]: at(X.gtIronOre),
+  [at(X.otherIronOre)]: at(X.gtIronOre),
 }
 
 function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = [], unified?: Record<string, string> | string) {
@@ -315,6 +346,29 @@ describe('有游戏的统一表（unified.json）时，哪一格收别的物品�
     assert.deepEqual(await carrying.fed(DYE_RECIPE), [{ ...X.otherCyanDye, count: 1 }])
     const empty = setup(t, [], UNIFIED)
     assert.deepEqual(await empty.fed(DYE_RECIPE), [{ ...X.cyanDye, count: 1 }])
+  })
+
+  it('被当成“这个 id 哪个 meta 都算”的几样（三种海晶石）：点名其中一种的格子收另外两种', async (t) => {
+    const s = setup(t, [{ ...X.darkPrismarine, count: 1 }], UNIFIED)
+    assert.match((await s.recipeLine(X.prismarineShard, PRISMARINE_RECIPE))!, /^#14: 1× 海晶石 \[Botania:prismarine\] \(or any blockPrismarine\) →/)
+    assert.deepEqual(await s.fed(PRISMARINE_RECIPE), [{ ...X.darkPrismarine, count: 1 }])
+    assert.match((await s.run('find_uses', X.prismarineBricks)).content, /is an ingredient of 1 recipe\(s\)/)
+    assert.equal(serves(slotOf(X.prismarine), X.prismarineBricks, s.packdata.items), true)
+    assert.equal(serves(slotOf(X.prismarineBricks), X.prismarine, s.packdata.items), true)
+  })
+
+  it('配方的一格写着不认某一样（not）：那条配方不标它、不拿它顶、它做出来的不合这一格；同一个物品在别的配方里照收', async (t) => {
+    const s = setup(t, [{ ...X.deepIronOre, count: 4 }], UNIFIED)
+    assert.match((await s.recipeLine(X.crushedIron, CRUSH_ORE_RECIPE))!, /^#15: 1× 铁矿石 \[gregtech:gt\.blockores2\/32\] \(or any oreIron except 深层铁矿石 \[etfuturum:deepslate_iron_ore\]\) →/)
+    assert.deepEqual(await s.fed(CRUSH_ORE_RECIPE), [{ ...X.gtIronOre, count: 1 }])
+    assert.match((await s.recipeLine(X.oreBox, ORE_BOX_RECIPE))!, /^#16: 1× 铁矿石 \[gregtech:gt\.blockores2\/32\] \(or any oreIron\) →/)
+    assert.deepEqual(await s.fed(ORE_BOX_RECIPE), [{ ...X.deepIronOre, count: 1 }])
+    const both = setup(t, [{ ...X.deepIronOre, count: 4 }, { ...X.otherIronOre, count: 1 }], UNIFIED)
+    assert.deepEqual(await both.fed(CRUSH_ORE_RECIPE), [{ ...X.otherIronOre, count: 1 }])
+    const crush = s.packdata.recipes!.get(CRUSH_ORE_RECIPE)!.in[0]!
+    assert.equal(serves(crush, X.deepIronOre, s.packdata.items), false)
+    assert.equal(serves(crush, X.otherIronOre, s.packdata.items), true)
+    assert.equal(serves(s.packdata.recipes!.get(ORE_BOX_RECIPE)!.in[0]!, X.deepIronOre, s.packdata.items), true)
   })
 
   it('前缀像材料件、其实各是各的（dustSpace 下的月尘、火星尘）：不标“或任何”，不互相顶', async (t) => {

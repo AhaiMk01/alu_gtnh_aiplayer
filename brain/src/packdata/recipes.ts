@@ -27,9 +27,12 @@ export interface RecipeHandler {
   gregtech: boolean
 }
 
-/** 配方的一格原料。meta 是 ANY_META 表示任何 meta 都行。n 为 0：要放进去但不消耗（编程电路、模具、模头）。 */
+/**
+ * 配方的一格原料。meta 是 ANY_META 表示任何 meta 都行。n 为 0：要放进去但不消耗（编程电路、模具、模头）。
+ * not：GregTech 的统一把它们当成点名的这个物品，这条配方的这一格却不认的那几样（放进去机器开别的配方或不开工）。
+ */
 export type RecipeSlot =
-  | { kind: 'item'; id: string; meta: number; n: number; g?: number; name?: string }
+  | { kind: 'item'; id: string; meta: number; n: number; g?: number; name?: string; not?: [string, number][] }
   | { kind: 'ore'; ore: string; n: number; g?: number; any: [string, number][]; more: number }
   | { kind: 'any'; n: number; g?: number; any: [string, number][]; more: number }
 
@@ -104,7 +107,8 @@ function slot(raw: unknown): RecipeSlot | undefined {
   const n = count(raw.n)
   if (typeof raw.ore === 'string' && raw.ore.length > 0) return { kind: 'ore', ore: raw.ore, n, ...g, any: pairs(raw.any), more: typeof raw.more === 'number' ? raw.more : 0 }
   if (typeof raw.id === 'string' && raw.id.length > 0) {
-    return { kind: 'item', id: raw.id, meta: typeof raw.meta === 'number' ? raw.meta : 0, n, ...g, ...(typeof raw.name === 'string' ? { name: raw.name } : {}) }
+    const not = pairs(raw.not)
+    return { kind: 'item', id: raw.id, meta: typeof raw.meta === 'number' ? raw.meta : 0, n, ...g, ...(typeof raw.name === 'string' ? { name: raw.name } : {}), ...(not.length > 0 ? { not } : {}) }
   }
   const any = pairs(raw.any)
   return any.length > 0 ? { kind: 'any', n, ...g, any, more: typeof raw.more === 'number' ? raw.more : 0 } : undefined
