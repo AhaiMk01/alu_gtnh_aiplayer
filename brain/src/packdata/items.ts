@@ -37,6 +37,8 @@ export class ItemTable {
   private takes: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
   /** 同上，按 id：被当成“这个 id 哪个 meta 都算”的那些物品，点名这个 id 任何 meta 的格子都收。 */
   private takesAnyMeta: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
+  /** sameAsOre 算过的："id/meta" → 矿辞名，没有的记 null。 */
+  private exactOres = new Map<string, string | null>()
 
   constructor(items: Iterable<PackItemInfo>) {
     for (const item of items) {
@@ -101,7 +103,7 @@ export class ItemTable {
   }
 
   /**
-   * 装上从游戏里问来的统一表（unified.json，tools/export-gt-unified.py 写的）：键是放进去的物品，值是 GregTech 把它当成的那个，
+   * 装上从游戏里问来的统一表（unified.json，tools/export-gt-facts.ts 写的）：键是放进去的物品，值是 GregTech 把它当成的那个，
    * 都写成 "id/meta"。机器配方点名“值”的格子，放“键”进去也开工。值的 meta 是 32767 时是“这个 id 的哪个 meta 都算”
    * （植物魔法的三种海晶石都被当成 Botania:prismarine/32767）：点名这个 id 任何一个 meta 的格子都收它。
    */
@@ -113,9 +115,10 @@ export class ItemTable {
     }
     this.takes = undefined
     this.takesAnyMeta = undefined
+    this.exactOres.clear()
   }
 
-  /** 有没有从游戏里问来的统一表。没有时，哪些物品在机器配方里可以互相顶替只能按矿辞名的前缀估。 */
+  /** 有没有从游戏里问来的统一表。没有时不猜：机器配方点名的格子只当它收点名的那个。 */
   get knowsUnified(): boolean {
     return this.unifiesTo !== undefined
   }
@@ -127,8 +130,8 @@ export class ItemTable {
 
   /**
    * 机器配方点名这个物品时，这一格收的那些东西叫哪个矿辞名（“任意 LV 电路板”是 circuitBasic，电阻是 componentCircuitResistor）；
-   * 只收它自己时是 undefined（贴片电阻那一格不收电阻）。以游戏的统一表为准。只是叫法：那个矿辞名下的不一定个个都收，
-   * 收哪些看 takenBy。只在 knowsUnified 时有意义。
+   * 只收它自己时是 undefined（贴片电阻那一格不收电阻）。只是写给人看的叫法：那个矿辞名下的不一定个个都收（收哪些看 takenBy），
+   * 两样东西也可能叫同一个名字。要问“是不是同一样东西”用 sameAsOre。
    */
   takenOre(id: string, meta: number): string | undefined {
     return this.takenAt(id, meta)?.ore
@@ -136,10 +139,25 @@ export class ItemTable {
 
   /**
    * 机器配方点名这个物品时，这一格还收的别的物品：统一表里被当成它的那些。takenOre 给的矿辞名只是它们的叫法，
-   * 收不收以这里为准（ingotTin 名下有匠魂的锡锭，点名锡锭的格子不收它）。只在 knowsUnified 时有意义。
+   * 收不收以这里为准（ingotTin 名下有匠魂的锡锭，点名锡锭的格子不收它）。没有统一表时是空的。
    */
   takenBy(id: string, meta: number): readonly PackItemInfo[] {
     return this.takenAt(id, meta)?.others ?? []
+  }
+
+  /**
+   * 机器配方点名这个物品的格子收的东西，正好是某个矿辞名下的全部时，那个矿辞名：这样的格子和写着那个矿辞名的格子要的是同一样东西
+   * （只有 GregTech 一家出的钨钢锭和 ingotTungstenSteel；点名“任意 LV 电路板”的格子和 circuitBasic）。
+   * 名下有这一格不收的（ingotTin 名下的匠魂锡锭）就不是同一样东西，返回 undefined。
+   */
+  sameAsOre(id: string, meta: number): string | undefined {
+    const key = `${id}/${meta}`
+    const known = this.exactOres.get(key)
+    if (known !== undefined) return known ?? undefined
+    const others = this.takenBy(id, meta)
+    const ore = (this.byKey.get(key)?.ores ?? []).find((name) => others.every((o) => o.ores?.includes(name)) && this.withOre(name).filter((m) => m.meta !== ANY_META).length === others.length + 1)
+    this.exactOres.set(key, ore ?? null)
+    return ore
   }
 
   /** 机器配方点名 named 的格子，按统一表收不收 given（不是同一个物品时）。 */
@@ -193,13 +211,6 @@ export class ItemTable {
           const members = this.withOre(name).filter((m) => m.meta !== ANY_META).length
           if (members < fewest) [fewest, entry.ore] = [members, name]
         }
-      }
-      // 两样东西不能叫同一个名字（按名字认“是不是同一样东西”的地方会把它们并掉）：撞了名的，只留名下正好就是它们的那个
-      const named = new Map<string, number>()
-      for (const entry of this.takes.values()) if (entry.ore !== undefined) named.set(entry.ore, (named.get(entry.ore) ?? 0) + 1)
-      for (const entry of this.takes.values()) {
-        if (entry.ore === undefined || named.get(entry.ore) === 1) continue
-        if (this.withOre(entry.ore).filter((m) => m.meta !== ANY_META).length !== entry.others.length + 1) entry.ore = undefined
       }
     }
   }

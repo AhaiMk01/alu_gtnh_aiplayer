@@ -7,11 +7,12 @@
 
 import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, BlockPos, ContainerInfo, FindMatch, InventoryItem, MachineInfo } from '../bridge/protocol.ts'
-import { GT_MATERIAL_FORM_PREFIXES, GT_SHADOWING_PREFIXES, GT_UNIFIABLE_PREFIXES } from '../packdata/gt-unifiable.ts'
 import { ANY_META, CIRCUIT_ID } from '../packdata/index.ts'
 import { VENDING_HANDLER } from '../packdata/recipes.ts'
 import type { CarvingBook, FluidInfo, FluidTable, GuideBook, PackData, Recipe, RecipeBook, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable, PackItemInfo } from '../packdata/items.ts'
+import { slotTakes, standInNames, standIns } from '../packdata/takes.ts'
+import type { ItemSlot, StandInNames } from '../packdata/takes.ts'
 import type { ItemTooltip, TooltipHit, TooltipTable } from '../packdata/tooltips.ts'
 import { CHISEL_WAY, chiselData, chiselDetail, chiselMatches, chiselSummary, isChiselWay } from './chisel.ts'
 import { formatPos, itemKey, nameOf } from './format.ts'
@@ -85,8 +86,8 @@ export interface Namer {
   /** "钢板 [gregtech:gt.metaitem.01/17305]" */
   label(id: string, meta: number, special?: string): string
   item(id: string, meta: number): PackItemInfo | undefined
-  interchangeable(id: string, meta: number): Interchangeable | undefined
-  standsInFor(id: string, meta: number): PackItemInfo[]
+  /** 名字出自的那张物品表：一格还收什么（packdata/takes.ts）也照它问。 */
+  items: ItemTable | undefined
 }
 
 function idText(id: string, meta: number): string {
@@ -102,137 +103,15 @@ export function namer(items: ItemTable | undefined): Namer {
       return known ? `${known} [${idText(id, meta)}]` : idText(id, meta)
     },
     item: (id, meta) => items?.get(id, meta),
-    interchangeable: (id, meta) => interchangeable(items, id, meta),
-    standsInFor: (id, meta) => standsInFor(items, id, meta),
+    items,
   }
 }
 
-// GregTech 把登记在同一个“材料件”矿辞名下的物品当成同一种东西（玄钢锭有 EnderIO 的和 GregTech 的两个 id，
-// 机器配方写的是其中一个，放哪个都行；高炉出的也是其中一个）。哪些前缀这样办，以 GregTech 自己给 OrePrefixes 标的 unifiable 为准
-// （packdata/gt-unifiable.ts，从它的 jar 里读出来的），不是我们列的。
-// 矿辞名 = 前缀 + 材料名，取最长的前缀。“Any”加大写开头的材料名（wireGt01AnyCopper、frameGtAnyIron）是 GregTech 的材料组，不是统一。
-function unifiedPrefix(ore: string): string | undefined {
-  if (GT_SHADOWING_PREFIXES.has(ore)) return undefined
-  for (let i = ore.length - 1; i > 0; i--) {
-    if (!/[A-Z]/.test(ore[i]!)) continue
-    const prefix = ore.slice(0, i)
-    if (GT_SHADOWING_PREFIXES.has(prefix)) return undefined
-    if (GT_UNIFIABLE_PREFIXES.has(prefix)) return /^Any[A-Z]/.test(ore.slice(i)) ? undefined : prefix
-  }
-  return undefined
-}
-
-export const isUnifiedOre = (ore: string): boolean => unifiedPrefix(ore) !== undefined
-
-/** 统一的矿辞名里，是“一定量的某种材料”（锭、粉、板）的那些：哪个 mod 出的都是同一样东西，不是几种不同的东西。 */
-export function isMaterialForm(ore: string): boolean {
-  const prefix = unifiedPrefix(ore)
-  return prefix !== undefined && GT_MATERIAL_FORM_PREFIXES.has(prefix)
-}
-
-// 电路是例外。同一级的几种电路登记在同一个矿辞名下（circuitGood），GregTech 却不把它们换成同一样东西：机器配方点名哪一种，就只收哪一种。
-// 正式服 2026-12-09、12-11 的记录：点名集成处理器、优质集成电路板的电路组装机配方里放优质电子电路板，13 次都不开工，换成点名的那种才开工。
-// 收这一级每一种电路的，只有点名占位物品“任意 XX 电路板”（dreamcraft:CircuitLV、CircuitMV……）的配方。
-const CIRCUIT_PLACEHOLDER = /^dreamcraft:Circuit[A-Za-z]+$/
-
-/**
- * 机器配方点名这个物品时，这一格按哪个矿辞名收别的物品；只收它自己的返回 undefined。
- * 有游戏的统一表（packdata 的 unified.json）就以它为准；没有时按上面的前缀估，那样会把不能顶替的也算上
- * （2026-12-12 拿整本配方册问测试服的 GregTech：按前缀估说“能顶”的 34517 处里，7588 处机器不开工或开了别的配方）。
- */
-export function unifiedOre(items: ItemTable | undefined, id: string, meta: number): string | undefined {
-  if (items?.knowsUnified) return items.takenOre(id, meta)
-  const info = items?.get(id, meta)
-  const ore = info?.ores?.find(isUnifiedOre)
-  if (ore !== undefined && unifiedPrefix(ore) === 'circuit' && !CIRCUIT_PLACEHOLDER.test(info!.id)) return undefined
-  return ore
-}
-
-/**
- * 机器配方点名这个物品的格子还收的别的物品。有统一表时就是表里被当成它的那些；没有时按矿辞名估（那个名下的每一种）。
- */
-export function alsoTaken(items: ItemTable | undefined, id: string, meta: number): readonly PackItemInfo[] {
-  if (!items) return []
-  if (items.knowsUnified) return items.takenBy(id, meta)
-  const ore = unifiedOre(items, id, meta)
-  return ore === undefined ? [] : items.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META)
-}
-
-/** 机器配方点名 named 的格子，收不收 given。 */
-export function takes(items: ItemTable | undefined, named: { id: string; meta: number }, given: { id: string; meta: number }): boolean {
-  if (named.id === given.id && named.meta === given.meta) return true
-  if (!items) return false
-  if (items.knowsUnified) return items.unifies(named, given)
-  const ore = unifiedOre(items, named.id, named.meta)
-  return ore !== undefined && items.get(given.id, given.meta)?.ores?.includes(ore) === true
-}
-
-type ItemSlot = Extract<RecipeSlot, { kind: 'item' }>
-
-/**
- * 这条配方的这一格不认的那几样：按统一该收、放进去机器却开了别的配方或不开工的（深层铁矿石放进研磨机开的是它自己那条，
- * 出深板岩粉；配方要认附加数据的只认点名的那个）。配方册里那一格的 not，是拿游戏核对出来写上的。
- */
-export const ruledOut = (slot: ItemSlot, o: { id: string; meta: number }): boolean => slot.not?.some(([id, meta]) => id === o.id && meta === o.meta) === true
-
-/** 这条配方点名一个物品的这一格，还收的别的物品。 */
-export function slotAlsoTakes(items: ItemTable | undefined, slot: ItemSlot): readonly PackItemInfo[] {
-  if (slot.meta === ANY_META) return []
-  const others = alsoTaken(items, slot.id, slot.meta)
-  return slot.not ? others.filter((o) => !ruledOut(slot, o)) : others
-}
-
-/** 这条配方点名一个物品的这一格，收不收 given。 */
-export function slotTakes(items: ItemTable | undefined, slot: ItemSlot, given: { id: string; meta: number }): boolean {
-  if (slot.id === given.id && (slot.meta === ANY_META || slot.meta === given.meta)) return true
-  return slot.meta !== ANY_META && takes(items, slot, given) && !ruledOut(slot, given)
-}
-
-export interface Interchangeable {
-  /** 放得进去的那些合起来叫的矿辞名；没有一个名字管得住它们时是 undefined。 */
-  ore: string | undefined
-  others: PackItemInfo[]
-  /** 登记在那个矿辞名下、这一格却不收的（ingotTin 名下的匠魂锡锭）。 */
-  except: PackItemInfo[]
-}
-
-/** 机器配方点名它时，放得进去的别的物品。 */
-function interchangeable(items: ItemTable | undefined, id: string, meta: number): Interchangeable | undefined {
-  const others = alsoTaken(items, id, meta)
-  if (others.length === 0) return undefined
-  const ore = unifiedOre(items, id, meta)
-  const except = ore === undefined ? [] : items!.withOre(ore).filter((o) => !(o.id === id && o.meta === meta) && o.meta !== ANY_META && !others.includes(o))
-  return { ore, others: [...others], except }
-}
-
-/** 同上，落到一条配方的一格上：那一格不认的几样从“还收的”挪到“不收的”里。 */
-function interchangeableIn(slot: ItemSlot, nm: Namer): Interchangeable | undefined {
-  const same = slot.meta === ANY_META ? undefined : nm.interchangeable(slot.id, slot.meta)
-  if (!same || !slot.not) return same
-  const others = same.others.filter((o) => !ruledOut(slot, o))
-  if (others.length === 0) return undefined
-  return { ore: same.ore, others, except: [...same.except, ...same.others.filter((o) => ruledOut(slot, o))] }
-}
-
-/** “(or any ingotTin except 锡锭 [TConstruct:materials/10])”：点名的那格还收什么，写给模型看。 */
-export function orAnyText(same: Interchangeable, nm: Namer): string {
-  const some = (list: PackItemInfo[]): string => `${list.slice(0, 3).map((o) => nm.label(o.id, o.meta)).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`
+/** “(or any ingotTin except 锡锭 [TConstruct:materials/10])”：GregTech 的机器配方点名的那格还收什么，写给模型看。 */
+export function orAnyText(same: StandInNames, nm: Namer): string {
+  const some = (list: readonly PackItemInfo[]): string => `${list.slice(0, 3).map((o) => nm.label(o.id, o.meta)).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`
   if (same.ore === undefined) return ` (or ${some(same.others)})`
   return ` (or any ${same.ore}${same.except.length > 0 ? ` except ${some(same.except)}` : ''})`
-}
-
-/** 反过来：机器配方点名哪些别的物品时，这个物品放得进去（真电路放得进点名“任意 XX 电路板”的格子，放不进点名另一种真电路的）。 */
-function standsInFor(items: ItemTable | undefined, id: string, meta: number): PackItemInfo[] {
-  const out: PackItemInfo[] = []
-  if (!items) return out
-  if (items.knowsUnified) return [...items.unifiedInto(id, meta)]
-  for (const ore of items.get(id, meta)?.ores ?? []) {
-    for (const o of items.withOre(ore)) {
-      if ((o.id === id && o.meta === meta) || o.meta === ANY_META || out.includes(o)) continue
-      if (unifiedOre(items, o.id, o.meta) === ore) out.push(o)
-    }
-  }
-  return out
 }
 
 export const isTool = (slot: RecipeSlot): boolean => slot.kind === 'ore' && slot.ore.startsWith('craftingTool')
@@ -276,12 +155,12 @@ export function signature(r: Recipe): string {
 export interface Carried {
   /** 这种物品身上有几个（meta 是 ANY_META 时不分 meta）。 */
   of(id: string, meta: number): number
-  /** 配方的这一格身上有几个。unified：GregTech 机器的配方，同一个材料件矿辞名下的别的物品也算。 */
-  ofSlot(slot: RecipeSlot, unified?: boolean): number
+  /** 配方的这一格身上有几个。machine：GregTech 机器的配方，点名物品的格子还收的那些也算（packdata/takes.ts）。 */
+  ofSlot(slot: RecipeSlot, machine?: boolean): number
   /** 身上登记在这个矿辞名下的东西，多的在前。 */
   underOre(ore: string): { id: string; meta: number; count: number }[]
-  /** 机器配方点名这个物品的格子还收的别的物品里，身上有的那些，多的在前。 */
-  standIns(id: string, meta: number): { id: string; meta: number; count: number }[]
+  /** GregTech 的机器配方点名一个物品的这一格还收的别的物品里，身上有的那些，多的在前。 */
+  standInsFor(slot: ItemSlot): { id: string; meta: number; count: number }[]
 }
 
 export function carried(inventory: readonly InventoryItem[], items: ItemTable | undefined): Carried {
@@ -315,29 +194,18 @@ export function carried(inventory: readonly InventoryItem[], items: ItemTable | 
     meta === ANY_META ? (byId.get(id) ?? 0) : (exact.get(`${id}/${meta}`) ?? 0) + (meta === 0 ? 0 : (byDamage.get(`${id}/${meta}`) ?? 0))
   const underOre = (ore: string) => [...(byOre.get(ore) ?? [])].sort((a, b) => b.count - a.count)
   const oreCount = (ore: string): number => (byOre.get(ore) ?? []).reduce((sum, x) => sum + x.count, 0)
-  const standIns = (id: string, meta: number): { id: string; meta: number; count: number }[] => {
-    if (meta === ANY_META) return []
-    if (!items?.knowsUnified) {
-      const ore = unifiedOre(items, id, meta)
-      return ore === undefined ? [] : underOre(ore).filter((x) => !(x.id === id && x.meta === meta))
-    }
-    return items
-      .takenBy(id, meta)
+  const standInsFor = (slot: ItemSlot): { id: string; meta: number; count: number }[] =>
+    standIns(items, slot)
       .map((o) => ({ id: o.id, meta: o.meta, count: of(o.id, o.meta) }))
       .filter((x) => x.count > 0)
       .sort((a, b) => b.count - a.count)
-  }
   return {
     of,
     underOre,
-    standIns,
-    ofSlot: (slot, unified = false) => {
-      if (slot.kind === 'item') {
-        if (!unified) return of(slot.id, slot.meta)
-        if (items?.knowsUnified) return of(slot.id, slot.meta) + standIns(slot.id, slot.meta).reduce((sum, x) => sum + (ruledOut(slot, x) ? 0 : x.count), 0)
-        const ore = unifiedOre(items, slot.id, slot.meta)
-        return ore ? Math.max(of(slot.id, slot.meta), oreCount(ore)) : of(slot.id, slot.meta)
-      }
+    standInsFor,
+    // machine：这一格是 GregTech 机器配方里的，点名的物品身上没有、它还收的别的有，也算
+    ofSlot: (slot, machine = false) => {
+      if (slot.kind === 'item') return of(slot.id, slot.meta) + (machine ? standInsFor(slot).reduce((sum, x) => sum + x.count, 0) : 0)
       // 同一样会损耗的东西的几种损耗，是 NEI 把“任何损耗都行”画成的几个样子（储电背包的满电和空包）
       const one = slot.any[0]?.[0]
       // 只列了一种损耗的（比如只数一个新的）仍按它自己的损耗数，不当成“任何损耗都行”
@@ -644,7 +512,7 @@ export function isHandCraft(recipe: Recipe): boolean {
 /**
  * 这种方式是哪一类：
  *   craft   手工合成；
- *   machine GregTech 的机器配方（身体读得懂这类机器的状态；同一个材料件矿辞名下的东西放哪个都行）；
+ *   machine GregTech 的机器配方（身体读得懂这类机器的状态；点名物品的格子还收哪些别的，见 packdata/takes.ts）；
  *   device  别的机器（原版熔炉、别的 mod 的机器）：配方页列着做它的机器，身体照玩家的办法用——把原料点进去、等、取产物；
  *   other   没有受支持的合成/机器映射的页：不能直接按编号交给合成或加工任务，不判断其他玩家动作是否能完成。
  */
@@ -749,10 +617,10 @@ export function asRun(recipe: Recipe): { eut?: number; ticks?: number } {
 
 /** 把这条配方自己列的材料放进机器，机器做的不是它列的这样时，照实写在这一行后面（游戏里问出来的，见 Recipe.starts）。 */
 export function startsText(recipe: Recipe, nm: Namer, book: RecipeBook | undefined): string {
-  if (recipe.among !== undefined) return ` [these inputs fit ${recipe.among} recipes of this machine, and it draws one of them at random]`
+  if (recipe.among !== undefined) return ` [these inputs fit ${recipe.among}${recipe.amongOrMore ? ' or more' : ''} recipes of this machine, and it draws one of them at random]`
   if (recipe.starts !== undefined) {
     const other = book?.get(recipe.starts)
-    return ` [given just these inputs the machine starts #${recipe.starts} instead${other ? `: → ${outputText(other, nm)}` : ''}]`
+    return ` [these inputs also fit #${recipe.starts}${other ? ` (→ ${outputText(other, nm)})` : ''}: asked with just these inputs, the game started that one]`
   }
   if (recipe.runsAt) return ` [the machine runs these inputs at ${recipe.runsAt[0]} EU/t for ${seconds(recipe.runsAt[1])}, not as listed: its recipe map holds this recipe twice]`
   return ''
@@ -778,10 +646,10 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
   const consumed = slots.filter((s) => s.n > 0 && !isTool(s))
   const machine = recipe.handler.gregtech
   const have = (s: RecipeSlot): string => (opts.have ? ` (you carry ${opts.have.ofSlot(s, machine)})` : '')
-  // 机器配方里点名的材料件：同一个矿辞名下的别的物品放进去也行，写明，免得它以为非这个 id 不可
+  // 机器配方里点名物品的格子还收别的物品时写明，免得它以为非这个 id 不可
   const orAny = (s: RecipeSlot): string => {
     if (!machine || s.kind !== 'item') return ''
-    const same = interchangeableIn(s, nm)
+    const same = standInNames(nm.items, s)
     return same ? orAnyText(same, nm) : ''
   }
   const parts = [...consumed.map((s) => `${quantity(s.n)}× ${slotName(s, nm, true)}${orAny(s)}${have(s)}`), ...recipe.fin.map((f) => `${quantity(f.mb)} mB ${f.name} (fluid)`)]
@@ -1189,15 +1057,18 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
   const carve = asked.kind === 'item' ? chiselMatches(packdata.carving, { id: asked.id, meta: asked.meta, ores: asked.info?.ores ?? [] }, 'made') : []
   const carveData = carve.length > 0 ? { data: { item: { id: target.id, meta: target.meta, name: nm.name(target.id, target.meta) }, chisel: chiselData(carve, nm) } } : {}
   if (input.way !== undefined && isChiselWay(input.way) && carve.length > 0) return { content: chiselDetail(carve, target, label, nm), ...carveData, keepWhole: true }
-  // 同一个材料件矿辞名下的别的 id 是同一种东西：做它们的配方也算（高炉出的玄钢锭是 EnderIO 的那个 id）
-  const same = asked.kind === 'item' ? nm.interchangeable(asked.id, asked.meta) : undefined
-  const twins = (same?.others ?? []).filter((o) => recipes.makesOf(o.id, o.meta).length > 0)
+  // 同一种东西有两个 id 时（游戏的统一表）：点名它的机器配方还收的那几样，做它们的配方也算；
+  // 它自己没有做法、游戏把它当成另一个时（GregTech 的玄钢锭当成 EnderIO 的，高炉出的是 EnderIO 的那个 id），给做那一个的配方
+  const made = (o: { id: string; meta: number }): boolean => recipes.makesOf(o.id, o.meta).length > 0
+  const twins = (asked.kind === 'item' ? (items?.takenBy(asked.id, asked.meta) ?? []) : []).filter(made)
+  const treatedAs = asked.kind === 'item' && !made(target) ? (items?.unifiedInto(asked.id, asked.meta) ?? []).filter((o) => made(o) && !twins.includes(o)) : []
+  const same = [...twins, ...treatedAs]
   const refs =
     asked.kind === 'fluid'
       ? fluidRefs(recipes, packdata.fluids, asked.fluid.fluid, 'makes')
-      : twins.length === 0
+      : same.length === 0
         ? recipes.makesOf(target.id, target.meta)
-        : [...new Set([...recipes.makesOf(target.id, target.meta), ...twins.flatMap((o) => recipes.makesOf(o.id, o.meta))])].sort((a, b) => a - b)
+        : [...new Set([...recipes.makesOf(target.id, target.meta), ...same.flatMap((o) => recipes.makesOf(o.id, o.meta))])].sort((a, b) => a - b)
   if (refs.length === 0) {
     if (carve.length > 0) {
       return { content: [`No recipe in the recipe book makes ${label}. It is made another way:`, ...chiselSummary(carve, target, label, nm, 'made')].join('\n'), ...carveData, keepWhole: true }
@@ -1207,8 +1078,12 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     return `The recipe book has no recipe that makes ${label} (the recipe book is what this client's NEI shows, exported). The library function find_uses shows what it is used for.`
   }
   // 查的是物品时，每条配方后面算“每个成品耗多少”；流体不算（一条配方出好几种流体，按哪种算都不对）
-  const wanted = asked.kind === 'item' ? { target: { id: target.id, meta: target.meta, same: twins } } : {}
-  const twinNote = `${asked.note}${twins.length > 0 ? ` Recipes that make ${twins.map((o) => nm.label(o.id, o.meta)).join(', ')} are included: under the ore name ${same!.ore} it is the same thing (GregTech machines and "any ${same!.ore}" recipes take either).` : ''}`
+  const wanted = asked.kind === 'item' ? { target: { id: target.id, meta: target.meta, same } } : {}
+  const labels = (list: readonly PackItemInfo[]): string => list.map((o) => nm.label(o.id, o.meta)).join(', ')
+  const twinNote =
+    asked.note +
+    (twins.length > 0 ? ` Recipes that make ${labels(twins)} are included: a GregTech machine recipe that names ${label} takes ${twins.length > 1 ? 'them' : 'it'} in its place.` : '') +
+    (treatedAs.length > 0 ? ` No recipe makes this id itself; these are the recipes that make ${labels(treatedAs)}, which GregTech treats it as (a machine recipe that names ${labels(treatedAs)} takes either).` : '')
   // 按方式分组，去掉一模一样的
   const ways: Way[] = []
   const seen = new Set<string>()
@@ -1347,7 +1222,7 @@ export function recipeData(r: Recipe, nm: Namer): Record<string, unknown> {
     // 放进它自己列的材料时机器做的不是这一条（见 Recipe.starts）
     ...(r.starts !== undefined ? { starts: r.starts } : {}),
     ...(r.runsAt ? { runsAt: { eut: r.runsAt[0], ticks: r.runsAt[1] } } : {}),
-    ...(r.among !== undefined ? { among: r.among } : {}),
+    ...(r.among !== undefined ? { among: r.among, ...(r.amongOrMore ? { amongOrMore: true } : {}) } : {}),
   }
 }
 
@@ -1426,13 +1301,13 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
     refs = fluidRefs(recipes, packdata.fluids, asked.fluid.fluid, 'uses')
   } else {
     // 点名要“同一种东西的另一个 id”的机器配方也算用到它
-    const named = nm.standsInFor(asked.id, asked.meta)
+    const named = items?.unifiedInto(asked.id, asked.meta) ?? []
     const own = recipes.usesOf(asked.id, asked.meta, asked.info?.ores ?? [])
     refs = named.length > 0 ? [...new Set([...own, ...named.flatMap((o) => recipes.usesOf(o.id, o.meta))])].sort((a, b) => a - b) : own
     // 其中有一格把它排除在外的（not）不算，除非这条配方别的格收它
     const out = recipes.rulesOut(asked.id, asked.meta)
     if (out.length > 0) {
-      const taken = (ref: number): boolean => recipes.get(ref)?.in.some((s) => (s.kind === 'item' ? slotTakes(items, s, asked) : s.any.some(([id, meta]) => id === asked.id && (meta === asked.meta || meta === ANY_META)))) ?? true
+      const taken = (ref: number): boolean => recipes.get(ref)?.in.some((s) => slotTakes(items, s, asked)) ?? true
       const dropped = new Set(out.filter((ref) => !taken(ref)))
       if (dropped.size > 0) refs = refs.filter((ref) => !dropped.has(ref))
     }
@@ -1588,7 +1463,7 @@ export function processPlan(recipe: Recipe, rounds: number, have?: Carried, mold
     const stays = slot.n === 0 ? { stays: true as const } : {}
     if (slot.kind === 'item') {
       // 配方点名的那个 id 身上不够、而这一格也收的另一种够：放那一种（机器当它们是同一种东西）
-      const twin = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? have.standIns(slot.id, slot.meta).find((x) => x.count >= count && !ruledOut(slot, x)) : undefined
+      const twin = have && slot.meta !== ANY_META && have.of(slot.id, slot.meta) < count ? have.standInsFor(slot).find((x) => x.count >= count) : undefined
       if (twin) plan.inputs.push({ id: twin.id, meta: twin.meta, count, ...stays })
       else plan.inputs.push({ id: slot.id, ...(slot.meta === ANY_META ? {} : { meta: slot.meta }), count, ...stays })
       continue

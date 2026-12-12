@@ -144,6 +144,8 @@ export function writeRecipeFixture(dir: string): void {
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'items.jsonl'), `${ITEMS.map((i) => JSON.stringify(i)).join('\n')}\n`)
   fs.writeFileSync(path.join(dir, 'handlers.json'), JSON.stringify(HANDLERS))
+  // 游戏的统一表：IC2 的钢锭被当成 GregTech 的；机器配方点名的是 EnderIO 的玄钢锭，GregTech 的那个被当成它
+  fs.writeFileSync(path.join(dir, 'unified.json'), JSON.stringify({ 'IC2:itemIngot/3': 'gregtech:gt.metaitem.01/11305', 'gregtech:gt.metaitem.01/11364': 'EnderIO:itemAlloy/6' }))
   fs.writeFileSync(path.join(dir, 'recipes.jsonl'), `${RECIPE_LINES.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`)
 }
 

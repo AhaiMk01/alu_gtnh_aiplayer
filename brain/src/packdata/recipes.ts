@@ -68,14 +68,17 @@ export interface Recipe {
   /** 游戏把这条标成了“NEI 里显示用的”（GregTech 的 mFakeRecipe）：机器不是照普通办法逐条对的。不是说它做不出来。 */
   fake?: true
   /**
-   * 游戏里问出来的（tools/verify-gt-substitutes.ts --upgrade-recipes）：把这条配方自己列的材料放进机器，机器开的不是它时——
+   * 游戏里问出来的（tools/export-gt-facts.ts）：把这条配方自己列的材料放进机器，机器开的不是它时——
    * starts：开的是产物不一样的另一条配方，这是那一条的编号；
    * runsAt：开的是产物一样、耗电或时长不一样的另一条（配方页里登记了两遍），这是机器实际跑的 [每刻耗电, 时长（刻）]；
-   * among：这台机器不是开第一条对得上的，而是在对得上的全部配方里随机抽一条（太空电梯的采矿模块），这是对得上的条数。
+   * among：这台机器不是开第一条对得上的，而是在对得上的全部配方里随机抽一条（太空电梯的采矿模块），这是对得上的条数；
+   * 游戏列对得上的配方有上限，列满了时带 amongOrMore：至少这么多条。
+   * starts 是问的那一次游戏答的：同样的材料对得上两条配方时谁先，GregTech 自己的顺序在服务器两次启动之间可能不一样。
    */
   starts?: number
   runsAt?: [eut: number, ticks: number]
   among?: number
+  amongOrMore?: boolean
 }
 
 export const ANY_META = 32767
@@ -441,7 +444,10 @@ export class RecipeBook {
     if (r.fake === true) recipe.fake = true
     if (typeof r.starts === 'number' && Number.isInteger(r.starts) && r.starts >= 0 && r.starts !== ref) recipe.starts = r.starts
     if (Array.isArray(r.runsAt) && typeof r.runsAt[0] === 'number' && typeof r.runsAt[1] === 'number') recipe.runsAt = [r.runsAt[0], r.runsAt[1]]
-    if (typeof r.among === 'number' && r.among > 1) recipe.among = r.among
+    if (typeof r.among === 'number' && r.among > 1) {
+      recipe.among = r.among
+      if (r.amongOrMore === true) recipe.amongOrMore = true
+    }
     return recipe
   }
 

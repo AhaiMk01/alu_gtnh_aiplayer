@@ -17,17 +17,21 @@ import { useLocalNames } from '../src/tools/format.ts'
 import { LINE_TOOLS, runTool } from '../src/tools/index.ts'
 import type { ToolContext } from '../src/tools/types.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
-import { P, R, chest, installBase, stack, writePlanFixture } from './fixture-plan.ts'
+import { P, R, UNIFIED, chest, installBase, stack, writePlanFixture } from './fixture-plan.ts'
 import type { Box } from './fixture-plan.ts'
 import { tmpDir } from './helpers.ts'
 
-function setup(t: { after(fn: () => void): void }, boxes: Box[], extra: { items?: object[]; recipes?: object[] } = {}) {
+/** 游戏的统一表里的这几行：三种电路板都被当成占位的“任意 LV 电路板”（点名它的机器配方收它们）。 */
+const CIRCUITS_AS_ANY_LV = Object.fromEntries([0, 1, 2].map((n) => [`${P.circuit(n).id}/${n}`, 'dreamcraft:CircuitLV/0']))
+
+function setup(t: { after(fn: () => void): void }, boxes: Box[], extra: { items?: object[]; recipes?: object[]; unified?: Record<string, string> } = {}) {
   const tmp = tmpDir()
   t.after(tmp.cleanup)
   writePlanFixture(tmp.dir)
   for (const [file, rows] of [['items.jsonl', extra.items], ['recipes.jsonl', extra.recipes]] as const) {
     for (const row of rows ?? []) fs.appendFileSync(path.join(tmp.dir, file), `${JSON.stringify(row)}\n`)
   }
+  if (extra.unified) fs.writeFileSync(path.join(tmp.dir, 'unified.json'), JSON.stringify({ ...UNIFIED, ...extra.unified }))
   const packdata = loadPackData(tmp.dir)
   t.after(() => packdata.recipes?.close())
   useLocalNames(packdata.items)
@@ -90,7 +94,7 @@ describe('任何 xxx 的几种并排摆出来', () => {
     assert.doesNotMatch(res.text, /different kinds fit/)
   })
 
-  it('GregTech 机器配方点名“任意 LV 电路板”（一样东西，统一在 circuitBasic 下）：同样摆出几种电路，各数各的库存', async (t) => {
+  it('GregTech 机器配方点名“任意 LV 电路板”（游戏把三种电路板都当成它）：同样摆出几种电路，各数各的库存', async (t) => {
     const anyLv = { id: 'dreamcraft:CircuitLV', meta: 0 }
     const hull = { id: 'demo:hull', meta: 0 }
     const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3), stack(P.circuit(2), 5)])], {
@@ -99,6 +103,7 @@ describe('任何 xxx 的几种并排摆出来', () => {
         { ...hull, name: '机壳', en: 'Hull' },
       ],
       recipes: [{ h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }], eut: 24, ticks: 100 }],
+      unified: CIRCUITS_AS_ANY_LV,
     })
     const res = await run('find_recipes', { ...hull })
     assert.equal(res.ok, true)
@@ -134,6 +139,7 @@ describe('任何 xxx 的几种并排摆出来', () => {
         { h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: hull.id, meta: 0, n: 1 }, { id: hull2.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
         { h: 'gt.recipe.metalbender', in: [{ ore: 'circuitBasic', n: 1, any: [[P.circuit(0).id, 0], [P.circuit(1).id, 1], [P.circuit(2).id, 2]], more: 0 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 2 }], out: [{ id: hull.id, meta: 0, n: 1 }, { id: hull2.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
       ],
+      unified: CIRCUITS_AS_ANY_LV,
     })
     const res = await run('find_recipes', { ...hull })
     assert.equal(res.ok, true)
@@ -154,6 +160,7 @@ describe('任何 xxx 的几种并排摆出来', () => {
         { h: 'codechicken.nei.recipe.ShapedRecipeHandler', in: [{ id: anyLv.id, meta: 0, n: 1, g: 0 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1, g: 1 }], out: [{ id: crafted.id, meta: 0, n: 1 }] },
         { h: 'gt.recipe.metalbender', in: [{ id: anyLv.id, meta: 0, n: 1 }, { id: P.steelIngot.id, meta: P.steelIngot.meta, n: 1 }], out: [{ id: bent.id, meta: 0, n: 1 }], eut: 24, ticks: 100 },
       ],
+      unified: CIRCUITS_AS_ANY_LV,
     })
     const byHand = await run('find_recipes', { ...crafted })
     assert.equal(byHand.ok, true)

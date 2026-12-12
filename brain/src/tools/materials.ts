@@ -198,12 +198,12 @@ const posKey = (p: { x: number; y: number; z: number }): string => `${p.x},${p.y
 /** 接在一个容器上的漏斗、管道叫什么（只要名字；format.ts 的 attachedText 是带坐标的一整句）。 */
 const attachedNames = (attached: readonly AttachedBlock[]): string => attached.map((a) => a.name ?? a.kind ?? 'a pipe').join(', ')
 
-/** 一样东西怎么问身体：矿辞名、id/meta、不分 meta；“几种里任一种”的一种一种问（最多 ANY_QUERIES_MAX 种）。流体不问。 */
+/** 一样东西怎么问身体：矿辞名、id/meta、不分 meta；“几种里任一种”的、点名一个另收几样的，一种一种问（最多 ANY_QUERIES_MAX 种）。流体不问。 */
 function queriesOf(thing: TreeThing<unknown>): StockQuery[] {
   if (thing.fluid) return []
   if (thing.key.startsWith('ore:')) return [{ ore: thing.key.slice(4) }]
   const slot = thing.slot!
-  if (slot.kind === 'item') return [slot.meta === ANY_META ? { id: slot.id } : { id: slot.id, meta: slot.meta }]
+  if (slot.kind === 'item') return slot.meta === ANY_META ? [{ id: slot.id }] : thing.members.slice(0, ANY_QUERIES_MAX).map(({ id, meta }) => ({ id, meta }))
   return slot.any.slice(0, ANY_QUERIES_MAX).map(([id, meta]) => (meta === ANY_META ? { id } : { id, meta }))
 }
 

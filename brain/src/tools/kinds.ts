@@ -5,14 +5,16 @@
 // 排的先后也只按这些事实：库存够的在前，然后是能开工、缺得少的。
 // 同一个材料件矿辞名下的东西（不同 mod 的钢锭）本来就当同一样东西，不在这里比；工具格也不比。
 
+import { GT_MATERIAL_FORM_PREFIXES, GT_SHADOWING_PREFIXES, GT_UNIFIABLE_PREFIXES } from '../packdata/gt-unifiable.ts'
 import { ANY_META } from '../packdata/index.ts'
 import type { Recipe, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable } from '../packdata/items.ts'
+import { standIns } from '../packdata/takes.ts'
 import { lookIntoStorage } from './materials.ts'
 import type { Held } from './materials.ts'
 import { isRecycling, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
-import { availability, circuitOf, isMaterialForm, isTool, lookAround, mergedSlots, namer, quantity, signature, slotAlsoTakes, slotName, unifiedOre, wayKind } from './recipe-book.ts'
+import { availability, circuitOf, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, wayKind } from './recipe-book.ts'
 import type { Surroundings } from './recipe-book.ts'
 import type { ToolContext } from './types.ts'
 
@@ -25,10 +27,26 @@ const SHORT_SHOWN = 4
 /** 一次查询最多比这么多格。 */
 export const SLOTS_COMPARED = 2
 
-/** 这一格按哪个矿辞名放：配方写的矿辞名，或点名的那样东西的统一矿辞名（任意 LV 电路板 → circuitBasic）。 */
+/** 这一格放的东西叫哪个矿辞名：配方写的矿辞名，或点名的那样东西和它还收的那些合起来的叫法（任意 LV 电路板 → circuitBasic）。 */
 function oreOf(items: ItemTable | undefined, slot: RecipeSlot): string | undefined {
   if (slot.kind === 'ore') return slot.ore
-  return slot.kind === 'item' && slot.meta !== ANY_META ? unifiedOre(items, slot.id, slot.meta) : undefined
+  return slot.kind === 'item' && slot.meta !== ANY_META ? items?.takenOre(slot.id, slot.meta) : undefined
+}
+
+/**
+ * 这个矿辞名是不是“一定量的某种材料”（锭、粉、板）：名下是哪个 mod 出的都是同一样东西，不是几种不同的东西。
+ * 只用来定值不值得比，不用来定一格收不收（那是 packdata/takes.ts 的事）。矿辞名 = 前缀 + 材料名，取 GregTech 认的最长的前缀
+ * （packdata/gt-unifiable.ts，从它的 jar 里读出来的）；“Any”加大写开头的材料名（wireGt01AnyCopper）是材料组，不算。
+ */
+function isMaterialForm(ore: string): boolean {
+  if (GT_SHADOWING_PREFIXES.has(ore)) return false
+  for (let i = ore.length - 1; i > 0; i--) {
+    if (!/[A-Z]/.test(ore[i]!)) continue
+    const prefix = ore.slice(0, i)
+    if (GT_SHADOWING_PREFIXES.has(prefix)) return false
+    if (GT_UNIFIABLE_PREFIXES.has(prefix)) return !/^Any[A-Z]/.test(ore.slice(i)) && GT_MATERIAL_FORM_PREFIXES.has(prefix)
+  }
+  return false
 }
 
 /**
@@ -48,7 +66,7 @@ function kindsOf(items: ItemTable | undefined, slot: RecipeSlot): { id: string; 
   const listed: [string, number][] = slot.kind === 'item' ? [[slot.id, slot.meta]] : slot.any
   for (const [id, meta] of listed) if (meta !== ANY_META) out.set(`${id}/${meta}`, { id, meta })
   // 点名一个物品的格子：机器还收的那些；矿辞名的格子：登记在那个名下的
-  const more = slot.kind === 'ore' ? (items?.withOre(slot.ore) ?? []) : slot.kind === 'item' ? slotAlsoTakes(items, slot) : []
+  const more = slot.kind === 'ore' ? (items?.withOre(slot.ore) ?? []) : slot.kind === 'item' ? standIns(items, slot) : []
   for (const item of more) if (item.meta !== ANY_META) out.set(`${item.id}/${item.meta}`, { id: item.id, meta: item.meta })
   return [...out.values()]
 }
