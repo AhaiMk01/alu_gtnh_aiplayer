@@ -14,7 +14,7 @@ import { MemoryStore } from '../src/store/memory.ts'
 import { useLocalNames } from '../src/tools/format.ts'
 import { ALL_TOOLS, runTool } from '../src/tools/index.ts'
 import type { ToolContext, ToolResult } from '../src/tools/index.ts'
-import { thingKeyOfSlot } from '../src/tools/material-tree.ts'
+import { serves, thingKeyOfSlot } from '../src/tools/material-tree.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
 import { tmpDir } from './helpers.ts'
 
@@ -25,6 +25,7 @@ const X = {
   smdResistor: { id: 'gregtech:gt.metaitem.03', meta: 32011 },
   anyLvCircuit: { id: 'dreamcraft:CircuitLV', meta: 0 },
   lvCircuit: { id: 'gregtech:gt.metaitem.03', meta: 32078 },
+  otherLvCircuit: { id: 'gregtech:gt.metaitem.01', meta: 32701 },
   gtGear: { id: 'gregtech:gt.metaitem.02', meta: 31032 },
   buildcraftGear: { id: 'BuildCraft|Core:ironGearItem', meta: 0 },
   wire: { id: 'demo:wire', meta: 0 },
@@ -34,13 +35,15 @@ const X = {
   gearBox: { id: 'demo:board', meta: 3 },
   buildcraftGearBox: { id: 'demo:board', meta: 5 },
   wireBox: { id: 'demo:board', meta: 4 },
+  processorBoard: { id: 'demo:board', meta: 6 },
   glue: { id: 'demo:glue', meta: 0 },
 }
 const ITEMS = [
   { ...X.resistor, name: '电阻', en: 'Resistor', ores: ['componentCircuitResistor'] },
   { ...X.smdResistor, name: '贴片电阻', en: 'SMD Resistor', ores: ['componentCircuitResistor'] },
   { ...X.anyLvCircuit, name: '任意LV电路板', en: 'Any LV Circuit', ores: ['circuitBasic'] },
-  { ...X.lvCircuit, name: '电子电路板', en: 'Electronic Circuit', ores: ['circuitBasic'] },
+  { ...X.lvCircuit, name: '微型处理器', en: 'Microprocessor', ores: ['circuitBasic'] },
+  { ...X.otherLvCircuit, name: '集成逻辑电路板', en: 'Integrated Logic Circuit', ores: ['circuitBasic'] },
   { ...X.gtGear, name: '铁齿轮', en: 'Iron Gear', ores: ['gearGtIron', 'gearIron'] },
   { ...X.buildcraftGear, name: '铁齿轮（BC）', en: 'Iron Gear (BC)', ores: ['gearIron'] },
   { ...X.wire, name: '线', en: 'Wire', ores: ['wireGt01AnyCopper'] },
@@ -50,10 +53,11 @@ const ITEMS = [
   { ...X.gearBox, name: '齿轮盒', en: 'Gear Box' },
   { ...X.buildcraftGearBox, name: '齿轮盒（BC）', en: 'Gear Box (BC)' },
   { ...X.wireBox, name: '线盒', en: 'Wire Box' },
+  { ...X.processorBoard, name: '处理器板', en: 'Processor Board' },
   { ...X.glue, name: '胶', en: 'Glue' },
 ]
 const ASSEMBLER = 'gt.recipe.assembler'
-const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 6, read: 'gregtech' }]
+const HANDLERS = [{ key: ASSEMBLER, name: '组装机', mod: 'GregTech', machines: [], recipes: 8, read: 'gregtech' }]
 const slot = (p: { id: string; meta: number }, n: number) => ({ ...p, n })
 const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.resistor, 2)], out: [slot(X.resistorBoard, 1)], eut: 16, ticks: 100 },
@@ -62,12 +66,15 @@ const RECIPES = [
   { h: ASSEMBLER, in: [slot(X.wire, 1)], out: [slot(X.wireBox, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.glue, 1)], out: [slot(X.resistor, 1)], eut: 16, ticks: 100 },
   { h: ASSEMBLER, in: [slot(X.buildcraftGear, 1)], out: [slot(X.buildcraftGearBox, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.lvCircuit, 1)], out: [slot(X.processorBoard, 1)], eut: 16, ticks: 100 },
+  { h: ASSEMBLER, in: [slot(X.glue, 2)], out: [slot(X.otherLvCircuit, 1)], eut: 16, ticks: 100 },
 ]
 const RESISTOR_RECIPE = 0
 const CIRCUIT_RECIPE = 1
 const GEAR_RECIPE = 2
 const WIRE_RECIPE = 3
 const BUILDCRAFT_GEAR_RECIPE = 5
+const NAMED_CIRCUIT_RECIPE = 6
 
 function setup(t: { after(fn: () => void): void }, inventory: { id: string; meta: number; count: number }[] = []) {
   const tmp = tmpDir()
@@ -131,6 +138,47 @@ describe('机器配方里的材料件：GregTech 统一的才可以互换', () =
     assert.deepEqual(await s.fed(CIRCUIT_RECIPE, 3), [{ ...X.lvCircuit, count: 3 }])
   })
 
+  // 同一级的几种真电路 GregTech 不统一成一样东西：点名哪一种就只收哪一种。正式服 2026-12-09、12-11 的记录：
+  // 点名集成处理器、优质集成电路板的电路组装机配方里放优质电子电路板（同在 circuitGood 下），13 次都不开工
+  it('配方点名一种真电路（微型处理器）：不标“或任何 circuitBasic”，身上只有同级的另一种电路也不放它', async (t) => {
+    const s = setup(t, [{ ...X.otherLvCircuit, count: 2 }])
+    const line = (await s.recipeLine(X.processorBoard, NAMED_CIRCUIT_RECIPE))!
+    assert.match(line, /^#6: 1× 微型处理器 \[gregtech:gt\.metaitem\.03\/32078\] /)
+    assert.doesNotMatch(line, /or any/)
+    assert.deepEqual(await s.fed(NAMED_CIRCUIT_RECIPE), [{ ...X.lvCircuit, count: 1 }])
+  })
+
+  it('点名一种真电路的配方后面，不把同级的别的电路摆出来当成可以挑的几种', async (t) => {
+    const s = setup(t)
+    assert.doesNotMatch((await s.run('find_recipes', X.processorBoard)).content, /different kinds fit/)
+  })
+
+  it('查一种真电路的做法：不把做同级别的电路的配方算进来；查占位的“任意LV电路板”：做哪种真电路的都算', async (t) => {
+    const s = setup(t)
+    assert.doesNotMatch((await s.run('find_recipes', X.lvCircuit)).content, /are included/)
+    assert.match((await s.run('find_recipes', X.anyLvCircuit)).content, /Recipes that make 集成逻辑电路板 \[gregtech:gt\.metaitem\.01\/32701\] are included: under the ore name circuitBasic/)
+  })
+
+  it('查一种真电路的用途：点名它自己的、点名“任意LV电路板”的都算，点名同级另一种电路的不算', async (t) => {
+    const s = setup(t)
+    const own = (await s.run('find_uses', X.lvCircuit)).content
+    assert.match(own, /is an ingredient of 2 recipe\(s\)/)
+    const other = (await s.run('find_uses', X.otherLvCircuit)).content
+    assert.match(other, /is an ingredient of 1 recipe\(s\)/)
+    assert.match(other, /makes 电路板/)
+    assert.doesNotMatch(other, /处理器板/)
+  })
+
+  it('一条配方的产物合不合一格的要求：点名占位电路板的格子，哪种真电路都合；点名一种真电路的格子，只有它自己合', (t) => {
+    const s = setup(t)
+    const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
+    assert.equal(serves(slotOf(X.anyLvCircuit), X.lvCircuit, s.packdata.items), true)
+    assert.equal(serves(slotOf(X.anyLvCircuit), X.otherLvCircuit, s.packdata.items), true)
+    assert.equal(serves(slotOf(X.lvCircuit), X.lvCircuit, s.packdata.items), true)
+    assert.equal(serves(slotOf(X.lvCircuit), X.otherLvCircuit, s.packdata.items), false)
+    assert.equal(serves(slotOf(X.lvCircuit), X.anyLvCircuit, s.packdata.items), false)
+  })
+
   it('GregTech 的齿轮（gearGt）统一，别的 mod 的铁齿轮（gearIron）不统一：配方点名别的 mod 的齿轮时，不标“或任何”，身上只有 GregTech 的齿轮也不放它', async (t) => {
     const s = setup(t, [{ ...X.gtGear, count: 1 }])
     assert.doesNotMatch((await s.recipeLine(X.buildcraftGearBox, BUILDCRAFT_GEAR_RECIPE))!, /or any/)
@@ -149,12 +197,12 @@ describe('机器配方里的材料件：GregTech 统一的才可以互换', () =
     assert.deepEqual(await s.fed(WIRE_RECIPE), [{ ...X.wire, count: 1 }])
   })
 
-  it('total_materials 算“同一样东西”的键：占位电路板和真电路板合成一样（circuitBasic），别的 mod 的齿轮不并进 GregTech 的', (t) => {
+  it('total_materials 算“同一样东西”的键：占位电路板按矿辞名（circuitBasic），点名的真电路是它自己，别的 mod 的齿轮不并进 GregTech 的', (t) => {
     const s = setup(t)
     const slotOf = (p: { id: string; meta: number }): RecipeSlot => ({ kind: 'item', ...p, n: 1 }) as RecipeSlot
     const key = (p: { id: string; meta: number }) => thingKeyOfSlot(slotOf(p), s.packdata.items)
     assert.equal(key(X.anyLvCircuit), 'ore:circuitBasic')
-    assert.equal(key(X.lvCircuit), 'ore:circuitBasic')
+    assert.equal(key(X.lvCircuit), 'gregtech:gt.metaitem.03/32078')
     assert.equal(key(X.resistor), 'ore:componentCircuitResistor')
     assert.equal(key(X.smdResistor), 'ore:componentCircuitResistor')
     assert.equal(key(X.gtGear), 'ore:gearGtIron')
