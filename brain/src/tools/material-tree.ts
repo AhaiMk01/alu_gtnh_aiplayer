@@ -15,7 +15,7 @@
 import { ANY_META } from '../packdata/index.ts'
 import type { Recipe, RecipeBook, RecipeFluid, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable } from '../packdata/items.ts'
-import { circuitOf, isTool, mergedSlots, takes, unifiedOre } from './recipe-book.ts'
+import { circuitOf, isTool, mergedSlots, slotTakes, unifiedOre } from './recipe-book.ts'
 
 /** 一样东西最多看这么多种物品（一个矿辞名下登记的）、这么多条配方。 */
 const MEMBERS_MAX = 80
@@ -135,7 +135,7 @@ export function serves(slot: RecipeSlot, out: { id: string; meta: number }, item
   if (slot.kind === 'item') {
     if (slot.id === out.id && (slot.meta === ANY_META || slot.meta === out.meta)) return true
     // 这一格还收的别的物品也合（EnderIO 的玄钢锭和 GregTech 的玄钢锭；点名“任意 LV 电路板”的格子和每一种 LV 电路）
-    return slot.meta !== ANY_META && takes(items, slot, out)
+    return slotTakes(items, slot, out)
   }
   if (slot.any.some(([id, meta]) => id === out.id && (meta === ANY_META || meta === out.meta))) return true
   return slot.kind === 'ore' && items?.get(out.id, out.meta)?.ores?.includes(slot.ore) === true

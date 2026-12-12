@@ -35,6 +35,8 @@ export class ItemTable {
   private unifiesTo: Map<string, string> | undefined
   /** 由上面那张表算出来的：机器配方点名这个物品（"id/meta"）时，这一格还收哪些别的物品，它们合起来叫哪个矿辞名。 */
   private takes: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
+  /** 同上，按 id：被当成“这个 id 哪个 meta 都算”的那些物品，点名这个 id 任何 meta 的格子都收。 */
+  private takesAnyMeta: Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined
 
   constructor(items: Iterable<PackItemInfo>) {
     for (const item of items) {
@@ -100,12 +102,17 @@ export class ItemTable {
 
   /**
    * 装上从游戏里问来的统一表（unified.json，tools/export-gt-unified.py 写的）：键是放进去的物品，值是 GregTech 把它当成的那个，
-   * 都写成 "id/meta"。机器配方点名“值”的格子，放“键”进去也开工。
+   * 都写成 "id/meta"。机器配方点名“值”的格子，放“键”进去也开工。值的 meta 是 32767 时是“这个 id 的哪个 meta 都算”
+   * （植物魔法的三种海晶石都被当成 Botania:prismarine/32767）：点名这个 id 任何一个 meta 的格子都收它。
    */
   setUnified(pairs: Iterable<readonly [string, string]>): void {
     this.unifiesTo = new Map()
-    for (const [given, target] of pairs) if (given !== target && this.byKey.has(given) && this.byKey.has(target)) this.unifiesTo.set(given, target)
+    for (const [given, target] of pairs) {
+      if (given === target || !this.byKey.has(given)) continue
+      if (this.byKey.has(target) || target.endsWith(`/${ANY_META}`)) this.unifiesTo.set(given, target)
+    }
     this.takes = undefined
+    this.takesAnyMeta = undefined
   }
 
   /** 有没有从游戏里问来的统一表。没有时，哪些物品在机器配方里可以互相顶替只能按矿辞名的前缀估。 */
@@ -124,7 +131,7 @@ export class ItemTable {
    * 收哪些看 takenBy。只在 knowsUnified 时有意义。
    */
   takenOre(id: string, meta: number): string | undefined {
-    return this.taken()?.get(`${id}/${meta}`)?.ore
+    return this.takenAt(id, meta)?.ore
   }
 
   /**
@@ -132,22 +139,51 @@ export class ItemTable {
    * 收不收以这里为准（ingotTin 名下有匠魂的锡锭，点名锡锭的格子不收它）。只在 knowsUnified 时有意义。
    */
   takenBy(id: string, meta: number): readonly PackItemInfo[] {
-    return this.taken()?.get(`${id}/${meta}`)?.others ?? []
+    return this.takenAt(id, meta)?.others ?? []
   }
 
-  /** 统一表里这个物品被当成的那一个；它就是它自己时是 undefined。 */
-  unifiedInto(id: string, meta: number): PackItemInfo | undefined {
+  /** 机器配方点名 named 的格子，按统一表收不收 given（不是同一个物品时）。 */
+  unifies(named: { id: string; meta: number }, given: { id: string; meta: number }): boolean {
+    const target = this.unifiesTo?.get(`${given.id}/${given.meta}`)
+    return target !== undefined && (target === `${named.id}/${named.meta}` || target === `${named.id}/${ANY_META}`)
+  }
+
+  /** 反过来：统一表里，点名哪些物品的格子收这个物品（被当成“哪个 meta 都算”的，是同样被这样当的那几个）。 */
+  unifiedInto(id: string, meta: number): readonly PackItemInfo[] {
     const target = this.unifiesTo?.get(`${id}/${meta}`)
-    return target === undefined ? undefined : this.byKey.get(target)
+    if (target === undefined) return []
+    if (!target.endsWith(`/${ANY_META}`)) return [this.byKey.get(target)!]
+    return this.takenAt(id, meta)?.others ?? []
   }
 
-  private taken(): Map<string, { ore: string | undefined; others: PackItemInfo[] }> | undefined {
+  private takenAt(id: string, meta: number): { ore: string | undefined; others: PackItemInfo[] } | undefined {
     if (!this.unifiesTo) return undefined
+    this.taken()
+    return this.takes!.get(`${id}/${meta}`) ?? (meta === ANY_META ? undefined : this.takesAnyMeta!.get(id))
+  }
+
+  private taken(): void {
+    if (!this.unifiesTo) return
     if (!this.takes) {
       this.takes = new Map()
+      this.takesAnyMeta = new Map()
       for (const [given, target] of this.unifiesTo) {
+        if (target.endsWith(`/${ANY_META}`)) {
+          const id = target.slice(0, target.lastIndexOf('/'))
+          const all = this.takesAnyMeta.get(id) ?? this.takesAnyMeta.set(id, { ore: undefined, others: [] }).get(id)!
+          all.others.push(this.byKey.get(given)!)
+          continue
+        }
         const entry = this.takes.get(target) ?? this.takes.set(target, { ore: undefined, others: [] }).get(target)!
         entry.others.push(this.byKey.get(given)!)
+      }
+      // “哪个 meta 都算”的那几个：点名其中一个的格子收其余的；点名这个 id 别的 meta 的格子收它们全部（takesAnyMeta）
+      for (const all of this.takesAnyMeta.values()) {
+        for (const one of all.others) {
+          const key = `${one.id}/${one.meta}`
+          const entry = this.takes.get(key) ?? this.takes.set(key, { ore: undefined, others: [] }).get(key)!
+          for (const o of all.others) if (o !== one) entry.others.push(o)
+        }
       }
       for (const [target, entry] of this.takes) {
         // 叫法：那些物品都登记在它名下的矿辞名，名下东西最少的那个（正好就是它们的最好）
@@ -166,7 +202,6 @@ export class ItemTable {
         if (this.withOre(entry.ore).filter((m) => m.meta !== ANY_META).length !== entry.others.length + 1) entry.ore = undefined
       }
     }
-    return this.takes
   }
 
   /** 登记在这个矿辞名下的物品。 */
