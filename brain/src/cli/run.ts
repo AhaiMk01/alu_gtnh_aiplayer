@@ -92,6 +92,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       fs.writeFileSync(file, image.data)
       return file.replaceAll('\\', '/')
     },
+    fleetDir: settings.fleetDir,
     home: os.homedir(),
     protocolDoc: path.resolve(BRAIN_ROOT, '..', 'docs', 'PROTOCOL.md').replaceAll('\\', '/'),
     productionManual: path.join(BRAIN_ROOT, 'manuals', 'production.md').replaceAll('\\', '/'),

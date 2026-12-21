@@ -1214,7 +1214,7 @@ async function main(): Promise<void> {
 
   const child = spawn(process.execPath, ['--disable-sigusr1', 'src/main.ts'], {
     cwd: BRAIN,
-    env: { ...process.env, AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: String(BRAIN_PORT), AIPLAYER_DATA_DIR: DATA_DIR, AIPLAYER_BRIDGE_PORT: String(BRIDGE_PORT), AIPLAYER_BRIDGE_TOKEN: TOKEN, AIPLAYER_PACKDATA: PACKDATA },
+    env: { ...process.env, AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: String(BRAIN_PORT), AIPLAYER_DATA_DIR: DATA_DIR, AIPLAYER_FLEET_DIR: process.env.AIPLAYER_FLEET_DIR ?? path.join(DATA_DIR, 'fleet'), AIPLAYER_BRIDGE_PORT: String(BRIDGE_PORT), AIPLAYER_BRIDGE_TOKEN: TOKEN, AIPLAYER_PACKDATA: PACKDATA },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   let ready = false

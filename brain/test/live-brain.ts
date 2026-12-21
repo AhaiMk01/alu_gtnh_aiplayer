@@ -157,6 +157,7 @@ export async function startBrain(dataDir: string, password?: string, panelPort =
     env: {
       ...env,
       AIPLAYER_DATA_DIR: dataDir,
+      AIPLAYER_FLEET_DIR: path.join(dataDir, 'fleet'),
       AIPLAYER_PANEL_HOST: '127.0.0.1',
       AIPLAYER_PANEL_PORT: String(panelPort),
       AIPLAYER_BRIDGE_HOST: '127.0.0.1',

@@ -328,6 +328,7 @@ describe('命令行', () => {
           pictures.push(file)
           return file
         },
+        fleetDir: path.join(tmp.dir, 'fleet'),
         home: tmp.dir,
         protocolDoc: '/repo/docs/PROTOCOL.md',
         productionManual: '/repo/brain/manuals/production.md',
@@ -465,7 +466,7 @@ describe('命令行', () => {
     t.after(() => client.stop())
     const lookups = new Lookups({ requester: new ReadOnlyBridge(client), status: () => client.status(), packdataParts: () => ['items', 'recipes'] })
     let out = ''
-    const env = { bin: 'gtnh', lookups, write: (text: string) => void (out += text), savePicture: () => '', home: '', protocolDoc: '', productionManual: '' }
+    const env = { bin: 'gtnh', lookups, write: (text: string) => void (out += text), savePicture: () => '', fleetDir: '', home: '', protocolDoc: '', productionManual: '' }
     assert.equal(await runCli(['status'], env), 1)
     assert.match(out, /^game: down\nreason: .*\npackdata\[2\]: items,recipes\nhelp: commands that read the pack .* still work/)
     out = ''

@@ -7,11 +7,13 @@
 // 命令行自己的几项，环境变量和 tools/local.env 里都可以写：
 //   AIPLAYER_CLI_BOT=名字      没说 --bot 时从谁那儿看
 //   AIPLAYER_CLI_PLAYER=名字   查任务书进度没说看谁时看谁的
+//   AIPLAYER_FLEET_DIR=目录    几个大脑互相登记的目录（默认 brain/data/fleet）；大脑那边只认同名的环境变量
 //   AIPLAYER_CLI_PLANS=目录    产线分析存哪儿（默认 brain/data/cli/production-plans）。指到某个大脑数据目录里的 production-plans，
 //                              那个 bot 和它的面板就看得到这里算的分析：记录是只增不改的一个个文件，两边一起写没有冲突
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { DEFAULT_FLEET_DIR } from '../fleet/registry.ts'
 import { DEFAULT_BRIDGE_PORT, DEFAULT_PACKDATA_DIR, overridesFromEnv } from '../store/config.ts'
 
 export interface LocalSettings {
@@ -24,6 +26,8 @@ export interface LocalSettings {
   packdataDir: string
   /** 产线分析存在哪个目录。 */
   plansDir: string
+  /** 几个大脑互相登记的目录。 */
+  fleetDir: string
   /** tools/local.env 的绝对路径（文件不在也给）：缺配置时报错里指给人看该写进哪个文件。 */
   envFile: string
   bot?: string
@@ -67,6 +71,7 @@ export function localSettings(env: NodeJS.ProcessEnv, brainRoot: string): LocalS
     tokenFile,
     packdataDir: path.resolve(brainRoot, fromEnv.packdataDir ?? text(file.AIPLAYER_PACKDATA) ?? DEFAULT_PACKDATA_DIR),
     plansDir: path.resolve(brainRoot, plans ?? path.join('data', 'cli', 'production-plans')),
+    fleetDir: path.resolve(brainRoot, text(env.AIPLAYER_FLEET_DIR) ?? text(file.AIPLAYER_FLEET_DIR) ?? DEFAULT_FLEET_DIR),
     envFile,
     ...(bot !== undefined ? { bot } : {}),
     ...(player !== undefined ? { player } : {}),

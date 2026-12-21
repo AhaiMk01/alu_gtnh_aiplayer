@@ -5,7 +5,7 @@
 import { editTodo, refreshTodo, removeTodo } from './data.js'
 import { ApiError, button, dateTime, h } from './ui.js'
 
-export const TODO_BY = { talk: '对话线', work: '干活线', owner: '你' }
+export const TODO_BY = { talk: '对话线', work: '干活线', owner: '你', agent: '外部 agent' }
 const STATE_LABELS = { open: '没做', waiting: '在等人', done: '做完了' }
 
 /**
@@ -62,7 +62,7 @@ function shortWhen(ms) {
 /** 谁写的、什么时候；改过的再写谁改的；做完的写什么时候做完。 */
 function metaLine(item) {
   const who = (by) => TODO_BY[by] ?? by
-  const bits = [h('span', null, h('span', { class: `todo-by by-${item.by}`, text: who(item.by) }), h('span', { title: dateTime(item.at), text: ` ${shortWhen(item.at)} 写的` }))]
+  const bits = [h('span', null, h('span', { class: `todo-by by-${item.by}`, text: item.from ? `${item.from}（外部 agent）` : who(item.by) }), h('span', { title: dateTime(item.at), text: ` ${shortWhen(item.at)} 写的` }))]
   if (item.state === 'done' && item.doneAt) bits.push(h('span', { title: dateTime(item.doneAt) }, item.changedBy ? h('span', { class: `todo-by by-${item.changedBy}`, text: who(item.changedBy) }) : null, ` ${shortWhen(item.doneAt)} 勾掉的`))
   else if (item.changedBy && item.changedAt) bits.push(h('span', { title: dateTime(item.changedAt) }, h('span', { class: `todo-by by-${item.changedBy}`, text: who(item.changedBy) }), ` ${shortWhen(item.changedAt)} 改过`))
   return h('div', { class: 'todo-meta' }, bits.flatMap((b, n) => (n === 0 ? [b] : [h('span', { class: 'faint', text: '·' }), b])))

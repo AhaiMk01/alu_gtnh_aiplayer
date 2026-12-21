@@ -41,7 +41,7 @@ function closeViewer3d() {
 /** 草稿的图的地址。图是大脑画的，和它（模型）用 view_draft 要到的是同一种；带上存盘时间，草稿重存以后图跟着换。 */
 function draftPictureUrl(draft, params) {
   const q = new URLSearchParams({ name: draft.name, t: String(draft.savedAt ?? 0), ...params })
-  return `/api/drafts/picture?${q}`
+  return `api/drafts/picture?${q}`
 }
 
 /** 看的是图纸的哪一块（图纸里的位置，从 0 数）：查看时服务器给的 box，之后的图、三维数据都照它要。 */
@@ -50,7 +50,7 @@ const boxParams = (box) => (box ? { x1: box.x1, x2: box.x2, y1: box.y1, y2: box.
 /** 图纸的图的地址：和草稿的同一种图（它用 view_draft 加 blueprint 看到的也是这种），带着这一份的版本号。 */
 function blueprintPictureUrl(data, params) {
   const q = new URLSearchParams({ name: data.name, ...(data.version ? { v: data.version } : {}), ...boxParams(data.box), ...params })
-  return `/api/blueprints/picture?${q}`
+  return `api/blueprints/picture?${q}`
 }
 
 /** 两种东西在查看器里不一样的地方。 */
@@ -466,7 +466,7 @@ function renderBlueprints(data) {
     const wide = usable && !big && Math.max(b.size.x, b.size.z) > maxSide
     let thumb = h('span', { class: 'draft-thumb' })
     if (usable && !big && !wide) {
-      thumb = h('img', { class: 'draft-thumb', alt: '', loading: 'lazy', src: `/api/blueprints/picture?${new URLSearchParams({ name: b.name, plain: '1', size: '96', t: `${sizeText(b.size)}-${b.blocks}` })}` })
+      thumb = h('img', { class: 'draft-thumb', alt: '', loading: 'lazy', src: `api/blueprints/picture?${new URLSearchParams({ name: b.name, plain: '1', size: '96', t: `${sizeText(b.size)}-${b.blocks}` })}` })
       thumb.addEventListener('click', () => open(viewBtn))
       // 小图没出来（游戏断了、图纸读不出来）：空着就好，点“查看”会说原因
       thumb.addEventListener('error', () => (thumb.style.visibility = 'hidden'))
@@ -608,7 +608,7 @@ function renderImages(data) {
     return h(
       'li',
       { class: 'with-thumb' },
-      h('img', { class: 'thumb', alt: '', loading: 'lazy', src: `/api/images/file?name=${encodeURIComponent(i.name)}&t=${i.uploadedAt}` }),
+      h('img', { class: 'thumb', alt: '', loading: 'lazy', src: `api/images/file?name=${encodeURIComponent(i.name)}&t=${i.uploadedAt}` }),
       h('div', { class: 'grow' }, h('span', { class: 'mono', text: i.name })),
       h('span', { class: 'muted', text: `${i.width}×${i.height} 像素，${fileSize(i.bytes)}，${when(i.uploadedAt)}` }),
       delBtn,

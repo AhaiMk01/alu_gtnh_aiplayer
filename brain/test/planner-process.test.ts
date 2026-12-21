@@ -91,7 +91,7 @@ return {id:first.data.id,nativeContractFound:true,staticAnalysis:saved.data.summ
   await new Promise<void>(resolve => reservation.close(() => resolve()))
   const child = spawn(process.execPath, ['--disable-sigusr1', path.join(root, 'src/main.ts')], {
     cwd: tmp.dir,
-    env: { PATH: path.dirname(process.execPath), AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_PACKDATA: pack,
+    env: { PATH: path.dirname(process.execPath), AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_FLEET_DIR: path.join(tmp.dir, 'fleet'), AIPLAYER_PACKDATA: pack,
       AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: String(panelPort), AIPLAYER_BRIDGE_PORT: '25682' },
     stdio: ['pipe', 'pipe', 'pipe'],
   })

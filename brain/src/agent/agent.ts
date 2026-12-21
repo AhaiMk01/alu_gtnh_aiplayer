@@ -745,7 +745,7 @@ export class Agent {
     }
 
     // 有人说话（对话线）、对话线交来了事（干活线）：都是“有人介入了”
-    if (isHumanInput(ev) || ev.type === 'told') {
+    if (isHumanInput(ev) || ev.type === 'told' || ev.type === 'job') {
       this.failureStreak = 0
       if (ev.type === 'chat') {
         this.lastExchange.set(ev.player.toLowerCase(), now)

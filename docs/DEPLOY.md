@@ -124,6 +124,10 @@ tools/live log | grep 口令      # 首次启动打印的面板口令
    服务器装了 Yes Steve Model（`ysmu`）的话，它的模型用 `aiplayer model 名字 模型名 [贴图名]` 设，只写 `aiplayer model 名字` 列出服务器加载了哪些模型。模型放在 `$SERVER/config/ysmu/custom/`，改了以后 `/ysm reload`。`ysmu` 的 1.0 系列和 1.9 系列（wufe8 的构建）都认；1.9 系列自带的模型在 `builtin/` 下成包，名字带包名，如 `wine_fox/07_jk`。看得见模型的客户端也要装同一版 `ysmu`，没装的连不上。
 6. 在游戏里叫它的名字说话。
 
+## 几个 bot
+
+一个大脑管一个 bot：每个各有自己的 `AIPLAYER_DATA_DIR` 和面板端口。用同一份代码起的几个大脑会互相登记，打开任何一个面板、登录一次就能管全部，不用另外配。几个大脑分在不同的目录里跑时，给它们设同一个 `AIPLAYER_FLEET_DIR`。升级时把几个大脑一起重启：没更新的那个不会登记。
+
 ## 更新
 
 - **只改大脑**（提示词、模型、决策逻辑）：`systemctl --user restart aiplayer-brain`。游戏不受影响，它正在做的任务也不受影响。

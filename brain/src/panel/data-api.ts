@@ -467,6 +467,17 @@ export function todoEdit(todo: TodoPanelAccess | undefined, body: Record<string,
   }
 }
 
+/** GET /api/summary：总览里一个 bot 的一格。身体问不到时那几项不给，原因在 status 的 body.error 里。 */
+export async function panelSummary(status: Promise<unknown>, body: () => ReturnType<BridgeApi['botStatus']>, todo: TodoPanelAccess | undefined): Promise<unknown> {
+  const [state, bot] = await Promise.all([status, body().catch(() => undefined)])
+  return {
+    status: state,
+    bot: bot ? { online: bot.online === true, dim: bot.dim, block: bot.block, health: bot.health, food: bot.food } : null,
+    todo: todoCounts(todo?.list() ?? []),
+    jobsWaiting: (todo?.list() ?? []).filter((i) => i.by === 'agent' && i.state === 'waiting').map((i) => ({ id: i.id, waitingFor: i.waitingFor })),
+  }
+}
+
 /** DELETE /api/todo { id }：删一条。 */
 export function todoDelete(todo: TodoPanelAccess | undefined, body: Record<string, unknown>, now: number, reject: Reject): unknown {
   if (!todo) return reject(503, 'unavailable', '这个大脑上没有工作清单')

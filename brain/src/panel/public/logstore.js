@@ -82,7 +82,7 @@ export const lastId = () => {
 export function startLog() {
   if (stream) return
   logState.stream = 'connecting'
-  stream = new EventSource(`/api/events?after=${lastId()}`)
+  stream = new EventSource(`api/events?after=${lastId()}`)
   stream.onopen = () => {
     const wasBroken = logState.stream === 'retrying'
     logState.stream = 'live'

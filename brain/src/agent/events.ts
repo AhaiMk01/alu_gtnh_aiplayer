@@ -1,5 +1,6 @@
 // agent 的输入事件：来自 bridge 的游戏事件，加上大脑自己产生的（面板指令、提醒、内部通知）。
 
+import { JOB_NOTE_MAX_CHARS } from '../store/todo.ts'
 import type { BridgeEvent, PlayerView, SeenBlock, TaskInfo } from '../bridge/protocol.ts'
 import { compactJson, nameOf, taskLines, trimTaskResult, withLocalNames } from '../tools/format.ts'
 
@@ -38,6 +39,11 @@ export type AgentEvent =
    * 由程序原样附上（带站位和指向），不是转述。saidBefore：这一轮的原话已经随上一条附过了，这一条不再重复。
    */
   | { type: 'told'; time: number; text: string; said: SaidEvent[]; saidBefore?: boolean }
+  /**
+   * 游戏外的 agent 直接交给干活线的活（panel/jobs.ts），清单上的第 id 条。what：new 新派的；answer 回答它在等的事、或者补充；
+   * withdrawn 不要了（已经从清单上拿掉）。
+   */
+  | { type: 'job'; time: number; what: 'new' | 'answer' | 'withdrawn'; id: number; from: string; text: string }
   /** 干活线被叫停了（对话线的 stop_work，或主人在面板上按的总停止）。只是告诉它发生了什么，不叫醒它。 */
   | { type: 'halted'; time: number; by: 'talk' | 'panel'; reason: string; said: SaidEvent[] }
   /**
@@ -264,6 +270,12 @@ export function describeEvent(ev: AgentEvent): string {
       return ev.text
     case 'told':
       return `对话线交给你的（这一句是它写的）：${ev.text}${saidBlock(ev.said, ev.saidBefore === true ? '（这一轮里的人的原话已经随上一条附过，这里不重复。）' : '（这次没有附原话：对话线这一轮不是被谁说的话叫醒的，是它自己的决定。）')}`
+    case 'job':
+      if (ev.what === 'withdrawn') return `${ev.from}（游戏外的 agent）不要清单第 #${ev.id} 条了，已经从清单上拿掉：${ev.text}\n  正在为它做的事停下；和它无关的不用动。`
+      return (
+        (ev.what === 'new' ? `${ev.from}（游戏外的 agent，替主人派活）交给你一件事，记在清单第 #${ev.id} 条：${ev.text}` : `${ev.from}（游戏外的 agent）对清单第 #${ev.id} 条说：${ev.text}`) +
+        `\n  它看不到你写的字，也看不到游戏里的聊天，只看得到清单这一条。做完了用 todo 把 #${ev.id} 标 done，结果写进 note（带上名字、数量、位置，最多 ${JOB_NOTE_MAX_CHARS} 字）；做不成也标 done，note 以“没做成：”开头写明原因；缺的答案只有它能给时标 waiting，把问题写进 waitingFor，它会回你。`
+      )
     case 'halted':
       return (
         `你被叫停了（${ev.by === 'panel' ? '主人在控制面板上按的停止' : '对话线叫的'}）${ev.reason ? `：${ev.reason}` : '。'}` +

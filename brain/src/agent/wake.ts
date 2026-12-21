@@ -58,6 +58,7 @@ export interface WakeDecision {
     | 'low_health'
     | 'notice'
     | 'told'
+    | 'job'
     | 'worker'
     | 'todo'
     | 'helper'
@@ -155,6 +156,8 @@ export function decideWake(ev: AgentEvent, policy: WakePolicy, state: WakeState)
     // 两条线之间的往来：交来的事、汇报和提问都要处理；“被叫停了”只是让它知道，不为它另想一轮
     case 'told':
       return yes('told')
+    case 'job':
+      return yes('job')
     // 干活线还在等自己的任务或例程时留下的话、中途的普通汇报只作背景：它们不等谁回话（任务结束时它自己会接着做），
     // 不用对话线为这句话想一轮。叫醒对话线的是提问、它停下来留的话、出了状况
     case 'worker':

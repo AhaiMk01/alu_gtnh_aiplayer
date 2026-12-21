@@ -7,6 +7,7 @@ import { clearLog, startLog } from './logstore.js'
 import { tickClocks } from './logview.js'
 import { SLOW_STEP_MS, STALE_TASK_MS, renderSide, taskStaleMs } from './side.js'
 import { $, act, api, bus } from './ui.js'
+import * as pageBots from './page-bots.js'
 import * as pageNow from './page-now.js'
 import * as pageChat from './page-chat.js'
 import * as pageTodo from './page-todo.js'
@@ -15,6 +16,7 @@ import * as pageBuild from './page-build.js'
 import * as pageSettings from './page-settings.js'
 
 const PAGES = {
+  bots: { title: '全部 bot', module: pageBots },
   now: { title: '现在', module: pageNow },
   chat: { title: '对话', module: pageChat },
   todo: { title: '清单', module: pageTodo },
@@ -180,6 +182,7 @@ function paintSide() {
   count.textContent = unread > 0 ? String(unread) : ''
 }
 
+bus.on('fleet', () => pageBots.renderSwitcher($('#side-bots'), $('#nav-bots-count')))
 bus.on('status', paintSide)
 bus.on('status', setTitle)
 bus.on('overview', setTitle)

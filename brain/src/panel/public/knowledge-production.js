@@ -197,8 +197,8 @@ export function showProduction(el, selectedId) {
         summary.error ? h('p', { class: 'production-warning', text: `${summary.error.code}: ${summary.error.message}` }) : null,
         h('p', { class: 'muted', text: '物品按 item/s、流体按 mB/s（1 GT L = 1 mB）。平均耗电不是整数机台的运行供电容量；蒸汽、运行功率和机型条件请看机器完整参数。外部流的不同原版视图不可重复相加。' }),
         h('div', { class: 'production-actions' }, select,
-          h('a', { class: 'button small', href: `/api/production/export?id=${encodeURIComponent(selectedId)}`, text: '下载完整分析 JSON' }),
-          h('a', { class: 'button small', href: `/api/production/export?id=${encodeURIComponent(selectedId)}&format=project`, text: '下载原始计划 JSON' })),
+          h('a', { class: 'button small', href: `api/production/export?id=${encodeURIComponent(selectedId)}`, text: '下载完整分析 JSON' }),
+          h('a', { class: 'button small', href: `api/production/export?id=${encodeURIComponent(selectedId)}&format=project`, text: '下载原始计划 JSON' })),
         gameActions(selectedId),
         entries(data.items, section), pagination(data, (next) => loadReport(section, next)))
     } catch (error) {

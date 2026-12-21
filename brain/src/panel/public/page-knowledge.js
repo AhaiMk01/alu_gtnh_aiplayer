@@ -307,7 +307,7 @@ function renderFeedback(data) {
     loadFeedback()
   })
   // 导出的就是现在筛出来的这些，连同每条附带的现场
-  const exportLink = h('a', { class: 'button', href: `/api/feedback/export${feedbackQuery()}`, download: '', text: `导出这 ${list.length + (data.more ?? 0)} 条` })
+  const exportLink = h('a', { class: 'button', href: `api/feedback/export${feedbackQuery()}`, download: '', text: `导出这 ${list.length + (data.more ?? 0)} 条` })
   const items = list.map((r) => {
     const b = h(
       'button',

@@ -1,6 +1,7 @@
 // 组装并启动大脑服务。
 //   node src/main.ts
 // 环境变量：AIPLAYER_DATA_DIR、AIPLAYER_PANEL_HOST、AIPLAYER_PANEL_PORT、
+//          AIPLAYER_FLEET_DIR（这台机器上几个大脑互相登记的目录）、
 //          AIPLAYER_BRIDGE_HOST、AIPLAYER_BRIDGE_PORT、AIPLAYER_BRIDGE_TOKEN、AIPLAYER_BRIDGE_TOKEN_FILE、AIPLAYER_PACKDATA
 
 import fs from 'node:fs'
@@ -24,6 +25,7 @@ import { loadItemIcons } from './packdata/icons.ts'
 import { loadPackData } from './packdata/index.ts'
 import { loadLooks } from './packdata/looks.ts'
 import { useLocalNames } from './tools/format.ts'
+import { DEFAULT_FLEET_DIR, FleetSeat, localUrl } from './fleet/registry.ts'
 import { PanelServer } from './panel/server.ts'
 import { PlannerEngine } from './planner/engine.ts'
 import { PlannerWorkspace } from './planner/workspace.ts'
@@ -393,8 +395,10 @@ async function main(): Promise<void> {
 
   // ── 面板 ──
   const panelRequests = new AbortController()
+  const seat = new FleetSeat(path.resolve(BRAIN_ROOT, process.env.AIPLAYER_FLEET_DIR || DEFAULT_FLEET_DIR), dataDir)
   const panel = new PanelServer({
     comeBack: (reason) => presence?.comeBack(reason) ?? Promise.resolve(),
+    fleet: seat,
     config,
     memory,
     usage,
@@ -429,6 +433,16 @@ async function main(): Promise<void> {
   })
   const want = config.panelAddress()
   const bound = await panel.listen(want.host, want.port)
+  // 登记不成（目录写不了）只是别的面板和命令行找不到它，自己照常干活
+  const announce = (): void => {
+    try {
+      seat.announce(config.get().bot.name, localUrl(bound.host, bound.port))
+    } catch (e) {
+      info(`[fleet] 没能登记到 ${seat.dir}：${errorText(e)}`)
+    }
+  }
+  announce()
+  config.onChange(announce)
   const shownHost = bound.host.includes(':') ? `[${bound.host}]` : bound.host
   info(`[panel] 面板地址：http://${shownHost}:${bound.port}/`)
   if (config.passwordGenerated) {
@@ -472,6 +486,11 @@ async function main(): Promise<void> {
       helperLlm.client?.close?.()
       bridgeClient.stop()
       await panel.close()
+      try {
+        seat.leave()
+      } catch {
+        /* 令牌只在这次启动有效，留着也用不了 */
+      }
       resumeFile.flush()
       chatLog.flush()
       process.exit(0)

@@ -58,8 +58,11 @@ import {
 } from './auth.ts'
 import type { HelperStatus, MethodsEnv, TodoPanelAccess } from './data-api.ts'
 import type { MethodAccess } from '../tools/methods.ts'
-import { blueprintRead, guideBooks, guidePage, guideSearch, helperStop, helperView, historyCompact, itemTooltips, logPage, methodsDelete, methodsList, methodsPut, panelStatus, runList, runRecords, todoDelete, todoEdit, todoList } from './data-api.ts'
+import { blueprintRead, guideBooks, guidePage, guideSearch, helperStop, helperView, historyCompact, itemTooltips, logPage, methodsDelete, methodsList, methodsPut, panelStatus, panelSummary, runList, runRecords, todoDelete, todoEdit, todoList } from './data-api.ts'
 import type { HistorySize } from './data-api.ts'
+import { FleetGateway } from './gateway.ts'
+import { jobChange, jobList } from './jobs.ts'
+import type { FleetSeat } from '../fleet/registry.ts'
 import { errorText, isRecord } from '../util.ts'
 
 export interface PanelDeps {
@@ -104,6 +107,8 @@ export interface PanelDeps {
   icons?: ItemIcons | false
   bridge: BridgeApi
   bridgeStatus(): BridgeStatus
+  /** 这个大脑在本机登记的那一条（fleet/registry.ts）。没提供时面板只管自己这一个。 */
+  fleet?: Pick<FleetSeat, 'dir' | 'id' | 'token'>
   /** 它是自动下线的话让它上来（agent/presence.ts）；不是的话什么都不做。 */
   comeBack?(reason: string): Promise<void>
   agent: {
@@ -264,6 +269,7 @@ export class PanelServer {
   private readonly deps: PanelDeps
   private readonly publicDir: string
   private readonly limiter = new LoginLimiter()
+  private readonly gateway: FleetGateway | undefined
   private readonly server: http.Server
   private readonly streams = new Set<http.ServerResponse>()
   /** 画好的草稿图：键是“草稿名、存盘时间、怎么看、多大”。 */
@@ -281,6 +287,7 @@ export class PanelServer {
 
   constructor(deps: PanelDeps) {
     this.deps = deps
+    this.gateway = deps.fleet ? new FleetGateway(deps.fleet.dir, deps.fleet.id) : undefined
     this.live = new PanelLive({ ...deps, now: () => this.now() })
     this.blueprintViews = new BlueprintViews({
       bridge: deps.bridge,
@@ -333,6 +340,20 @@ export class PanelServer {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v)
     try {
       const url = new URL(req.url ?? '/', 'http://panel.local')
+      const via = /^\/b\/([0-9a-f]{10})(\/.*)?$/.exec(url.pathname)
+      if (via) {
+        if (via[2] === undefined) {
+          res.writeHead(302, { Location: `/b/${via[1]}/` }).end()
+          return
+        }
+        // 页面和会话都是这个面板自己的，只有数据来自那个大脑
+        url.pathname = via[2]
+        if (via[2].startsWith('/api/') && !['/api/session', '/api/login', '/api/logout'].includes(via[2]) && !this.gateway?.isSelf(via[1]!)) {
+          res.setHeader('Cache-Control', 'no-store')
+          await this.forward(via[1]!, `${via[2]}${url.search}`, req, res)
+          return
+        }
+      }
       if (url.pathname.startsWith('/api/')) {
         res.setHeader('Cache-Control', 'no-store')
         await this.handleApi(req, res, url)
@@ -409,11 +430,29 @@ export class PanelServer {
     return this.deps.planner
   }
 
+  /** 别的面板、命令行拿着登记里的令牌来的。浏览器不会自己带这个头，所以不用再看 Origin。 */
+  private hasToken(req: http.IncomingMessage): boolean {
+    const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    return this.deps.fleet !== undefined && checkPassword(given, this.deps.fleet.token)
+  }
+
+  private async forward(id: string, route: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !originAllowed(req)) throw new HttpError(403, 'bad_origin', '写操作必须来自面板页面本身（Origin 不匹配）')
+    if (!this.hasSession(req)) throw new HttpError(401, 'unauthorized', '请先登录')
+    const member = this.gateway?.find(id)
+    if (!member) throw new HttpError(404, 'not_found', '没有登记过这个 bot')
+    if (member.token === '') throw new HttpError(503, 'brain_down', `${member.name} 的大脑没在运行`)
+    await this.gateway!.forward(member, route, req, res).catch((e: unknown) => {
+      throw new HttpError(503, 'brain_down', `连不上 ${member.name} 的大脑（${errorText(e)}）`)
+    })
+  }
+
   private async handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
     const method = req.method ?? 'GET'
     const route = url.pathname.slice('/api'.length)
     const isWrite = method !== 'GET' && method !== 'HEAD'
-    if (isWrite && !originAllowed(req)) {
+    const trusted = this.hasToken(req)
+    if (isWrite && !trusted && !originAllowed(req)) {
       throw new HttpError(403, 'bad_origin', '写操作必须来自面板页面本身（Origin 不匹配）')
     }
 
@@ -428,7 +467,7 @@ export class PanelServer {
       return
     }
 
-    if (!this.hasSession(req)) throw new HttpError(401, 'unauthorized', '请先登录')
+    if (!trusted && !this.hasSession(req)) throw new HttpError(401, 'unauthorized', '请先登录')
 
     if (route === '/logout' && method === 'POST') {
       res.setHeader('Set-Cookie', sessionCookie('', { secure: this.isSecure(req), clear: true, name: sessionCookieName(req) }))
@@ -582,24 +621,24 @@ export class PanelServer {
       // 下面五个是面板要的数据（形状见 docs/BRAIN_SPEC.md 的“面板的数据接口”），实现在 data-api.ts
       case 'GET /log':
         return logPage(this.deps.log, url.searchParams)
+      case 'GET /summary':
+        return this.summary()
+      // 全部 bot（本机登记过的）。self 是接请求的这个面板自己
+      case 'GET /fleet':
+        return { self: this.deps.fleet?.id ?? null, bots: (await this.gateway?.overview(() => this.summary())) ?? [] }
+      case 'GET /jobs':
+        return jobList(this.deps.todo, url.searchParams, panelReject)
+      case 'POST /jobs':
+      case 'POST /jobs/answer':
+      case 'POST /jobs/withdraw': {
+        const what = key === 'POST /jobs' ? 'new' : key === 'POST /jobs/answer' ? 'answer' : 'withdrawn'
+        const { job, event } = jobChange(this.deps.todo, what, body, this.now(), panelReject)
+        await this.deps.comeBack?.('游戏外的 agent 派了活')
+        this.deps.agent.handleEvent(event)
+        return { job }
+      }
       case 'GET /status':
-        return panelStatus(
-          {
-            agent: this.deps.agent,
-            bridge: this.deps.bridge,
-            connected: () => this.deps.bridgeStatus().state === 'connected',
-            botName: () => this.deps.config.get().bot.name,
-            model: (line) => {
-              const active = this.deps.config.lineSelection(line)
-              return active ? { provider: active.provider.label, model: active.model.name, providerId: active.provider.id, modelId: active.model.id } : undefined
-            },
-            history: (line) => this.historySize(line),
-            awayIdle: () => this.deps.config.get().bot.awayIdle,
-            environment: () => this.deps.config.get().bot.environment,
-            ...(this.deps.agent.helperOverview ? { helpers: () => this.helperStatus(8)! } : {}),
-          },
-          this.now(),
-        )
+        return this.status()
       // 对话线派出去的子思维：列表（不带过程）、一个的完整过程、停掉一个
       case 'GET /helpers': {
         const limit = Math.min(60, Math.max(1, Number(url.searchParams.get('limit') ?? 20) || 20))
@@ -885,6 +924,30 @@ export class PanelServer {
   }
 
   // ── 对话 ──
+
+  private status(): Promise<unknown> {
+    return panelStatus(
+      {
+        agent: this.deps.agent,
+        bridge: this.deps.bridge,
+        connected: () => this.deps.bridgeStatus().state === 'connected',
+        botName: () => this.deps.config.get().bot.name,
+        model: (line) => {
+          const active = this.deps.config.lineSelection(line)
+          return active ? { provider: active.provider.label, model: active.model.name, providerId: active.provider.id, modelId: active.model.id } : undefined
+        },
+        history: (line) => this.historySize(line),
+        awayIdle: () => this.deps.config.get().bot.awayIdle,
+        environment: () => this.deps.config.get().bot.environment,
+        ...(this.deps.agent.helperOverview ? { helpers: () => this.helperStatus(8)! } : {}),
+      },
+      this.now(),
+    )
+  }
+
+  private summary(): Promise<unknown> {
+    return panelSummary(this.status(), () => this.deps.bridge.botStatus(this.deps.config.get().bot.name), this.deps.todo)
+  }
 
   private async command(body: Record<string, unknown>): Promise<unknown> {
     const text = typeof body.text === 'string' ? body.text.trim() : ''
@@ -1363,7 +1426,7 @@ export class PanelServer {
     const which = look.id === BASE_LOOK ? '' : `look=${encodeURIComponent(look.id)}&`
     return sceneOf(grid, this.blockLooks(), {
       nameOf: nameOf ?? ((kind) => this.deps.design.nameOf(kind)),
-      ...(textures ? { textures, atlasUrl: `/api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}` } : {}),
+      ...(textures ? { textures, atlasUrl: `api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}` } : {}),
     })
   }
 

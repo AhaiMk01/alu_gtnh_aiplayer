@@ -223,17 +223,17 @@ export class PanelLive {
     return {
       active: look.id,
       choices: alts.length > 0 ? [{ id: BASE_LOOK, name: this.deps.looks?.baseName ?? '' }, ...alts.map((l) => ({ id: l.id, name: l.name }))] : [],
-      gui: gui ? { v: gui.version, urls: Object.fromEntries([...gui.files.keys()].map((part) => [part, `/api/gui/${part}.png?${which}v=${encodeURIComponent(gui.version)}`])) } : null,
+      gui: gui ? { v: gui.version, urls: Object.fromEntries([...gui.files.keys()].map((part) => [part, `api/gui/${part}.png?${which}v=${encodeURIComponent(gui.version)}`])) } : null,
       // 第 n 个图标在第 floor(n / (columns*rows)) 张图里，张内第 n % (columns*rows) 格；面板用到哪张才取哪张
       icons: icons
         ? {
             cell: icons.cell,
             columns: icons.columns,
             rows: icons.rows,
-            sheets: icons.files.map((_, n) => `/api/icons/sheet?${which}n=${n}&v=${encodeURIComponent(icons.version)}`),
+            sheets: icons.files.map((_, n) => `api/icons/sheet?${which}n=${n}&v=${encodeURIComponent(icons.version)}`),
           }
         : null,
-      textures: textures ? { url: `/api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}`, tile: textures.tile, columns: textures.columns, rows: textures.rows } : null,
+      textures: textures ? { url: `api/textures/atlas.png?${which}v=${encodeURIComponent(textures.version)}`, tile: textures.tile, columns: textures.columns, rows: textures.rows } : null,
     }
   }
 

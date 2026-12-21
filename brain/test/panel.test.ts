@@ -120,7 +120,8 @@ async function setup(t: { after(fn: () => void | Promise<void>): void }, env: No
 
   /** 像面板页面里的 fetch 那样发请求：带会话 cookie，写操作带同源的 Origin。 */
   const call = async (method: string, route: string, body?: unknown, headers: Record<string, string> = {}) => {
-    const res = await fetch(`${origin}${route}`, {
+    // 大脑给的图的地址是相对页面的（api/…）：和浏览器在 / 上打开时一样去解
+    const res = await fetch(new URL(route, `${origin}/`), {
       method,
       headers: {
         ...(cookie ? { cookie } : {}),
@@ -357,9 +358,9 @@ describe('面板：页面', () => {
     }
     // 各页、时间线、物品栏、三维预览都在里面
     for (const file of ['/page-now.js', '/page-chat.js', '/page-knowledge.js', '/page-build.js', '/page-settings.js', '/logmodel.js', '/items.js', '/viewer3d.js']) assert.ok(seen.has(file), file)
-    // 首页只引自己目录下的东西，不引外面的
+    // 首页只引自己目录下的东西，而且写成相对的：同一份页面在 /b/<id>/ 下打开看的是另一个 bot
     const page = (await s.call('GET', '/')).text
-    assert.deepEqual([...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !u!.startsWith('/') && !u!.startsWith('data:')), [])
+    assert.deepEqual([...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !u!.startsWith('data:')), ['style.css', 'app.js'])
   })
 })
 
@@ -1560,11 +1561,11 @@ describe('面板：对话、AI 玩家、记忆', () => {
     // 内置的颜色表里红羊毛没有贴图名，所以只有颜色；大理石不认识，颜色是配的
     assert.deepEqual(model.json.kinds[1], { key: 'minecraft:wool/14', name: '红色羊毛', count: 1, side: [151, 52, 49], top: [151, 52, 49], alpha: 1, shape: 'full', known: true })
     assert.deepEqual([model.json.kinds[2].key, model.json.kinds[2].known, model.json.kinds[2].tex], ['chisel:marble/3', false, undefined])
-    assert.deepEqual(model.json.atlas, { url: '/api/textures/atlas.png?v=2026-01-01T00%3A00%3A00Z', tile: 1, columns: 2, rows: 1 })
+    assert.deepEqual(model.json.atlas, { url: 'api/textures/atlas.png?v=2026-01-01T00%3A00%3A00Z', tile: 1, columns: 2, rows: 1 })
     assert.equal((await s.call('GET', '/api/drafts/model?name=nope')).status, 404)
 
     // 图集那张图：原样给，浏览器可以一直留着（地址里带着版本）
-    const atlas = await fetch(`${s.origin}${model.json.atlas.url}`, { headers: { cookie: s.cookie() } })
+    const atlas = await fetch(new URL(model.json.atlas.url, `${s.origin}/`), { headers: { cookie: s.cookie() } })
     assert.deepEqual([atlas.status, atlas.headers.get('content-type')], [200, 'image/png'])
     assert.match(atlas.headers.get('cache-control') ?? '', /immutable/)
     assert.deepEqual(Buffer.from(await atlas.arrayBuffer()), atlasPng)
@@ -1919,8 +1920,8 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     assert.equal(look[3].known, false)
     assert.equal(look[3].color.length, 3)
     // 面板从哪取这两张图集、怎么切
-    assert.deepEqual(live.looks.icons, { cell: 32, columns: 64, rows: 64, sheets: ['/api/icons/sheet?n=0&v=v1'] })
-    assert.deepEqual(live.looks.textures, { url: '/api/textures/atlas.png?v=t1', tile: 16, columns: 4, rows: 1 })
+    assert.deepEqual(live.looks.icons, { cell: 32, columns: 64, rows: 64, sheets: ['api/icons/sheet?n=0&v=v1'] })
+    assert.deepEqual(live.looks.textures, { url: 'api/textures/atlas.png?v=t1', tile: 16, columns: 4, rows: 1 })
 
     const sheet = await s.call('GET', '/api/icons/sheet?n=0&v=v1')
     assert.deepEqual([sheet.status, sheet.headers.get('content-type'), sheet.text], [200, 'image/png', 'not really a png'])
@@ -1949,7 +1950,7 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     await s.login()
     s.game.handlers['bot.status'] = () => ({ name: 'Alu', online: true, dim: 0, pos: { x: 0.5, y: 64, z: 0.5 }, block: { x: 0, y: 64, z: 0 }, inventory: [] })
     const live = (await s.call('GET', '/api/live')).json
-    assert.equal(live.looks.gui.urls.slot, '/api/gui/slot.png?v=2026-12-08T00%3A00%3A00Z')
+    assert.equal(live.looks.gui.urls.slot, 'api/gui/slot.png?v=2026-12-08T00%3A00%3A00Z')
     assert.deepEqual(Object.keys(live.looks.gui.urls), [...GUI_PARTS])
     // 只有一套外观：没得选
     assert.deepEqual([live.looks.active, live.looks.choices], ['', []])
@@ -1988,7 +1989,7 @@ describe('面板：“现在”页的数据（游戏里的它）', () => {
     assert.equal(s.config.get().panel.look, 'modernity')
     const after = (await s.call('GET', '/api/live')).json.looks
     assert.equal(after.active, 'modernity')
-    assert.equal(after.gui.urls.slot, '/api/gui/slot.png?look=modernity&v=m1')
+    assert.equal(after.gui.urls.slot, 'api/gui/slot.png?look=modernity&v=m1')
     assert.equal((await s.call('GET', after.gui.urls.slot)).text, 'modern slot')
     // 换了以后，页面上还没重画的旧地址照样取到原版的图，不会一半新一半旧
     assert.equal((await s.call('GET', before.gui.urls.slot)).text, 'vanilla slot')

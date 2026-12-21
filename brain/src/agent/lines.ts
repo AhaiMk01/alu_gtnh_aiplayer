@@ -180,6 +180,7 @@ export function lineOf(ev: AgentEvent): LineName | 'both' {
     case 'hurt':
     case 'bot_message':
     case 'told':
+    case 'job':
     case 'halted':
     case 'notice':
     case 'todo':
@@ -407,7 +408,7 @@ export class Lines {
     // 外面的事：有人说话、提醒到点、任务结束、死了。两条线之间“连着往来了几次”从头数
     // 别的 bot 说的话不算：两个 bot 你一句我一句，不该一次次把防空转的数清零
     const fromBot = (ev.type === 'chat' || ev.type === 'whisper') && ev.isBot === true
-    if (!fromBot && (ev.type === 'chat' || ev.type === 'whisper' || ev.type === 'panel_command' || ev.type === 'reminder' || ev.type === 'task_ended' || ev.type === 'death')) this.outside()
+    if (!fromBot && (ev.type === 'chat' || ev.type === 'whisper' || ev.type === 'panel_command' || ev.type === 'job' || ev.type === 'reminder' || ev.type === 'task_ended' || ev.type === 'death')) this.outside()
     const to = lineOf(ev)
     // 刚上线：下线期间清单上多出来的事，那时看过一眼就放下了（不在线叫醒它也没用），现在再看
     if (ev.type === 'spawned') queueMicrotask(() => this.armTodo())

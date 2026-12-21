@@ -2,11 +2,12 @@
 //   status   它现在在干什么：每条线（对话 / 干活；现在后端只有一条）各自的模型状态、例程、身体的任务。一秒一问。
 //   overview 连接、服务商和模型的清单、今日用量、意见簿没看的条数、提醒、历史。四秒一问。
 //   live     游戏里的它：血量位置、身上的东西、开着的界面、附近的人。“现在”页开着时两秒一问，别的页五秒；页面在后台时都不问。
+//   fleet    这台机器上全部 bot 各一格（“全部 bot”页和左上角的切换）。四秒一问。
 //   todo     工作清单（两条线和主人共用的那一张）。和概览一起四秒一问；在面板上改了，用改完回来的那份。
 // 后端的 /api/status 还没有时（404），从 /api/overview 里凑一个出来：只分得出“忙 / 闲 / 故障”，不知道第几步。
 
 import { LINE_NAMES } from './logmodel.js'
-import { api, bus } from './ui.js'
+import { api, apiAt, bus } from './ui.js'
 
 export const state = {
   /** 整理过的状态：{ time, agents: [...], source: 'status' | 'overview' }；还没问到是 null。 */
@@ -15,6 +16,8 @@ export const state = {
   live: null,
   /** 工作清单：{ available, counts, items }；还没问到是 null。 */
   todo: null,
+  /** 这台机器上全部 bot：{ self, bots }；还没问到是 null。 */
+  fleet: null,
   /** 最近一次没问到的原因（连不上大脑进程）；问到了就清掉。 */
   error: null,
   /** 从什么时候起问不到了（大脑那边的钟）；问得到时是 null。问不到的时候页面上留着的都是断开前的样子。 */
@@ -244,6 +247,18 @@ export async function removeTodo(id) {
   return res
 }
 
+/** 全部 bot 的样子（GET /api/fleet）：每个面板都问得到，不管现在看的是哪一个。 */
+export async function pollFleet() {
+  if (!running || document.hidden) return
+  try {
+    // 总是问打开的这个面板自己，不经它转给正在看的那个
+    state.fleet = await apiAt('/', 'GET', '/fleet')
+    bus.emit('fleet', state.fleet)
+  } catch {
+    /* 连不上时状态区已经写着了 */
+  }
+}
+
 async function pollLive() {
   if (!running || document.hidden) return
   lastLiveAt = Date.now()
@@ -258,7 +273,7 @@ async function pollLive() {
 
 /** 做了会改状态的事以后马上再问一遍，不等下一个钟点。 */
 export async function refresh() {
-  await Promise.all([pollOverview(), pollLive(), pollTodo()])
+  await Promise.all([pollOverview(), pollLive(), pollTodo(), pollFleet()])
   await pollStatus()
 }
 
@@ -277,7 +292,7 @@ export function startPolling() {
   refresh()
   timers = [
     setInterval(() => !document.hidden && pollStatus(), 1000),
-    setInterval(() => !document.hidden && (pollOverview(), pollTodo()), 4000),
+    setInterval(() => !document.hidden && (pollOverview(), pollTodo(), pollFleet()), 4000),
     setInterval(() => Date.now() - lastLiveAt >= liveEveryMs - 100 && pollLive(), 1000),
   ]
 }

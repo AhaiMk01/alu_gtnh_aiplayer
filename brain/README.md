@@ -233,6 +233,21 @@ node src/cli/main.ts <命令> --help
 
 它不是哪一个大脑的一部分：一条命令起一个进程，自己读本地资料、自己连 bridge，查完就退出，大脑开没开都能用。只读它用到的——本地资料哪一样被问到才读哪一样（`lazyPackData`），游戏用到才连——所以不查配方的命令一次三四百毫秒，要读配方册的一秒多。游戏没开时资料那一半（物品、配方、任务书、指南、结构）照常，要看世界的那一半照实说连不上、退出码 1。
 
+**给 bot 派活**：命令行自己仍然只读游戏，要做事就把活交给 bot。
+
+```sh
+gtnh bots                                                    # 有哪几个 bot，大脑开没开，在干什么
+gtnh assign clawd "拿 32 块石砖放进门口的箱子" --from Codex --wait  # 派活，等到做完或它有话要问
+gtnh job clawd 3 --wait                                      # 接着等；不带编号是列出全部
+gtnh answer clawd 3 "左边那个箱子" --wait                       # 回答它的问题
+gtnh withdraw clawd 3                                        # 这件不要了
+gtnh stop clawd                                              # 让它停下手上的一切
+```
+
+一件活就是工作清单上的一条（`by: "agent"`）：直接交给干活线，重启不丢，主人在面板的“清单”页看得到、改得了。bot 做完时标 done，结果写在备注里，`--wait` 等的就是它。接口是大脑的 `POST /api/jobs`、`/api/jobs/answer`、`/api/jobs/withdraw` 和 `GET /api/jobs`。
+
+命令行怎么找到大脑：每个大脑启动时在 `AIPLAYER_FLEET_DIR`（默认 `brain/data/fleet`）里写下自己的名字、面板地址和这次启动的令牌（`src/fleet/registry.ts`）。同一份代码起的几个大脑不用设；分在几个目录里跑时，给每个大脑和命令行设成同一个目录。读得到这个目录就能指挥这些 bot，和 `config.json` 一样别给别人看。
+
 **让 agent 知道有它**：`node src/cli/main.ts skill --agent claude`（或 `codex`、`agents`；别的用 `--install <技能目录>`）把一份技能文件写进那个 agent 的技能目录（`<目录>/gtnh/SKILL.md`）。文件从命令的清单生成，带着这份检出的绝对路径，所以不进 git；仓库挪了地方就再装一次。技能文件只讲有这个命令行、什么时候用、怎么起头，每条命令的参数 agent 用到时自己看 `--help`（那是从工具的参数 schema 来的，不会和工具对不上）。
 
 **这台服务器以外的资料**不做成命令，写在技能目录里的另一份文件 `SOURCES.md`（仓库里是 `src/cli/sources.md`，原样复制过去），`SKILL.md` 里有一句指过去，用到才读：官方维基、GTNewHorizons 各模组的仓库和更新日志、基础模组的维基、社区（B 站、MC 百科、贴吧、Reddit）。它讲的是去哪、网址怎么写、哪个站直接 `curl` 就行、哪个要用浏览器（`patchright-cli`）读、各有什么坑，以及先后信谁：这台服务器的数据最准，外面查到的配方、电压、数量先用命令核对过再告诉人；外面的攻略是给哪一版写的，拿 `status` 里的 `pack`（本地资料导出自哪个整合包）来对。那里面每个网址和每条坑都是实际走过一遍记下来的；社区站点对没登录的浏览器时好时坏，文件里照实写着。

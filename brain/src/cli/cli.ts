@@ -1,4 +1,4 @@
-// 给游戏外的 agent 用的命令行：一次查一件事，结果印在标准输出上，查完就退出。只读。
+// 给游戏外的 agent 用的命令行：一次查一件事，结果印在标准输出上，查完就退出。对游戏只读；要在游戏里做事，把活派给 bot（fleet.ts）。
 // 这里是命令怎么分、输出什么；东西从哪来（连哪个游戏、读哪份资料）由调用的人接好了递进来（run.ts；测试里递假的）。
 //
 // 给 agent 用的命令行和给人用的不大一样，这里守着的几条：
@@ -17,11 +17,12 @@ import { errorText } from '../util.ts'
 import { UsageError, helpText, knownFlags, parseArgs } from './args.ts'
 import { LOOKUPS, LOOKUP_GROUPS } from './lookups.ts'
 import type { GameState, Lookup, LookupGroup, Lookups } from './lookups.ts'
+import { FLEET_COMMANDS, runFleetCommand } from './fleet.ts'
 import { READ_ONLY_METHODS } from './read-only.ts'
 import { AGENT_SKILL_DIRS, installSkill, renderSkill } from './skill.ts'
 import { field, list, table } from './toon.ts'
 
-export const DESCRIPTION = 'Lookups and production planning for GregTech New Horizons on this server: the pack\'s items, recipes, quests, guide and structures, the live world as one of its bots sees it, and production line calculations. Reads the game, never acts in it'
+export const DESCRIPTION = 'Lookups and production planning for GregTech New Horizons on this server: the pack\'s items, recipes, quests, guide and structures, the live world as one of its bots sees it, and production line calculations. Its own requests only read the game; to have something done in it, assign a job to a bot'
 
 export interface CliEnv {
   /** 这个命令行怎么起（agent 照着敲的那一段）。 */
@@ -30,6 +31,8 @@ export interface CliEnv {
   write(text: string): void
   /** 把一张图存成文件，返回路径。out 是 --out 给的。 */
   savePicture(image: ToolImage, command: string, out: string | undefined): string
+  /** 几个大脑互相登记的目录（fleet/registry.ts）。 */
+  fleetDir: string
   /** 用户的家目录（装技能文件时找各个 agent 的技能目录）。 */
   home: string
   /** docs/PROTOCOL.md 在哪：bridge 命令指给能读文件的 agent。 */
@@ -40,7 +43,7 @@ export interface CliEnv {
   missingPackdata?: string
 }
 
-const OWN_COMMANDS = ['status', 'bridge', 'skill']
+const OWN_COMMANDS = ['status', 'bridge', 'skill', ...Object.keys(FLEET_COMMANDS)]
 
 /** 跑一条命令，返回退出码。不向外抛。 */
 export async function runCli(argv: readonly string[], env: CliEnv): Promise<number> {
@@ -63,6 +66,7 @@ async function dispatch(argv: readonly string[], env: CliEnv): Promise<number> {
   if (name === 'status') return status(rest, env)
   if (name === 'bridge') return bridge(rest, env)
   if (name === 'skill') return skill(rest, env)
+  if (Object.hasOwn(FLEET_COMMANDS, name)) return runFleetCommand(name, rest, env)
   const lookup = LOOKUPS.find((l) => l.name === name)
   if (!lookup) {
     const all = [...LOOKUPS.map((l) => l.name), ...OWN_COMMANDS]
@@ -169,6 +173,7 @@ async function home(env: CliEnv): Promise<number> {
     field('description', DESCRIPTION),
     ...stateLines(state, env),
     ...groups.map((group) => table(group, ['command', 'does'], LOOKUPS.filter((l) => l.group === group).map((l) => [l.name, l.does]))),
+    table('jobs', ['command', 'does'], Object.entries(FLEET_COMMANDS).map(([command, c]) => [command, c.does])),
     list('help', [
       `Run \`${env.bin} <command> --help\` for a command's arguments and flags`,
       'pack and plan commands work with the game stopped; world, storage and blueprints commands need the game running',

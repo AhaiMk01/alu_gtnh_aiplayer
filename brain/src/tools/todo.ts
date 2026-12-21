@@ -1,7 +1,7 @@
 // 工作清单（store/todo.ts）给模型的那一面：工具 todo（两条线都有），和每一轮“当前状态”里那几行。
 // 只陈述清单上有什么、改了什么；做不做、先做哪件由模型定。
 
-import { TodoRefused } from '../store/todo.ts'
+import { TODO_NOTE_MAX_CHARS, TODO_TEXT_MAX_CHARS, TodoRefused } from '../store/todo.ts'
 import type { TodoApplied, TodoBy, TodoEdit, TodoItem } from '../store/todo.ts'
 import { arr, bool, int, obj, str } from './schema.ts'
 import { fail } from './types.ts'
@@ -14,7 +14,7 @@ export interface TodoAccess {
   apply(edit: TodoEdit, by: TodoBy, now: number): TodoApplied
 }
 
-const WHO: Record<TodoBy, string> = { talk: 'the talk line', work: 'the work line', owner: 'your owner on the panel' }
+const WHO: Record<TodoBy, string> = { talk: 'the talk line', work: 'the work line', owner: 'your owner on the panel', agent: 'an agent outside the game' }
 
 /** 今天的写几点几分，别的日子带上月日。 */
 function when(t: number, now: number): string {
@@ -31,7 +31,7 @@ export function todoLine(i: TodoItem, now: number): string {
   const note = i.note ? ` — note: ${i.note}` : ''
   if (i.state === 'done') return `- #${i.id} done ${when(i.doneAt ?? i.changedAt ?? i.at, now)}: ${i.text}${note}`
   const state = i.state === 'waiting' ? `waiting for ${i.waitingFor ?? '?'}` : 'not done'
-  return `- #${i.id} ${state}: ${i.text} (${WHO[i.by]}, ${when(i.at, now)})${note}`
+  return `- #${i.id} ${state}: ${i.text} (${i.from ? `${i.from}, ` : ''}${WHO[i.by]}, ${when(i.at, now)})${note}`
 }
 
 const counts = (items: readonly TodoItem[]) => ({
@@ -43,6 +43,12 @@ const counts = (items: readonly TodoItem[]) => ({
 /** 做完的照做完的先后（最近的在前）。 */
 const doneLatest = (items: readonly TodoItem[]): TodoItem[] =>
   items.filter((i) => i.state === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || b.id - a.id)
+
+/** 外面派的活可以写得很长，“当前状态”每一轮都发：那里只放开头，全文用 todo 工具看。 */
+function short(i: TodoItem): TodoItem {
+  const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}… (cut; todo shows all of it)` : text)
+  return { ...i, text: cut(i.text, TODO_TEXT_MAX_CHARS), ...(i.note !== undefined ? { note: cut(i.note, TODO_NOTE_MAX_CHARS) } : {}) }
+}
 
 /** 每一轮“当前状态”里列的几条最近做完的。 */
 export const TODO_DONE_IN_STATE = 3
@@ -56,8 +62,8 @@ export function todoStateText(items: readonly TodoItem[], now: number): string {
   const notDone = items.filter((i) => i.state !== 'done')
   const done = doneLatest(items).slice(0, TODO_DONE_IN_STATE)
   const lines = [`To-do list (todo; the same list for both lines and your owner): ${c.open} not done, ${c.waiting} waiting, ${c.done} done`]
-  for (const i of notDone) lines.push(todoLine(i, now))
-  if (done.length > 0) lines.push(`Latest done:`, ...done.map((i) => todoLine(i, now)))
+  for (const i of notDone) lines.push(todoLine(short(i), now))
+  if (done.length > 0) lines.push(`Latest done:`, ...done.map((i) => todoLine(short(i), now)))
   return lines.join('\n')
 }
 

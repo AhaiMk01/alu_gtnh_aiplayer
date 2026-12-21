@@ -17,7 +17,7 @@ it('标准输入里来一行 stop：照常收尾，退出码 0；别的行不理
   delete env.AIPLAYER_BRIDGE_TOKEN_FILE
   const child = spawn(process.execPath, ['--disable-sigusr1', 'src/main.ts'], {
     cwd: BRAIN_ROOT,
-    env: { ...env, AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: '0', AIPLAYER_PACKDATA: path.join(tmp.dir, 'no-packdata') },
+    env: { ...env, AIPLAYER_DATA_DIR: tmp.dir, AIPLAYER_FLEET_DIR: path.join(tmp.dir, 'fleet'), AIPLAYER_PANEL_HOST: '127.0.0.1', AIPLAYER_PANEL_PORT: '0', AIPLAYER_PACKDATA: path.join(tmp.dir, 'no-packdata') },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let out = ''

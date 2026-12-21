@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>AI 玩家</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="login" class="login" hidden>
@@ -24,8 +24,10 @@
 
   <div id="app" class="app" hidden>
     <aside id="side" class="side" aria-label="AI 玩家的状态和导航">
+      <div id="side-bots" class="side-bots"></div>
       <div id="side-status" class="side-status" aria-live="polite"></div>
       <nav id="nav" class="nav" aria-label="页面">
+        <button type="button" data-page="bots"><span class="nav-mark" aria-hidden="true"></span>全部 bot<span id="nav-bots-count" class="count" title="有 bot 在等外部 agent 回答" hidden></span></button>
         <button type="button" data-page="now"><span class="nav-mark" aria-hidden="true"></span>现在</button>
         <button type="button" data-page="chat"><span class="nav-mark" aria-hidden="true"></span>对话</button>
         <button type="button" data-page="todo"><span class="nav-mark" aria-hidden="true"></span>清单<span id="nav-todo-count" class="count soft" title="工作清单上还没做完的（没做、在等人）" hidden></span></button>
@@ -40,6 +42,7 @@
     </aside>
 
     <main id="main" class="main">
+      <section id="page-bots" class="page page-bots" aria-label="全部 bot" hidden></section>
       <section id="page-now" class="page page-now" aria-label="现在" hidden></section>
       <section id="page-chat" class="page page-chat" aria-label="对话" hidden></section>
       <section id="page-todo" class="page page-todo" aria-label="清单" hidden></section>
@@ -50,6 +53,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

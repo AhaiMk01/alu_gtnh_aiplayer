@@ -11,8 +11,8 @@ import { readJson, writeJsonAtomic } from './files.ts'
 import { isRecord } from '../util.ts'
 
 export type TodoState = 'open' | 'waiting' | 'done'
-/** 谁写的：对话线、干活线、主人（面板）。 */
-export type TodoBy = 'talk' | 'work' | 'owner'
+/** 谁写的：对话线、干活线、主人（面板）、游戏外的 agent（派活的接口，panel/jobs.ts）。 */
+export type TodoBy = 'talk' | 'work' | 'owner' | 'agent'
 
 export interface TodoItem {
   id: number
@@ -24,6 +24,8 @@ export interface TodoItem {
   note?: string
   /** 谁写下的、什么时候（epoch ms）。 */
   by: TodoBy
+  /** by 是 agent 时：它自称是谁（“Codex”）。 */
+  from?: string
   at: number
   /** 最近一次谁改的、什么时候（写下以后没改过就没有）。 */
   changedBy?: TodoBy
@@ -45,7 +47,8 @@ export interface TodoChange {
 }
 
 export interface TodoEdit {
-  add?: { text: string; note?: string }[]
+  /** from：给了 by 就得是 agent。 */
+  add?: { text: string; note?: string; from?: string }[]
   change?: TodoChange[]
 }
 
@@ -66,6 +69,10 @@ export const TODO_DONE_KEPT = 20
 export const TODO_TEXT_MAX_CHARS = 500
 export const TODO_NOTE_MAX_CHARS = 300
 export const TODO_WAITING_MAX_CHARS = 200
+/** 游戏外的 agent 派的活：它看不到对话历史，活要一次写全，结果也只能从备注里拿，所以这两样放得长。 */
+export const JOB_TEXT_MAX_CHARS = 4000
+export const JOB_NOTE_MAX_CHARS = 2000
+export const JOB_WAITING_MAX_CHARS = 1000
 
 /** 改动不对：problems 是给模型、给面板看的那几句（英文）。 */
 export class TodoRefused extends Error {
@@ -76,7 +83,7 @@ export class TodoRefused extends Error {
   }
 }
 
-const BY: readonly TodoBy[] = ['talk', 'work', 'owner']
+const BY: readonly TodoBy[] = ['talk', 'work', 'owner', 'agent']
 const STATES: readonly TodoState[] = ['open', 'waiting', 'done']
 
 function parse(raw: unknown): TodoItem | undefined {
@@ -90,6 +97,7 @@ function parse(raw: unknown): TodoItem | undefined {
     ...(state === 'waiting' && typeof raw.waitingFor === 'string' ? { waitingFor: raw.waitingFor } : {}),
     ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
     by,
+    ...(typeof raw.from === 'string' && raw.from ? { from: raw.from } : {}),
     at: typeof raw.at === 'number' ? raw.at : 0,
     ...(BY.includes(raw.changedBy as TodoBy) ? { changedBy: raw.changedBy as TodoBy } : {}),
     ...(typeof raw.changedAt === 'number' ? { changedAt: raw.changedAt } : {}),
@@ -139,10 +147,11 @@ export class TodoStore {
   /** 加几条、改几条。有一处不对整次不做，抛 TodoRefused。 */
   apply(edit: TodoEdit, by: TodoBy, now: number): TodoApplied {
     const problems: string[] = []
-    const adds = (edit.add ?? []).map((a) => ({ text: oneLine(a.text ?? ''), note: oneLine(a.note ?? '') }))
+    const adds = (edit.add ?? []).map((a) => ({ text: oneLine(a.text ?? ''), note: oneLine(a.note ?? ''), from: a.from }))
+    const addTextMax = by === 'agent' ? JOB_TEXT_MAX_CHARS : TODO_TEXT_MAX_CHARS
     adds.forEach((a, i) => {
       if (a.text.length === 0) problems.push(`add[${i}]: the text is empty.`)
-      else if (a.text.length > TODO_TEXT_MAX_CHARS) problems.push(`add[${i}]: the text is ${a.text.length} characters (at most ${TODO_TEXT_MAX_CHARS}).`)
+      else if (a.text.length > addTextMax) problems.push(`add[${i}]: the text is ${a.text.length} characters (at most ${addTextMax}).`)
       if (a.note.length > TODO_NOTE_MAX_CHARS) problems.push(`add[${i}]: the note is ${a.note.length} characters (at most ${TODO_NOTE_MAX_CHARS}).`)
     })
     const next = this.items.map((i) => ({ ...i }))
@@ -166,15 +175,19 @@ export class TodoStore {
         continue
       }
       const item = next[index]!
+      const job = item.by === 'agent'
+      const textMax = job ? JOB_TEXT_MAX_CHARS : TODO_TEXT_MAX_CHARS
+      const noteMax = job ? JOB_NOTE_MAX_CHARS : TODO_NOTE_MAX_CHARS
+      const waitingMax = job ? JOB_WAITING_MAX_CHARS : TODO_WAITING_MAX_CHARS
       const text = c.text !== undefined ? oneLine(c.text) : undefined
       const note = c.note !== undefined ? oneLine(c.note) : undefined
       const waitingFor = c.waitingFor !== undefined ? oneLine(c.waitingFor) : undefined
       const state = c.state ?? (waitingFor !== undefined ? 'waiting' : undefined)
       if (text !== undefined && text.length === 0) problems.push(`${at}: the text is empty.`)
-      if (text !== undefined && text.length > TODO_TEXT_MAX_CHARS) problems.push(`${at}: the text is ${text.length} characters (at most ${TODO_TEXT_MAX_CHARS}).`)
-      if (note !== undefined && note.length > TODO_NOTE_MAX_CHARS) problems.push(`${at}: the note is ${note.length} characters (at most ${TODO_NOTE_MAX_CHARS}).`)
+      if (text !== undefined && text.length > textMax) problems.push(`${at}: the text is ${text.length} characters (at most ${textMax}).`)
+      if (note !== undefined && note.length > noteMax) problems.push(`${at}: the note is ${note.length} characters (at most ${noteMax}).`)
       if (waitingFor !== undefined && state !== 'waiting') problems.push(`${at}: waitingFor goes with state "waiting" (it was given with state "${state}").`)
-      if (waitingFor !== undefined && waitingFor.length > TODO_WAITING_MAX_CHARS) problems.push(`${at}: waitingFor is ${waitingFor.length} characters (at most ${TODO_WAITING_MAX_CHARS}).`)
+      if (waitingFor !== undefined && waitingFor.length > waitingMax) problems.push(`${at}: waitingFor is ${waitingFor.length} characters (at most ${waitingMax}).`)
       if (state === 'waiting' && (waitingFor ?? (item.state === 'waiting' ? item.waitingFor : undefined) ?? '').length === 0) problems.push(`${at}: "waiting" needs waitingFor: who or what it waits for.`)
       if (text === undefined && note === undefined && state === undefined) problems.push(`${at}: nothing to change (give text, note, state, waitingFor, or remove).`)
       const updated: TodoItem = { ...item }
@@ -204,7 +217,7 @@ export class TodoStore {
     for (const a of adds) {
       const id = this.nextId++
       added.push(id)
-      left.push({ id, text: a.text, state: 'open', ...(a.note ? { note: a.note } : {}), by, at: now })
+      left.push({ id, text: a.text, state: 'open', ...(a.note ? { note: a.note } : {}), by, ...(a.from ? { from: a.from } : {}), at: now })
     }
     // 做完的只留最近 TODO_DONE_KEPT 条
     const done = left.filter((i) => i.state === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || b.id - a.id)

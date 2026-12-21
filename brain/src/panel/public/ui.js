@@ -178,10 +178,14 @@ export const bus = {
   },
 }
 
-export async function api(method, path, body) {
+/** 问正在看的这个 bot：地址相对当前页面（/ 是打开的这个面板自己，/b/<id>/ 是另一个 bot）。 */
+export const api = (method, path, body) => apiAt('', method, path, body)
+
+/** base：'/' 是打开的这个面板自己，'/b/<id>/' 是哪一个 bot。 */
+export async function apiAt(base, method, path, body) {
   let res
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`${base}api${path}`, {
       method,
       credentials: 'same-origin',
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },

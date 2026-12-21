@@ -105,7 +105,7 @@ export class ReadOnlyBridge implements Requester {
       throw new BridgeError(
         known ? 'denied' : 'unknown_method',
         known
-          ? `${method} changes something in the game, and this connection only reads. Ask the bot itself (in game chat or on its panel) to do it.`
+          ? `${method} changes something in the game, and this connection only reads. Give the job to a bot instead (the assign command).`
           : `${method} is not a read-only bridge method. The ones there are: ${READ_ONLY_METHODS.join(', ')}.`,
       )
     }

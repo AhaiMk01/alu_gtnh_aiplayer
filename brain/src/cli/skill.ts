@@ -8,6 +8,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { FLEET_COMMANDS } from './fleet.ts'
 import { LOOKUPS, LOOKUP_GROUPS } from './lookups.ts'
 import type { LookupGroup } from './lookups.ts'
 
@@ -44,12 +45,12 @@ export function renderSkill(bin: string, manual: string): string {
   return [
     '---',
     `name: ${SKILL_NAME}`,
-    "description: Looks up GregTech New Horizons facts on the user's own server with the gtnh CLI. Use for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, for what is in the user's base right now (a bot's inventory, stored items, machines, blocks), to calculate a production line (machine counts, flows, power), and to research how a GTNH mechanic works, what a version changed or how players build something (wiki, changelogs, community guides).",
+    "description: Looks up GregTech New Horizons facts on the user's own server and gives work to the AI players (bots) there, with the gtnh CLI. Use to have a bot do something in the game (fetch, craft, mine, build, run machines), to follow or stop what it does, and for a GTNH item id, recipe, use, material tree, multiblock structure or quest, for the in-game guide, for what is in the user's base right now (a bot's inventory, stored items, machines, blocks), to calculate a production line (machine counts, flows, power), and to research how a GTNH mechanic works, what a version changed or how players build something (wiki, changelogs, community guides).",
     '---',
     '',
     '# gtnh',
     '',
-    'Lookups for the GTNH pack this user plays, read from the same recipe book, quest book and live world that their AI players ("bots") use, plus the production line calculator those bots use. Recipes and ids change between pack versions, so answer from these lookups. Everything here reads; nothing acts in the game.',
+    'Lookups for the GTNH pack this user plays, read from the same recipe book, quest book and live world that their AI players ("bots") use, plus the production line calculator those bots use. Recipes and ids change between pack versions, so answer from these lookups. Lookups only read the game. To get something done in it, give a bot a job.',
     '',
     'Every command is run as:',
     '',
@@ -67,6 +68,17 @@ export function renderSkill(bin: string, manual: string): string {
     ...commands,
     '',
     "Also: `status` (the live state alone), `bridge <method> '<json>'` (one read-only request in the game server's own protocol, raw JSON back; `gtnh bridge` lists the methods).",
+    '',
+    '## Giving a bot work',
+    '',
+    ...Object.values(FLEET_COMMANDS).map((c) => `- \`${c.usage}\`: ${c.does}`),
+    '',
+    '1. `gtnh bots` shows who is free. A bot whose brain is down cannot be started from here; tell the user.',
+    '2. `gtnh assign <bot> "<the job>" --from <your name> --wait`. The bot sees only this text: say what, how many, where, where the result goes and what must not be touched. Look up ids and recipes first and write them in. One job per goal; the bot picks the steps itself.',
+    '3. `state: done` carries the result in `note`; a note starting 没做成 says why it failed. `state: waiting` means it asks something: `gtnh answer`. `state: open` means it is still at it when your wait ran out: `gtnh job <bot> <number> --wait` again. Do not assign the same job twice.',
+    '4. Check what matters with the lookups (`find_in_storage`, `inspect_block`, …) before you tell the user it is done.',
+    '',
+    'Bots act on a live world other people play in. Assign only what the user asked for, and use `gtnh stop` only when they want everything that bot does stopped, also what they gave it themselves.',
     '',
     '## Planning a production line',
     '',
@@ -88,7 +100,7 @@ export function renderSkill(bin: string, manual: string): string {
     '',
     '- Items carry the Chinese name the game shows and are written `id/meta`. Pass that form back as it is printed.',
     '- Results speak to a bot: "you" is the bot (choose with `--bot <name>`), "your owner" is the human player it works for.',
-    "- Results name tools that act (craft_item, withdraw_items, build_blueprint, …). Those are the bot's. For anything to be done in the game, tell the user what to ask the bot in game chat.",
+    "- Results name tools that act (craft_item, withdraw_items, build_blueprint, …). Those are the bot's. For anything to be done in the game, assign the bot a job.",
     '- A place is `--at x,y,z`. Long results come a page at a time (`--page 2`). `--data` prints JSON where a command has it. JSON and long text can come from a file: `--project @plan.json`.',
     '- A command that cannot reach the game says so and exits 1; the pack and plan commands keep working then.',
     '',

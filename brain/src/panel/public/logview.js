@@ -113,7 +113,7 @@ async function toggleLogViewer(id, holder, btn) {
 
 function pictures(tool) {
   return tool.pictures.map((id) => {
-    const src = `/api/pictures/file?id=${encodeURIComponent(id)}`
+    const src = `api/pictures/file?id=${encodeURIComponent(id)}`
     const img = h('img', { class: 'log-picture', src, alt: '工具结果带的图', loading: 'lazy' })
     const link = h('a', { href: src, target: '_blank', rel: 'noopener', title: '点开看原图' }, img)
     img.addEventListener('error', () => link.replaceWith(h('span', { class: 'muted', text: '（这张图已经清理掉了）' })))
