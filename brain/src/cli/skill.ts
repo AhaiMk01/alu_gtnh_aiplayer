@@ -78,6 +78,8 @@ export function renderSkill(bin: string, manual: string): string {
     '3. `state: done` carries the result in `note`; a note starting 没做成 says why it failed. `state: waiting` means it asks something: `gtnh answer`. `state: open` means it is still at it when your wait ran out: `gtnh job <bot> <number> --wait` again. Do not assign the same job twice.',
     '4. Check what matters with the lookups (`find_in_storage`, `inspect_block`, …) before you tell the user it is done.',
     '',
+    '`gtnh answer` also changes a job the bot is still doing; what you say is kept on the job. `gtnh withdraw` takes a job off the list and tells the bot, but does not cancel a task its body already runs. A `warning:` line after a wait means the brain stopped answering: the job is still on its list, so ask again with `gtnh job`, do not assign it again.',
+    '',
     'Bots act on a live world other people play in. Assign only what the user asked for, and use `gtnh stop` only when they want everything that bot does stopped, also what they gave it themselves.',
     '',
     '## Planning a production line',

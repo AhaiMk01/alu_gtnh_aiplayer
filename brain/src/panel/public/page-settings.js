@@ -6,7 +6,7 @@
 //   面板口令
 //   历史和提醒 它记得的对话历史（可以清空）、今日用量、定时提醒
 
-import { actions, agentLabel, envTone, presenceOf, refresh, serverNow, state } from './data.js'
+import { actions, agentLabel, envTone, presenceOf, refresh, serverNow, state, viaOtherPanel } from './data.js'
 import { act, api, ApiError, badge, bus, button, clock, dateTime, dimName, duration, empty, field, h, kv, num, pos, put, subTabs, toast, when } from './ui.js'
 
 const TABS = [
@@ -871,7 +871,9 @@ function renderPassword() {
       toast('两次输入的新口令不一样', true)
       return
     }
-    const ok = await act(savePw, () => api('PUT', '/settings/password', { current: currentPw.value, next: next.value }), '口令已修改，别处的登录都已失效')
+    // 经另一个面板转过来的：这里的登录是那个面板的，改这个口令动不到它
+    const done = viaOtherPanel() ? '口令已修改。直接登录这个 bot 面板的都已失效；你是经另一个面板转过来的，用的是那边的登录，不受影响' : '口令已修改，别处的登录都已失效'
+    const ok = await act(savePw, () => api('PUT', '/settings/password', { current: currentPw.value, next: next.value }), done)
     if (ok) form.reset()
   })
   form.append(
@@ -879,6 +881,7 @@ function renderPassword() {
     h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'owner', hidden: true }),
     h('div', { class: 'fields' }, field('当前口令', currentPw), field('新口令（至少 8 个字符）', next), field('再输一遍新口令', repeat)),
     h('p', { class: 'hint', text: '口令保存在数据目录的 config.json 里。忘了可以直接改那个文件的 panel.password 再重启大脑。改完以后别的浏览器上的登录全部失效，这个浏览器接着能用。' }),
+    h('p', { class: 'hint', text: '本机有几个 bot 时，它们的面板互相转得到：登录了其中一个，就能转过去管另外几个，认的是登录的那个面板的口令。所以改这一个的口令，挡不住从别的面板转过来的登录；要把人挡在全部 bot 外面，每个面板的口令都要改。' }),
     h('p', { class: 'hint', text: '面板是明文 HTTP：在家里的局域网可以接受；要经过不信任的网络访问，用 SSH 隧道或带 HTTPS 的反向代理，不要把这个端口映射到公网。' }),
     h('div', { class: 'row' }, savePw),
   )

@@ -13,6 +13,7 @@ interface LogModel {
   describeArgs(raw: unknown, itemName?: (id: string, meta: number) => string | undefined): string | undefined
   turnTag(item: Json): string
   closingNow(turn: Json): boolean
+  stopResult(res: Json): { text: string; bad: boolean }
 }
 // 面板的脚本是浏览器里直接跑的 JS（没有类型声明），这里按地址载入
 const model = (await import(new URL('../src/panel/public/logmodel.js', import.meta.url).href)) as LogModel
@@ -494,5 +495,13 @@ describe('对话页的时间线：子思维', () => {
     const relay = items.find((i) => i.type === 'relay')!
     assert.deepEqual([relay.kind, relay.helper, relay.ending, relay.lane, relay.text], ['helper', 'h3', '想完了', 'both', '要 96 个钢锭'])
     assert.equal(model.recentActivity(items, 20).find((r) => r.kind === 'relay')!.label, '子思维交回')
+  })
+})
+
+describe('“全部停下”的结果写成一句', () => {
+  it('身体的任务没取消成：写成没有全停下，带上原因；停了的照样列出来', () => {
+    assert.deepEqual(model.stopResult({ ok: false, turn: true, routine: null, tasks: 0, helpers: 0, error: 'timeout: no answer' }), { bad: true, text: '没有全停下：身体的任务没取消成（timeout: no answer）；打断了正在想的那一步' })
+    assert.deepEqual(model.stopResult({ ok: true, turn: true, routine: 'r3', tasks: 2, helpers: 1 }), { bad: false, text: '已停下：打断了正在想的那一步，停了例程 r3，取消了 2 个任务，停了 1 个子思维' })
+    assert.deepEqual(model.stopResult({ ok: true, turn: false, routine: null, tasks: 0, helpers: 0 }), { bad: false, text: '没有要停的' })
   })
 })

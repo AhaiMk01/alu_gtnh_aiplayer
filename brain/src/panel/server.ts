@@ -61,7 +61,8 @@ import type { MethodAccess } from '../tools/methods.ts'
 import { blueprintRead, guideBooks, guidePage, guideSearch, helperStop, helperView, historyCompact, itemTooltips, logPage, methodsDelete, methodsList, methodsPut, panelStatus, panelSummary, runList, runRecords, todoDelete, todoEdit, todoList } from './data-api.ts'
 import type { HistorySize } from './data-api.ts'
 import { FleetGateway } from './gateway.ts'
-import { jobChange, jobList } from './jobs.ts'
+import { jobChange, jobCheck, jobList } from './jobs.ts'
+import { fromThisMachine } from '../fleet/registry.ts'
 import type { FleetSeat } from '../fleet/registry.ts'
 import { errorText, isRecord } from '../util.ts'
 
@@ -430,10 +431,13 @@ export class PanelServer {
     return this.deps.planner
   }
 
-  /** 别的面板、命令行拿着登记里的令牌来的。浏览器不会自己带这个头，所以不用再看 Origin。 */
+  /**
+   * 别的面板、命令行拿着登记里的令牌来的。浏览器不会自己带这个头，所以不用再看 Origin。
+   * 令牌只认本机来的：登记是本机的文件，用它的也只有本机的面板和命令行；面板对局域网开着时，网上抄到令牌的人用不了。
+   */
   private hasToken(req: http.IncomingMessage): boolean {
     const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
-    return this.deps.fleet !== undefined && checkPassword(given, this.deps.fleet.token)
+    return this.deps.fleet !== undefined && fromThisMachine(req.socket) && checkPassword(given, this.deps.fleet.token)
   }
 
   private async forward(id: string, route: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -632,8 +636,11 @@ export class PanelServer {
       case 'POST /jobs/answer':
       case 'POST /jobs/withdraw': {
         const what = key === 'POST /jobs' ? 'new' : key === 'POST /jobs/answer' ? 'answer' : 'withdrawn'
+        // 写错的先拒掉，不为它把下线的 bot 叫上来；收回一件活也不用它上线
+        jobCheck(this.deps.todo, what, body, panelReject)
+        if (what !== 'withdrawn') await this.deps.comeBack?.('游戏外的 agent 派了活')
+        // 改清单和交给干活线之间不等别的（见 jobChange）
         const { job, event } = jobChange(this.deps.todo, what, body, this.now(), panelReject)
-        await this.deps.comeBack?.('游戏外的 agent 派了活')
         this.deps.agent.handleEvent(event)
         return { job }
       }

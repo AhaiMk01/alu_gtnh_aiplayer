@@ -463,7 +463,8 @@ export function todoEdit(todo: TodoPanelAccess | undefined, body: Record<string,
     const res = todo.apply({ add: add as TodoEdit['add'], change: change as TodoEdit['change'] }, 'owner', now)
     return { ...res, counts: todoCounts(res.items), items: todoView(res.items, now) }
   } catch (e) {
-    return reject(400, 'bad_request', e instanceof TodoRefused ? e.problems.join(' ') : errorText(e))
+    if (e instanceof TodoRefused) return reject(400, 'bad_request', e.problems.join(' '))
+    return reject(500, 'not_saved', `工作清单没存上，什么都没改：${errorText(e)}`)
   }
 }
 

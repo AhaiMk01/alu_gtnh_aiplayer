@@ -9,15 +9,27 @@ import { errorText } from '../util.ts'
 /** 总览问一个大脑最多等多久：一个卡住的不该拖住整页。 */
 const SUMMARY_TIMEOUT_MS = 3000
 
+/**
+ * 转过去的连接上多久没有一个字节来往就算那头卡住了，断开。读的请求该很快回话，实时日志每 25 秒有一次心跳；
+ * 写的请求里有慢的（让它压缩历史要一两分钟），放得长。
+ */
+export interface ForwardTiming {
+  readIdleMs: number
+  writeIdleMs: number
+}
+const FORWARD_TIMING: ForwardTiming = { readIdleMs: 60_000, writeIdleMs: 300_000 }
+
 export type FleetRow = { id: string; name: string; up: false; reason: string } | { id: string; name: string; up: true; summary: unknown }
 
 export class FleetGateway {
   private readonly dir: string
   private readonly selfId: string
+  private readonly timing: ForwardTiming
 
-  constructor(dir: string, selfId: string) {
+  constructor(dir: string, selfId: string, timing: ForwardTiming = FORWARD_TIMING) {
     this.dir = dir
     this.selfId = selfId
+    this.timing = timing
   }
 
   isSelf(id: string): boolean {
@@ -54,7 +66,9 @@ export class FleetGateway {
         const value = req.headers[name]
         if (value !== undefined) headers[name] = value
       }
-      const out = http.request(`${member.url}${route}`, { method: req.method ?? 'GET', headers }, (answer) => {
+      const method = req.method ?? 'GET'
+      const idleMs = method === 'GET' || method === 'HEAD' ? this.timing.readIdleMs : this.timing.writeIdleMs
+      const out = http.request(`${member.url}${route}`, { method, headers, timeout: idleMs }, (answer) => {
         // 令牌对不上（那个大脑刚重启过）：不能把 401 原样给浏览器，它会当成自己的登录失效了
         if (answer.statusCode === 401) {
           answer.resume()
@@ -74,7 +88,13 @@ export class FleetGateway {
           resolve()
         })
       })
-      out.on('error', (e) => (res.headersSent ? resolve() : reject(new Error(errorText(e)))))
+      out.on('timeout', () => out.destroy(new Error(`它 ${Math.round(idleMs / 1000)} 秒没有回应`)))
+      out.on('error', (e) => {
+        if (!res.headersSent) return reject(new Error(errorText(e)))
+        // 回到一半断了：这头也断开，不让浏览器对着一条不会再有东西的连接等
+        res.destroy()
+        resolve()
+      })
       // 浏览器走了（关页面、换 bot）：那头的流也断掉
       res.on('close', () => {
         out.destroy()

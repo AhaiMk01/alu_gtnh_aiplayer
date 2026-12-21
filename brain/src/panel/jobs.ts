@@ -26,33 +26,41 @@ export function jobList(todo: TodoPanelAccess | undefined, params: URLSearchPara
   return { jobs: params.has('id') ? [findJob(todo, Number(params.get('id')), reject)] : todo.list().filter(isJob) }
 }
 
-/**
- * POST /api/jobs {text, from?}、/api/jobs/answer {id, text, from?}、/api/jobs/withdraw {id, from?}：
- * 先改清单，再给出要交给干活线的那件事。回答一件做完了的，就是重新打开它。
- */
-export function jobChange(todo: TodoPanelAccess | undefined, what: JobEvent['what'], body: Record<string, unknown>, now: number, reject: Reject): { job: TodoItem; event: JobEvent } {
+/** 这次要做的事对不对（清单在、有话可说、那件活还在）：不对的在动别的之前就拒掉。 */
+export function jobCheck(todo: TodoPanelAccess | undefined, what: JobEvent['what'], body: Record<string, unknown>, reject: Reject): { todo: TodoPanelAccess; text: string; old?: TodoItem } {
   if (!todo) return reject(503, 'unavailable', 'this brain has no to-do list')
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   if (what !== 'withdrawn' && text === '') return reject(400, 'bad_request', 'text is empty')
+  return { todo, text, ...(what !== 'new' ? { old: findJob(todo, body.id, reject) } : {}) }
+}
+
+/**
+ * POST /api/jobs {text, from?}、/api/jobs/answer {id, text, from?}、/api/jobs/withdraw {id, from?}：
+ * 先改清单，再给出要交给干活线的那件事。回答的话记进那一条（事件丢了它也还在），并重新打开它。
+ * 调的人拿到事件要马上交给干活线，中间不能等别的：干活线靠“这件活有没有还没读到的话”拦住照旧指令标完成的那一步。
+ */
+export function jobChange(todo: TodoPanelAccess | undefined, what: JobEvent['what'], body: Record<string, unknown>, now: number, reject: Reject): { job: TodoItem; event: JobEvent } {
+  const checked = jobCheck(todo, what, body, reject)
+  const { text, old } = checked
   const given = trimmedText(body.from, FROM_MAX_CHARS).replace(/\s+/g, ' ')
   const apply = (edit: TodoEdit): TodoItem[] => {
     try {
-      return todo.apply(edit, 'agent', now).items
+      return checked.todo.apply(edit, 'agent', now).items
     } catch (e) {
-      return reject(400, 'bad_request', e instanceof TodoRefused ? e.problems.join(' ') : errorText(e))
+      if (e instanceof TodoRefused) return reject(400, 'bad_request', e.problems.join(' '))
+      return reject(500, 'not_saved', `the to-do list could not be saved, so nothing was changed: ${errorText(e)}`)
     }
   }
-  if (what === 'new') {
+  if (!old) {
     const from = given || 'agent'
     const job = apply({ add: [{ text, from }] }).findLast(isJob)!
-    return { job, event: { type: 'job', time: now, what, id: job.id, from, text } }
+    return { job, event: { type: 'job', time: now, what: 'new', id: job.id, from, text } }
   }
-  const old = findJob(todo, body.id, reject)
   const from = given || old.from || 'agent'
   if (what === 'withdrawn') {
     apply({ change: [{ id: old.id, remove: true }] })
     return { job: old, event: { type: 'job', time: now, what, id: old.id, from, text: old.text } }
   }
-  const job = apply({ change: [{ id: old.id, state: 'open' }] }).find((i) => i.id === old.id)!
+  const job = apply({ change: [{ id: old.id, reply: { from, text } }] }).find((i) => i.id === old.id)!
   return { job, event: { type: 'job', time: now, what, id: old.id, from, text } }
 }

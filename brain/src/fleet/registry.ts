@@ -33,6 +33,14 @@ export function localUrl(host: string, port: number): string {
   return `http://${reach.includes(':') ? `[${reach}]` : reach}:${port}`
 }
 
+const LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1']
+
+/** 这条连接是不是本机自己连过来的：回环地址，或者两头是同一个地址（本机连自己的局域网地址）。 */
+export function fromThisMachine(socket: { remoteAddress?: string | undefined; localAddress?: string | undefined }): boolean {
+  const from = socket.remoteAddress
+  return from !== undefined && (LOOPBACK.includes(from) || from === socket.localAddress)
+}
+
 function parse(raw: unknown): FleetMember | undefined {
   if (!isRecord(raw)) return undefined
   const { id, name, url, token } = raw

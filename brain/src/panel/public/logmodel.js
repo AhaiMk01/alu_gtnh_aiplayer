@@ -68,6 +68,16 @@ export const closingNow = (turn) => typeof turn?.maxSteps === 'number' && (turn.
  * 一条工具调用或结果是谁发起的（模型自己、run_program 的程序、后台的例程），属于哪次程序运行，去掉前缀以后的正文。
  * 新日志用 source / runId 字段；旧日志只能从正文开头的“[例程 r3] ”“[程序] ”认。
  */
+/**
+ * “全部停下”的结果写成一句：{ text, bad }。res 是 /api/work/stop 回的那几项。
+ * 身体的任务没取消成（error）时它还在动：照实写成没全停下，不能说成停了。
+ */
+export function stopResult(res) {
+  const did = [res.turn ? '打断了正在想的那一步' : '', res.routine ? `停了例程${typeof res.routine === 'string' && res.routine !== '例程' ? ` ${res.routine}` : ''}` : '', res.tasks > 0 ? `取消了 ${res.tasks} 个任务` : '', res.helpers > 0 ? `停了 ${res.helpers} 个子思维` : ''].filter(Boolean)
+  if (res.error) return { bad: true, text: `没有全停下：身体的任务没取消成（${res.error}）${did.length > 0 ? `；${did.join('，')}` : ''}` }
+  return { bad: false, text: did.length > 0 ? `已停下：${did.join('，')}` : '没有要停的' }
+}
+
 export function sourceOf(entry) {
   const text = String(entry.text ?? '')
   if (entry.source === 'model' || entry.source === 'program' || entry.source === 'routine') {

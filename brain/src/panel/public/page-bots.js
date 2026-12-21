@@ -1,14 +1,15 @@
 // “全部 bot”页：这台机器上的每个 bot 一格，和一次给几个 bot 发指令。左上角的切换也在这里画。
 // 数据：/api/fleet（data.js 四秒一问）。对某个 bot 的操作发到 /b/<id>/api/…，由打开的这个面板转给它的大脑。
 
-import { pollFleet, state } from './data.js'
+import { pollFleet, state, viewedId } from './data.js'
+import { stopResult } from './logmodel.js'
 import { playerHead } from './items.js'
 import { act, apiAt, badge, button, dimName, empty, h, pos, progressBar, put, taskName, toast } from './ui.js'
 
 const at = (bot, method, path, body) => apiAt(`/b/${bot.id}/`, method, path, body)
 
 /** 现在看的是哪个 bot：地址里写着；没写就是打开的这个面板自己的。 */
-const viewing = () => /^\/b\/([0-9a-f]{10})\//.exec(location.pathname)?.[1] ?? state.fleet?.self
+const viewing = () => viewedId() ?? state.fleet?.self
 
 /** 勾选了哪几个（发指令用）。 */
 const picked = new Set()
@@ -61,26 +62,39 @@ function card(bot) {
           h('a', { class: 'button small', href: `/b/${bot.id}/#now`, text: '打开' }),
           h('a', { class: 'button small', href: `/b/${bot.id}/#todo`, text: `清单 ${(todo?.open ?? 0) + (todo?.waiting ?? 0)}` }),
           me?.online ? button('下线', { class: 'small quiet' }, (btn) => confirm(`让 ${bot.name} 下线？它正在做的任务会中断。`) && run('POST', '/bot/despawn', {}, `${bot.name} 下线了`)(btn)) : button('上线', { class: 'small' }, run('POST', '/bot/spawn', {}, `${bot.name} 上线了`)),
-          button('全部停下', { class: 'small danger', title: '打断它正在想的那一步，停掉例程，取消身上的全部任务' }, run('POST', '/work/stop', { reason: '主人在面板上点了“全部停下”' }, `${bot.name} 停下了`)),
+          button('全部停下', { class: 'small danger', title: '打断它正在想的那一步，停掉例程，取消身上的全部任务' }, (btn) =>
+            act(btn, () => at(bot, 'POST', '/work/stop', { reason: '主人在面板上点了“全部停下”' })).then((res) => {
+              if (!res) return
+              const { text, bad } = stopResult(res)
+              toast(`${bot.name}：${text}`, bad)
+              pollFleet()
+            }),
+          ),
         ),
   )
 }
 
 const text = h('textarea', { rows: 2, maxlength: 2000, placeholder: '给勾选的 bot 发同一句指令', 'aria-label': '指令' })
 const send = button('发送', { class: 'primary' }, () => sendAll())
+/** 一次发送还没回来：这期间按钮和字都锁着，总览再怎么重画也点不出第二遍。 */
+let sending = false
 
 function paintSend() {
   const n = (state.fleet?.bots ?? []).filter((b) => b.up && picked.has(b.id)).length
-  send.textContent = n > 0 ? `发给 ${n} 个` : '先勾选 bot'
-  send.disabled = n === 0
+  send.textContent = sending ? '正在发…' : n > 0 ? `发给 ${n} 个` : '先勾选 bot'
+  send.disabled = sending || n === 0
+  text.disabled = sending
 }
 
 async function sendAll() {
   const words = text.value.trim()
   const targets = state.fleet.bots.filter((b) => b.up && picked.has(b.id))
-  if (!words || targets.length === 0) return
-  send.disabled = true
+  if (sending || !words || targets.length === 0) return
+  sending = true
+  paintSend()
   const results = await Promise.allSettled(targets.map((b) => at(b, 'POST', '/command', { text: words })))
+  sending = false
+  paintSend()
   const failed = targets.flatMap((b, i) => (results[i].status === 'rejected' ? [`${b.name}：${results[i].reason.message}`] : []))
   // 没送到的留着勾和字，点一下就是只给它们重发
   for (const [i, b] of targets.entries()) if (results[i].status === 'fulfilled') picked.delete(b.id)

@@ -2143,6 +2143,8 @@ export class Agent {
       ...(this.deps.firstPerson ? { firstPerson: this.deps.firstPerson } : {}),
       ...(this.deps.methods ? { methods: this.deps.methods } : {}),
       ...(this.deps.todo ? { todo: this.deps.todo } : {}),
+      // 排着还没交给模型的“派活的人说的话”：它这一步是照旧指令想的
+      ...(this.line === 'work' ? { unreadJobs: () => this.pending.flatMap((ev) => (ev.type === 'job' && ev.what === 'answer' ? [ev.id] : [])) } : {}),
       ...(feedback
         ? {
             feedback: {

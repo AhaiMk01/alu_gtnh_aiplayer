@@ -122,6 +122,7 @@ export function todoRow(item, { compact = false } = {}) {
         : [
             h('div', { class: 'todo-text' }, h('span', { class: 'todo-id', text: `#${item.id}` }), h('span', { text: item.text }), item.state === 'waiting' ? h('span', { class: 'chip warn', text: '在等人' }) : null),
             item.state === 'waiting' ? h('div', { class: 'todo-waiting' }, h('span', { class: 'muted', text: '在等：' }), item.waitingFor ?? '（没写等什么）') : null,
+            (item.replies ?? []).map((r) => h('div', { class: 'todo-note' }, h('span', { class: 'muted', text: r.asked ? `${r.from} 回答“${r.asked}”：` : `${r.from} 补充：` }), r.text)),
             item.note ? h('div', { class: 'todo-note' }, h('span', { class: 'muted', text: '备注：' }), item.note) : null,
             editing === 'wait' ? waitForm(item) : null,
             compact ? null : metaLine(item),

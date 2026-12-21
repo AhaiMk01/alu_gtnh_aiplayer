@@ -247,6 +247,12 @@ export async function removeTodo(id) {
   return res
 }
 
+/** 地址里写着在看哪个 bot（/b/<id>/…）；没写就是 undefined：看的是打开的这个面板自己的。 */
+export const viewedId = () => /^\/b\/([0-9a-f]{10})\//.exec(location.pathname)?.[1]
+
+/** 是不是经另一个 bot 的面板在看这一个：登录、会话是那个面板的，不是这一个的。 */
+export const viaOtherPanel = () => viewedId() !== undefined && viewedId() !== state.fleet?.self
+
 /** 全部 bot 的样子（GET /api/fleet）：每个面板都问得到，不管现在看的是哪一个。 */
 export async function pollFleet() {
   if (!running || document.hidden) return
@@ -320,7 +326,7 @@ export const actions = {
   async stopAll() {
     try {
       const res = await api('POST', '/work/stop', { reason: '主人在面板上点了“全部停下”' })
-      return { turn: res.turn === true, routine: res.routine || null, tasks: res.tasks ?? 0, helpers: res.helpers ?? 0, whole: true }
+      return { turn: res.turn === true, routine: res.routine || null, tasks: res.tasks ?? 0, helpers: res.helpers ?? 0, whole: true, ...(res.error ? { error: res.error } : {}) }
     } catch (e) {
       if (e.status !== 404) throw e
     }

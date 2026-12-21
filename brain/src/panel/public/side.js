@@ -4,7 +4,7 @@
 
 import { actions, agentHint, agentLabel, bodyAgent, environmentOf, presenceOf, refresh, serverNow, state } from './data.js'
 import { foodIcon, heartIcon, playerHead } from './items.js'
-import { CLOSING_HINT, closingNow } from './logmodel.js'
+import { CLOSING_HINT, closingNow, stopResult } from './logmodel.js'
 import { act, button, clock, compact, dimName, duration, h, num, pos, progressBar, put, taskName, toast } from './ui.js'
 
 /** 模型一步想了这么久算“比平时久”（默认的接口超时是 120 秒）。 */
@@ -277,8 +277,8 @@ function stopAll() {
     (btn) =>
       act(btn, actions.stopAll).then((res) => {
         if (!res) return
-        const did = [res.turn ? '打断了正在想的那一步' : '', res.routine ? `停了例程${typeof res.routine === 'string' && res.routine !== '例程' ? ` ${res.routine}` : ''}` : '', res.tasks > 0 ? `取消了 ${res.tasks} 个任务` : '', res.helpers > 0 ? `停了 ${res.helpers} 个子思维` : ''].filter(Boolean)
-        toast(did.length > 0 ? `已停下：${did.join('，')}` : '没有要停的')
+        const { text, bad } = stopResult(res)
+        toast(text, bad)
         refresh()
       }),
   )

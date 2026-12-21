@@ -204,6 +204,8 @@ export interface ToolContext {
   methods?: MethodAccess
   /** 工作清单（store/todo.ts）。上层没提供时 todo 用不了。 */
   todo?: TodoAccess
+  /** 外面派的活里，派活的人刚说了话、这条线的模型还没读到的那几件（清单上的编号）。 */
+  unreadJobs?: () => number[]
   /** 意见簿。上层没提供时 report_problem 用不了。 */
   feedback?: FeedbackAccess
   /** 后台例程。上层没提供时 start_routine 这几个工具用不了。 */

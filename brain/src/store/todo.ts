@@ -14,6 +14,14 @@ export type TodoState = 'open' | 'waiting' | 'done'
 /** 谁写的：对话线、干活线、主人（面板）、游戏外的 agent（派活的接口，panel/jobs.ts）。 */
 export type TodoBy = 'talk' | 'work' | 'owner' | 'agent'
 
+/** 派活的人后来对这一件说的话：回答它问的事（asked 是当时在等的那句），或者补充。 */
+export interface JobReply {
+  at: number
+  from: string
+  text: string
+  asked?: string
+}
+
 export interface TodoItem {
   id: number
   text: string
@@ -26,6 +34,8 @@ export interface TodoItem {
   by: TodoBy
   /** by 是 agent 时：它自称是谁（“Codex”）。 */
   from?: string
+  /** by 是 agent 时：它后来说的话，照先后。和这一条一起落盘，所以叫停、重启都不丢。 */
+  replies?: JobReply[]
   at: number
   /** 最近一次谁改的、什么时候（写下以后没改过就没有）。 */
   changedBy?: TodoBy
@@ -44,6 +54,8 @@ export interface TodoChange {
   /** 等谁、等什么。给了而没给 state，就是标成在等人。 */
   waitingFor?: string
   remove?: boolean
+  /** 派活的人说的话（只有外面派的活收，by 是 agent 时才给得了）：记进这一条，并重新打开它。 */
+  reply?: { from: string; text: string }
 }
 
 export interface TodoEdit {
@@ -73,6 +85,8 @@ export const TODO_WAITING_MAX_CHARS = 200
 export const JOB_TEXT_MAX_CHARS = 4000
 export const JOB_NOTE_MAX_CHARS = 2000
 export const JOB_WAITING_MAX_CHARS = 1000
+/** 一件活上最多记这么多句后来的话。再多就该另派一件。 */
+export const JOB_REPLIES_MAX = 20
 
 /** 改动不对：problems 是给模型、给面板看的那几句（英文）。 */
 export class TodoRefused extends Error {
@@ -86,10 +100,16 @@ export class TodoRefused extends Error {
 const BY: readonly TodoBy[] = ['talk', 'work', 'owner', 'agent']
 const STATES: readonly TodoState[] = ['open', 'waiting', 'done']
 
+function parseReply(raw: unknown): JobReply | undefined {
+  if (!isRecord(raw) || typeof raw.text !== 'string' || typeof raw.from !== 'string') return undefined
+  return { at: typeof raw.at === 'number' ? raw.at : 0, from: raw.from, text: raw.text, ...(typeof raw.asked === 'string' ? { asked: raw.asked } : {}) }
+}
+
 function parse(raw: unknown): TodoItem | undefined {
   if (!isRecord(raw) || typeof raw.id !== 'number' || typeof raw.text !== 'string' || !STATES.includes(raw.state as TodoState)) return undefined
   const by = BY.includes(raw.by as TodoBy) ? (raw.by as TodoBy) : 'owner'
   const state = raw.state as TodoState
+  const replies = by === 'agent' && Array.isArray(raw.replies) ? raw.replies.flatMap((r) => parseReply(r) ?? []) : []
   return {
     id: raw.id,
     text: raw.text,
@@ -98,6 +118,7 @@ function parse(raw: unknown): TodoItem | undefined {
     ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
     by,
     ...(typeof raw.from === 'string' && raw.from ? { from: raw.from } : {}),
+    ...(replies.length > 0 ? { replies } : {}),
     at: typeof raw.at === 'number' ? raw.at : 0,
     ...(BY.includes(raw.changedBy as TodoBy) ? { changedBy: raw.changedBy as TodoBy } : {}),
     ...(typeof raw.changedAt === 'number' ? { changedAt: raw.changedAt } : {}),
@@ -182,16 +203,25 @@ export class TodoStore {
       const text = c.text !== undefined ? oneLine(c.text) : undefined
       const note = c.note !== undefined ? oneLine(c.note) : undefined
       const waitingFor = c.waitingFor !== undefined ? oneLine(c.waitingFor) : undefined
-      const state = c.state ?? (waitingFor !== undefined ? 'waiting' : undefined)
+      const reply = c.reply !== undefined ? { from: c.reply.from, text: oneLine(c.reply.text ?? '') } : undefined
+      const state = reply !== undefined ? 'open' : (c.state ?? (waitingFor !== undefined ? 'waiting' : undefined))
+      if (reply !== undefined) {
+        if (!job || by !== 'agent') problems.push(`${at}: only the agent that gave a job can reply to it.`)
+        if (c.state !== undefined || waitingFor !== undefined) problems.push(`${at}: a reply reopens the job; state and waitingFor do not go with it.`)
+        if (reply.text.length === 0) problems.push(`${at}: the reply is empty.`)
+        if (reply.text.length > JOB_TEXT_MAX_CHARS) problems.push(`${at}: the reply is ${reply.text.length} characters (at most ${JOB_TEXT_MAX_CHARS}).`)
+        if ((item.replies ?? []).length >= JOB_REPLIES_MAX) problems.push(`${at} already has ${JOB_REPLIES_MAX} replies: assign a new job that says all of it.`)
+      }
       if (text !== undefined && text.length === 0) problems.push(`${at}: the text is empty.`)
       if (text !== undefined && text.length > textMax) problems.push(`${at}: the text is ${text.length} characters (at most ${textMax}).`)
       if (note !== undefined && note.length > noteMax) problems.push(`${at}: the note is ${note.length} characters (at most ${noteMax}).`)
       if (waitingFor !== undefined && state !== 'waiting') problems.push(`${at}: waitingFor goes with state "waiting" (it was given with state "${state}").`)
       if (waitingFor !== undefined && waitingFor.length > waitingMax) problems.push(`${at}: waitingFor is ${waitingFor.length} characters (at most ${waitingMax}).`)
       if (state === 'waiting' && (waitingFor ?? (item.state === 'waiting' ? item.waitingFor : undefined) ?? '').length === 0) problems.push(`${at}: "waiting" needs waitingFor: who or what it waits for.`)
-      if (text === undefined && note === undefined && state === undefined) problems.push(`${at}: nothing to change (give text, note, state, waitingFor, or remove).`)
+      if (text === undefined && note === undefined && state === undefined && reply === undefined) problems.push(`${at}: nothing to change (give text, note, state, waitingFor, or remove).`)
       const updated: TodoItem = { ...item }
       if (text !== undefined) updated.text = text
+      if (reply !== undefined) updated.replies = [...(item.replies ?? []), { at: now, from: reply.from, text: reply.text, ...(item.state === 'waiting' && item.waitingFor ? { asked: item.waitingFor } : {}) }]
       if (note !== undefined) {
         if (note.length > 0) updated.note = note
         else delete updated.note
@@ -214,24 +244,24 @@ export class TodoStore {
     if (problems.length > 0) throw new TodoRefused(problems)
 
     const added: number[] = []
+    let nextId = this.nextId
     for (const a of adds) {
-      const id = this.nextId++
+      const id = nextId++
       added.push(id)
       left.push({ id, text: a.text, state: 'open', ...(a.note ? { note: a.note } : {}), by, ...(a.from ? { from: a.from } : {}), at: now })
     }
     // 做完的只留最近 TODO_DONE_KEPT 条
     const done = left.filter((i) => i.state === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || b.id - a.id)
     const cleared = done.slice(TODO_DONE_KEPT).map((i) => i.id)
-    this.items = left.filter((i) => !cleared.includes(i.id)).sort((a, b) => a.id - b.id)
+    const items = left.filter((i) => !cleared.includes(i.id)).sort((a, b) => a.id - b.id)
     if (added.length + changed.length + removed.length + cleared.length > 0) {
+      // 先落盘，写成了才算数：写不进去时清单还是原来那张，再来一次不会多出一份
+      writeJsonAtomic(this.file, { version: 1, nextId, items })
+      this.items = items
+      this.nextId = nextId
       this.rev++
-      this.save()
       for (const fn of this.listeners) fn()
     }
     return { items: this.list(), added, changed, removed, cleared: cleared.sort((a, b) => a - b) }
-  }
-
-  private save(): void {
-    writeJsonAtomic(this.file, { version: 1, nextId: this.nextId, items: this.items })
   }
 }
