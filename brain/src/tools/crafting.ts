@@ -131,7 +131,7 @@ export const findRecipes: Tool = {
 /** 库函数（不在发给模型的清单里：程序里调，模型直接调也照常执行）。 */
 export const findUses: Tool = {
   name: 'find_uses',
-  brief: '{id | fluid, meta?, way?, contains?, circuit?, page?}: recipes that use an item or fluid -> ways[{way, recipes}]; with way/contains/circuit/page: recipes[{recipe, in, out, fluidsIn, fluidsOut}]',
+  brief: '{id | fluid, meta?, way?, contains?, circuit?, page?}: recipes using it -> ways[{way, recipes}]; with way/contains/circuit/page: recipes[{recipe, in, out, fluidsIn, fluidsOut}]',
   description:
     'What an item or a fluid is used for (NEI\'s "U"): the ways that take it as an ingredient and how many recipes each has. With "way", "contains", "circuit" or "page": the exact recipes, with everything they take and give.',
   inputSchema: obj({ ...recipeQuery, contains: str('Only recipes with a product or another ingredient whose name, id or ore name contains this, e.g. "钢".', { maxLength: 60 }) }),

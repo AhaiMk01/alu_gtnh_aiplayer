@@ -9,6 +9,7 @@ import type {
   BlueprintPlacement,
   BotListEntry,
   BotStatus,
+  Carrying,
   Center,
   ClientOnlyScreen,
   ContainerInfo,
@@ -84,6 +85,10 @@ export class BridgeApi {
   /** 一个在线玩家站在哪、朝哪看、指着什么。 */
   worldPlayer(name: string): Promise<PlayerView & { name?: string; isBot?: boolean }> {
     return this.call('world.player', { name })
+  }
+  /** 一个在线玩家身上有什么。真人的要服务器允许（不允许是 denied）；老的身体不认 inventory，回来的没有这一项。 */
+  playerCarries(name: string): Promise<Carrying & { name?: string; isBot?: boolean }> {
+    return this.call('world.player', { name, inventory: true })
   }
   /** 一个抽屉管理器管着的全部抽屉，逐格列出（给的位置是普通抽屉时只有它自己）。below：只列有货而且少于这个数的格。 */
   worldDrawers(p: Dim & BlockPos & { below?: number; offset?: number; limit?: number }): Promise<DrawersResult> {

@@ -34,6 +34,8 @@ public final class ModConfig {
      * scoreboard team of its own, which a client without this mod draws too.
      */
     public boolean statusTag = true;
+    /** Whether the bridge tells what real players (not bots) carry and wear, when world.player is asked for it. */
+    public boolean readPlayerInventories = false;
     /** Whether a bot runs along straight, level stretches of its way, as a player holding sprint would. */
     public boolean sprint = true;
     /**
@@ -126,6 +128,7 @@ public final class ModConfig {
         c.defaultInvulnerable = J.bool(o, "defaultInvulnerable", c.defaultInvulnerable);
         c.defaultHunger = J.bool(o, "defaultHunger", c.defaultHunger);
         c.statusTag = J.bool(o, "statusTag", c.statusTag);
+        c.readPlayerInventories = J.bool(o, "readPlayerInventories", c.readPlayerInventories);
         c.sprint = J.bool(o, "sprint", c.sprint);
         c.allowedCommands = stringSet(o, "allowedCommands", c.allowedCommands);
         c.maxTravel = Math.max(16, J.i(o, "maxTravel", c.maxTravel));
@@ -175,6 +178,7 @@ public final class ModConfig {
         o.addProperty("defaultInvulnerable", defaultInvulnerable);
         o.addProperty("defaultHunger", defaultHunger);
         o.addProperty("statusTag", statusTag);
+        o.addProperty("readPlayerInventories", readPlayerInventories);
         o.addProperty("sprint", sprint);
         o.add("allowedCommands", toArray(new java.util.TreeSet<>(allowedCommands)));
         o.addProperty("maxTravel", maxTravel);

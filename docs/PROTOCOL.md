@@ -52,6 +52,7 @@
 - 实体位置 `pos` 是小数；`block` 是脚所在格子的整数坐标。
 - 方块：`{"id":"minecraft:stone","meta":0}`。物品：`{"id":"minecraft:dirt","meta":0,"count":64,"name":"Dirt"}`。
   `name` 是服务器语言（英文）下的显示名，只给人和模型看，不用于匹配。工具的展示 `meta` 继续兼容为0；原生耐久物品另带 `rawDamage`/`maxDamage` 保留真实状态，不从取整后的耐久百分比反推配方匹配。物品原生流体接口可读时另带 `fluidContainer:{amount,capacity,fluid?,name?}`：这一只容器真实内容（空的 amount 0），鼠标、背包、界面格子均有；不带不代表空。
+  CropsNH 的种子另带 `seed:{crop,growth,gain,resistance,scanned}`：作物 id、三项属性、分析过没有。没分析过的，`name` 是 `Unknown Seeds`。
 - 物品筛选 `ItemFilter`：`{"id":"minecraft:dirt"}`（任意 meta）或带 `"meta":0`，可带 `"count":N`。
 
 ## 方法
@@ -61,7 +62,7 @@
 | 方法 | 参数 | 结果 |
 |---|---|---|
 | `server.info` | – | `{tick, tps, tickMs, worldTime, dayTime, isDay, raining, difficulty, players:[{name,uuid,dim,pos,isBot}], bots:[name]}` |
-| `world.player` | `{name}` | 一个在线玩家（真人或 bot）站在哪、朝哪看、指着什么：`{name, isBot}` 加上下面的 PlayerView。不在线返回 `not_found` |
+| `world.player` | `{name, inventory?=false}` | 一个在线玩家（真人或 bot）站在哪、朝哪看、指着什么：`{name, isBot}` 加上下面的 PlayerView。不在线返回 `not_found`。`inventory:true` 时另带身上的东西：`heldSlot, held, inventory, freeSlots, armor, worn?`，写法同 `bot.status`。真人的只有服务器配置 `readPlayerInventories` 是 `true` 时才给，否则整次返回 `denied`；bot 的总是给 |
 | `world.block` | `{dim?,x,y,z, detail?=false, path?}` | `{id,meta,name,air,solid,liquid,replaceable,hardness,tileEntity,inventory,covers?,tanks?,orientation?}`；区块没加载时只有 `{loaded:false}`。`covers`、`tanks` 见下面“覆盖板和流体罐”。**`detail:true` 把这个方块自己知道的全部给出来**，见下面“一个方块的全部数据” |
 | `world.blocks` | `{dim?,x1,y1,z1,x2,y2,z2}`，每边最多 64 格 | 一个范围里的全部方块，画图用，见下 |
 | `world.scan` | `{dim?,x1,z1,x2,z2}`，最多 64×64 列 | 见下 |
@@ -69,7 +70,7 @@
 | `world.containers` | `{radius?(≤32), offset?=0, limit?=40(≤100), kinds?=60(≤2000)}` + 中心 | `{containers:[Container…], total, offset}`，由近到远。**`total` 是范围里的总数，`containers` 只是从 `offset` 起的一页**，要看全就翻页。Container 见下 |
 | `world.drawers` | `{dim?,x,y,z, below?, offset?=0, limit?=200(≤500)}` | 一个抽屉管理器管着的全部抽屉（给的位置是普通抽屉时只有它自己），逐格列出，见下 |
 | `world.entities` | `{radius?(≤64), offset?=0, limit?=80(≤100)}` + 中心 | `{entities:[Entity…], total, offset, more}`。按距离、同距按 UUID 排；一页之外的数量在 `more`，不静默截断 |
-| `world.entity` | `{uuid, dim?, bot?, detail?=false, path?}` | 一个已加载的 Entity。找不到是 `not_found`，不加载区块。`detail/path` 读非玩家实体自己的存档状态，限额/显式省略/路径语法同 `world.block`；玩家只给公开观察，不暴露私人存档 |
+| `world.entity` | `{uuid, dim?, bot?, detail?=false, path?}` | 一个已加载的 Entity。找不到是 `not_found`，不加载区块。`detail/path` 读非玩家实体自己的存档状态，限额/显式省略/路径语法同 `world.block`；玩家只给公开观察，不暴露私人存档（身上的东西见 `world.player` 的 `inventory`） |
 
 “中心”是 `{x,y,z}`，或者 `{bot}`（用该 bot 站的位置）。
 
@@ -92,6 +93,12 @@ Container：
 }
 ```
 
+- **`items` 里同一个 id/meta 的几种东西。** 种子全是一个 id/meta，作物只在附加数据里。一条带附加数据时，多出下面三项之一或之二：
+  - `variants:[{name,count,own?,seed?,fluidContainer?}…]`：名字、种子属性或装的流体不同的，各数各的，多的在前，合起来就是这一条的 `count`。只有一种种子时也给，因为属性要写出来。
+  - `moreVariants:n`：最多列 200 种，还有 n 种没列。
+  - `oneKind:true`：看过了，玩家看着全是同一种。
+
+  这一条自己的 `name` 是碰到的头一件的。覆盖板、ME 终端、`world.stock` 的 `places[].items` 里的写法一样。老的身体三项都没有，这时不能断定只有一种。
 - `machineSlots`：GregTech 单方块机器、总线自己的格子。机器整个物品栏的 `slots` 还算上了玩家不放东西的格子（编程电路的设置、显示用的、电池格、特殊格），说明不了能放几样原料：进阶组装机 II 的 `slots` 是 16，原料格是 9。`circuit` 是现在的编程电路号（0 没有），它是设置，不占原料格。
 
 - 抽屉（Storage Drawers）的 `count` 是抽屉里真实的数量（可以上万），`slots` 是抽屉格数。
@@ -359,7 +366,7 @@ Worn：穿在盔甲格以外的一件东西。有的 mod 把玩家穿的东西�
 | `recipe.overclock` | `{eut,ticks,recipeKey,machine?:{x,y,z},tier?,bot?,dim?}`（machine/tier 二选一） | 只读安装 GT 的 NEI 超频预测，见下 |
 | `recipe.gtMatch` | `{map, cases:[{items:[[id,meta,count]], fluids?:[[fluid,mb]], special?:[id,meta,count]}]}`（≤4000 组） | 只读：问安装的 GregTech，这张配方表（`map` 是配方表或配方分类的名字，同 NEI 页的 key）拿每一组输入能找到哪些配方，用的是机器开工前的那次查找（`RecipeMap.findRecipeQuery`，默认电压上限）。`{recipes:[[EU/t, ticks, "输入", "流体输入", "产物", "流体产物", 按矿辞名收的格子?]], results:[[配方下标…] \| "错误说明"]}`：每组一项，是这组输入对得上的配方，空数组是不开工，最多列 24 个。对得上几条时机器开第一个，但谁排第一不固定：同一个整合包、同一份存档，服务器两次启动答的先后会不一样，所以用的人看对得上哪些，不看第一个；物品写 `id/meta*个数`，带 NBT 的后面加 `#`；这一组里有本实例没有的物品或流体时给的是说明文字。配方有按矿辞名收的输入时带第七项：每个输入一项，`null` 或 `[矿辞名, "id/meta"…]`（名字，再是配方自己给这一格列的物品）。GregTech 自己拒绝的输入（装罐机的个别配方）整次请求是 `bad_request`，调用的人把那一组拆出来。不放东西、不消耗、不写缓存。`tools/export-gt-facts.ts` 用它给 packdata 的配方册补上矿辞名的格子、各格不收的物品、一条配方自己列的材料还对得上哪些配方；`tools/verify-gt-substitutes.ts` 用它核对大脑说的“这一格收不收” |
 | `item.gtUnified` | `{items:[[id,meta]]}`（≤20000 个） | 只读：安装的 GregTech 的统一把每个物品当成什么。`{results:[[作配方原料时, 放进机器时, 黑名单, 矿辞名] \| null]}`：前两项是 `GTOreDictUnificator.get_nocopy` 认黑名单、不认黑名单时给的物品（`"id/meta"`），就是它自己时为 null；机器配方点名第二项的格子，放这个物品进去也开工。本实例没有的物品给 null。`tools/export-gt-facts.ts` 用它写 packdata 的 `unified.json` |
-| `world.stock` | `{items:[{id,meta?} \| {ore}], radius?=32(≤64)}` + 中心 | 这些东西存在哪：`{items:[{id,meta?\|ore, total, places:[{x,y,z,container,kind?,cover?,side?,network?,count,items?}], morePlaces?}], containersLookedInto}`。查的是半径内已加载区块里的所有箱子、抽屉（真实数量）和其他带物品栏的方块，以及亮着的 ME 终端后面的网络（一个网络只算一遍，记在离中心最近的那个终端上：`kind:"me_terminal"`，`side` 是终端在哪个面，`network` 同 `world.containers`；`containersLookedInto` 里一个网络算一个）；每样最多列 6 处，数量多的在前。按矿辞名或不带 meta 查时，每处带 `items`：具体是哪几种（id、meta、名字、数量），可以直接拿去 `withdraw` |
+| `world.stock` | `{items:[{id,meta?} \| {ore}], radius?=32(≤64)}` + 中心 | 这些东西存在哪：`{items:[{id,meta?\|ore, total, places:[{x,y,z,container,kind?,cover?,side?,network?,count,items?}], morePlaces?}], containersLookedInto}`。查的是半径内已加载区块里的所有箱子、抽屉（真实数量）和其他带物品栏的方块，以及亮着的 ME 终端后面的网络（一个网络只算一遍，记在离中心最近的那个终端上：`kind:"me_terminal"`，`side` 是终端在哪个面，`network` 同 `world.containers`；`containersLookedInto` 里一个网络算一个）；每样最多列 6 处，数量多的在前。按矿辞名或不带 meta 查时，每处带 `items`：具体是哪几种（id、meta、名字、数量），可以直接拿去 `withdraw`。点名了 meta、而这一样分成几种（`variants`）时也带 |
 
 新增 `recipe.tradeRules {id,meta?=0}`：从安装的售货机 `TradeDatabase` 只读匹配商品的原生静态规则，返回 `{source,scope,trades:[{group,cooldownSeconds,maxTrades,products,inputs,nonConsumedItems,currency,requirements}],unavailable?}`。冷却是现实秒，maxTrades=-1表示无总次数限制；币值是原生货币单位，不一定是高面额硬币个数。requirements中BQ条件另带精确字符串questId。它不查询当前玩家资格、钱包、剩余额度或当前冷却，也不执行交易。大脑把该handler的NEI other解释为商品，find_uses的机器/catalyst用途独立放在data.performedBy，原料用途筛选/分页不变。
 

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { BridgeApi } from '../src/bridge/api.ts'
+import { BridgeError } from '../src/bridge/protocol.ts'
 import { loadPackData } from '../src/packdata/index.ts'
 import { ManualStore } from '../src/store/manuals.ts'
 import { MemoryStore } from '../src/store/memory.ts'
@@ -59,6 +60,7 @@ function setup(t: { after(fn: () => void): void }) {
   fs.writeFileSync(path.join(tmp.dir, 'items.jsonl'), lines(ITEMS))
   fs.writeFileSync(path.join(tmp.dir, 'handlers.json'), JSON.stringify(HANDLERS))
   fs.writeFileSync(path.join(tmp.dir, 'recipes.jsonl'), lines(RECIPES))
+  fs.writeFileSync(path.join(tmp.dir, 'variant-names.json'), JSON.stringify({ [SEED.id]: { 'Slimeplant Seeds': '粘液草种子', 'Barley Seeds': '大麦种子', '%1$s Seeds': '%1$s种子' } }))
   const packdata = loadPackData(tmp.dir)
   useLocalNames(packdata.items, packdata.fluids)
   t.after(() => {
@@ -194,5 +196,95 @@ describe('find_in_storage 的 id 写成名字', () => {
     assert.equal(bad.isError, true)
     assert.match(bad.content, /"盐" is not an item id, an ore-dictionary name, or the exact name of an item\. find_item .* list_stock /)
     assert.equal(s.game.callsOf('world.stock').length, 1)
+  })
+})
+
+/** 身体按附加数据分开数了的一柜种子（world.containers、world.stock 里的一条）。 */
+const slime = { crop: 'cropsnh:slimeplant', growth: 23, gain: 31, resistance: 0, scanned: true }
+const kindsOfSeed = {
+  ...SEED,
+  name: 'Barley Seeds',
+  count: 18,
+  variants: [
+    { name: 'Barley Seeds', count: 9, seed: { crop: 'cropsnh:barley', growth: 1, gain: 1, resistance: 1, scanned: true } },
+    { name: 'Slimeplant Seeds', count: 5, seed: slime },
+    { name: 'Slimeplant Seeds', count: 3, seed: { ...slime, gain: 5 } },
+    { name: 'Unknown Seeds', count: 1, seed: { crop: 'cropsnh:tin', growth: 2, gain: 2, resistance: 2, scanned: false } },
+  ],
+}
+
+describe('身体把同一个 id/meta 下的几种分开数', () => {
+  it('list_stock 按中文名找得到粘液草：属性不同的各一行，几个箱子里属性一样的合在一起', async (t) => {
+    const s = setup(t)
+    s.world.containers = [box({ x: 11, y: 64, z: -4 }, [kindsOfSeed]), box({ x: 14, y: 64, z: -4 }, [{ ...SEED, name: 'Slimeplant Seeds', count: 2, variants: [{ name: 'Slimeplant Seeds', count: 2, seed: slime }] }])]
+    const res = await s.run('list_stock', { contains: '粘液草' })
+    assert.ok(res.content.includes('- 7× 粘液草种子 [cropsnh:genericSeed] (growth 23, gain 31, resistance 0): (11,64,-4) 5, (14,64,-4) 2'), res.content)
+    assert.ok(res.content.includes('- 3× 粘液草种子 [cropsnh:genericSeed] (growth 23, gain 5, resistance 0): (11,64,-4) 3'), res.content)
+    assert.doesNotMatch(res.content, /大麦|Not searched by name|several kinds/i)
+    const items = (res.data as { items: { name: string; count: number; seed: unknown }[] }).items
+    assert.deepEqual(items.map((i) => [i.name, i.count, i.seed]), [['粘液草种子', 7, slime], ['粘液草种子', 3, { ...slime, gain: 5 }]])
+  })
+
+  it('list_containers 一种一条，没分析过的写明；给程序的数据里各种也是中文名', async (t) => {
+    const s = setup(t)
+    s.world.containers = [box({ x: 11, y: 64, z: -4 }, [kindsOfSeed])]
+    const res = await s.run('list_containers', { radius: 2 })
+    assert.match(res.content, /9× cropsnh:genericSeed "大麦种子" \(growth 1, gain 1, resistance 1\), 5× cropsnh:genericSeed "粘液草种子" \(growth 23, gain 31, resistance 0\)/)
+    assert.match(res.content, /1× cropsnh:genericSeed "Unknown Seeds" \(not analysed, crop cropsnh:tin, growth 2, gain 2, resistance 2\)/)
+    const held = (res.data as { containers: { items: { count: number; variants: { name: string; en: string }[] }[] }[] }).containers[0]!.items[0]!
+    assert.deepEqual([held.count, held.variants[1]!.name, held.variants[1]!.en], [18, '粘液草种子', 'Slimeplant Seeds'])
+    // 名字没单独列的作物：物品表里有同名的东西就用它的中文名
+    s.world.containers = [box({ x: 11, y: 64, z: -4 }, [{ ...SEED, name: 'Coal Seeds', count: 1, variants: [{ name: 'Coal Seeds', count: 1, seed: slime }] }])]
+    assert.match((await s.run('list_containers', { radius: 2 })).content, /"煤炭种子"/)
+  })
+
+  it('ME 终端：每一种只算网络自己存着的那些，没一一列的合成一条', async (t) => {
+    const s = setup(t)
+    s.world.containers = [{
+      ...box({ x: 11, y: 64, z: -4 }), kind: 'me_terminal', online: true, network: 'A', side: 'south',
+      items: [{ ...SEED, name: 'Barley Seeds', count: 30, own: 12, moreVariants: 4, variants: [{ name: 'Barley Seeds', count: 9, own: 2, seed: { ...slime, crop: 'cropsnh:barley' } }, { name: 'Slimeplant Seeds', count: 5, seed: slime }] }],
+    } as never]
+    const items = ((await s.run('list_stock')).data as { items: { name?: string; count: number; otherKinds?: number }[] }).items
+    assert.deepEqual(items.map((i) => [i.name, i.count, i.otherKinds]), [['粘液草种子', 5, undefined], [undefined, 5, 4], ['大麦种子', 2, undefined]])
+  })
+
+  it('find_in_storage 在每一处写出各种各多少', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.stock'] = () => ({ containersLookedInto: 1, items: [{ ...SEED, total: 18, places: [{ x: 11, y: 64, z: -4, container: 'Chest', count: 18, items: [kindsOfSeed] }] }] })
+    const res = await s.run('find_in_storage', { items: [SEED], radius: 8, at: HERE })
+    assert.match(res.content, /18 \(9× .*"大麦种子" \(growth 1.*5× .*"粘液草种子" \(growth 23, gain 31, resistance 0\)/)
+  })
+
+  it('同一种东西带着附加数据、却只有一种时，不再说可能有好几种', async (t) => {
+    const s = setup(t)
+    s.world.containers = [box({ x: 11, y: 64, z: -4 }, [{ ...SEED, name: 'Slimeplant Seeds', count: 5, oneKind: true }])]
+    for (const name of ['list_stock', 'list_containers']) assert.doesNotMatch((await s.run(name, { radius: 2 })).content, /several kinds/i, name)
+  })
+})
+
+describe('get_player_inventory', () => {
+  const carries = { name: 'Steve', isBot: false, held: null, heldSlot: 0, freeSlots: 34, armor: [null, null, null, null], inventory: [{ slot: 1, ...SEED, name: 'Slimeplant Seeds', count: 4, seed: slime }, { slot: 2, id: 'minecraft:coal', meta: 0, name: 'Coal', count: 64 }] }
+
+  it('服务器允许时列出身上的东西', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.player'] = (p) => (p.inventory === true ? carries : { name: 'Steve' })
+    const res = await s.run('get_player_inventory', { player: 'Steve' })
+    assert.equal(res.isError ?? false, false)
+    assert.match(res.content, /^Steve carries:\n/)
+    assert.match(res.content, /34 of 36 slots free\): 64× minecraft:coal "煤炭", 4× cropsnh:genericSeed "粘液草种子" \(growth 23, gain 31, resistance 0\)/)
+  })
+
+  it('服务器不允许时说出是哪个选项；老的身体说明它太老', async (t) => {
+    const s = setup(t)
+    s.game.handlers['world.player'] = () => {
+      throw new BridgeError('denied', 'readPlayerInventories is false in config/aiplayer/aiplayer.json')
+    }
+    const denied = await s.run('get_player_inventory', { player: 'Steve' })
+    assert.equal(denied.isError, true)
+    assert.match(denied.content, /readPlayerInventories/)
+    s.game.handlers['world.player'] = () => ({ name: 'Steve', isBot: false })
+    const old = await s.run('get_player_inventory', { player: 'Steve' })
+    assert.equal(old.isError, true)
+    assert.match(old.content, /too old/)
   })
 })

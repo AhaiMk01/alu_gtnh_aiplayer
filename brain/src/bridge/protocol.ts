@@ -27,6 +27,27 @@ export interface Item {
   count: number
   /** 服务器语言下的显示名，只给人和模型看，不用于匹配。 */
   name?: string
+  seed?: Seed
+}
+
+/** CropsNH 的一种种子：种出来是什么，三项属性。没分析过的（scanned 是 false）游戏里叫“未知种子”。 */
+export interface Seed {
+  crop: string
+  growth: number
+  gain: number
+  resistance: number
+  scanned: boolean
+}
+
+/** 按 id + meta 数在一起的一样东西（容器里的一条）。 */
+export interface Counted extends Item {
+  /** ME 终端：这一样里在网络自己存储里的个数。 */
+  own?: number
+  /** 同一个 id/meta 下玩家看着是不同东西的几种（作物不同的种子、材质不同的工具），各数各的，多的在前，合起来就是 count。最多 200 种，没列的种数在 moreVariants。 */
+  variants?: { name?: string; count: number; own?: number; seed?: Seed; fluidContainer?: Tank }[]
+  moreVariants?: number
+  /** 带着附加数据，但看过了，全是同一种。身体太老时没有这一项，也没有 variants。 */
+  oneKind?: boolean
 }
 
 export interface InventoryItem extends Item {
@@ -318,7 +339,7 @@ export interface Cover {
   screen?: boolean
   slots?: number
   usedSlots?: number
-  items?: Item[]
+  items?: Counted[]
   moreKinds?: number
 }
 
@@ -350,7 +371,7 @@ export interface ContainerInfo {
    *   没有 own 时全算自己的。其余的在存储总线对着的箱子、抽屉、桶或别的网络里：它们各有各的条目（这份答案里，或者拿它们算在范围里的那份答案里）。
    * me_network：经接口读到的网络，它的终端不在这份答案里；items 是它自己存储里的东西（个数都是自己的，没有 own）。
    */
-  items?: (Item & { own?: number })[]
+  items?: Counted[]
   moreKinds?: number
   /**
    * 没有：普通容器。"drawers"：抽屉（Storage Drawers），items 的 count 是抽屉里真实的数量，slots 是抽屉格数。
@@ -418,6 +439,7 @@ export interface DrawerSlot {
   id?: string
   meta?: number
   name?: string
+  seed?: Seed
   count?: number
   /** 还放得下多少。 */
   room?: number
@@ -453,6 +475,9 @@ export interface PlayerView {
   /** 面前 12 格内、视野中央的容器，最正对、最近的在前，最多 6 个。 */
   ahead?: SeenBlock[]
 }
+
+/** 一个玩家身上有什么（world.player 带 inventory: true 时一起给）。真人的要服务器配置里 readPlayerInventories 是 true。 */
+export type Carrying = Pick<BotStatus, 'heldSlot' | 'held' | 'inventory' | 'armor' | 'worn' | 'freeSlots'>
 
 export interface SeenBlock {
   x: number
@@ -741,8 +766,8 @@ export interface StockPlace {
   /** me_terminal：这个网络经接口读到的网络太多，没有一一跟下去；那些网络自己存的东西在终端列表里，却没有单独列出。 */
   moreNetworks?: boolean
   count: number
-  /** 按矿辞名或不带 meta 查时：这一处具体是哪几种（可以直接拿去 withdraw）。 */
-  items?: Item[]
+  /** 按矿辞名或不带 meta 查时，或者这一样按附加数据分成几种时：这一处具体是哪几种（id/meta 可以直接拿去 withdraw）。 */
+  items?: Counted[]
 }
 
 export interface StockResult {

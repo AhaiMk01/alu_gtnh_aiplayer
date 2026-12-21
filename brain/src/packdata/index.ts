@@ -161,6 +161,21 @@ function loadUnified(dir: string, table: ItemTable): string {
   }
 }
 
+/** variant-names.json：同一个 id + meta 下各种变体的中文名（docs/PACKDATA.md）。没有它时这些东西叫服务器给的英文名。 */
+function loadVariantNames(dir: string, table: ItemTable): string {
+  try {
+    const content = readText(path.join(dir, 'variant-names.json'))
+    if (content === undefined) return '没有种子的中文名（variant-names.json）：种子用英文名（tools/make-packdata.py seeds 写它）。'
+    const raw: unknown = JSON.parse(content)
+    if (!isRecord(raw) || !Object.values(raw).every(isRecord)) throw new Error('格式不对')
+    const names = raw as Record<string, Record<string, string>>
+    table.setVariantNames(names)
+    return `变体的中文名（variant-names.json）：${Object.values(names).reduce((n, of) => n + Object.keys(of).length, 0)} 个。`
+  } catch (e) {
+    return `变体的中文名（variant-names.json）读不了（${errorText(e)}）：用英文名。`
+  }
+}
+
 function loadItems(dir: string, log: (message: string) => void): ItemTable | undefined {
   try {
     const content = readText(path.join(dir, 'items.jsonl'))
@@ -175,6 +190,7 @@ function loadItems(dir: string, log: (message: string) => void): ItemTable | und
     }
     const table = new ItemTable(rows)
     log(`物品表：${table.size} 种物品${bad > 0 ? `；items.jsonl 里有 ${bad} 行认不出来，跳过了` : ''}。${loadUnified(dir, table)}`)
+    log(loadVariantNames(dir, table))
     return table
   } catch (e) {
     log(`物品表读不了（${errorText(e)}）：找物品改问服务器（只认英文名），物品的名字都是服务器给的英文名。`)

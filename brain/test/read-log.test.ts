@@ -220,7 +220,7 @@ describe('read_log：两条线都能调，历史换成交接记录以后翻得�
     h.agent.handleEvent(chat('Steve', 'Alu 你记得我昨天说的吗'))
     await h.agent.whenIdle()
     const run = h.talk.requests[0]!.tools.find((tool) => tool.name === 'run_program')!.description
-    assert.match(run, /\n- read_log \{turn\?, turnTo\?, from\?, to\?, query\?, kinds\?, id\?, after\?, before\?\}: your activity log, which still holds turns that left your history -> entries\[\{id, time, kind, turn, who, text, detail\}\]\n/)
+    assert.match(run, /\n- read_log \{turn\?, turnTo\?, from\?, to\?, query\?, kinds\?, id\?, after\?, before\?\}: your activity log, older turns too -> entries\[\{id, time, kind, turn, who, text, detail\}\]\n/)
     const result = h.talk.requests.at(-1)!.messages.at(-1)!.content[0]!
     assert.ok(result.type === 'tool_result' && !result.isError)
     assert.match(result.type === 'tool_result' ? result.content : '', /^Activity log, kinds heard: 1 entry matches; here is #\d+, oldest first\.\n#\d+ \[[\d-]+ [\d:]+\] talk · chat Steve: Alu 你记得我昨天说的吗\n/)

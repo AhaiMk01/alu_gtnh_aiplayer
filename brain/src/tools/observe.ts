@@ -2,6 +2,7 @@ import { boxPieces, pieceCount } from './reach.ts'
 import { BridgeError } from '../bridge/protocol.ts'
 import type { BlockInfo, BlockPos, ProbeCandidate, ProbeNeeds } from '../bridge/protocol.ts'
 import {
+  carryingLines,
   compactJson,
   COVER_NOTE,
   coverText,
@@ -311,7 +312,7 @@ function candidateText(c: ProbeCandidate, needs: ProbeNeeds | undefined): string
 /** 库函数（不在发给模型的清单里）。data 是身体的原样回答（bot.probe）。 */
 export const probeBlock: Tool = {
   name: 'probe_block',
-  brief: '{x, y, z}: can you dig it, with what, how long, what tool it needs -> canDig, digTicks, needs, candidates[]',
+  brief: '{x, y, z}: can you dig it, with what, how long -> canDig, digTicks, needs, candidates[]',
   description:
     'Check whether you could dig a block right now: which of your tools would be used, how long it takes, and whether it is within reach. Use it before a digging task when you are unsure your tools can break that kind of block.',
   inputSchema: obj({ x: int('x'), y: int('y', { min: 0, max: 255 }), z: int('z') }, ['x', 'y', 'z']),
@@ -382,6 +383,19 @@ export const findBlocks: Tool = {
     )
     const more = total > matches.length ? ` (${total} in range, showing the nearest ${matches.length})` : ''
     return `Found ${matches.length}${more}, nearest ${input.at ? `to ${from.of} ` : ''}first:\n${lines.join('\n')}`
+  },
+}
+
+/** 库函数：读不读得到由服务器的配置定（readPlayerInventories）。 */
+export const getPlayerInventory: Tool = {
+  name: 'get_player_inventory',
+  brief: '{player}: what a player carries -> inventory[], armor[], held',
+  description: 'What an online player carries and wears, if the server allows it to be read.',
+  inputSchema: obj({ player: str('Player name.') }, ['player']),
+  async run(ctx, input: { player: string }): Promise<ToolResult> {
+    const got = await ctx.bridge.playerCarries(input.player)
+    if (!got.inventory) return fail('The mod on the game server is too old to tell what a player carries.')
+    return { content: [`${got.name ?? input.player} carries:`, ...carryingLines(got, Number.POSITIVE_INFINITY)].join('\n'), data: got }
   },
 }
 

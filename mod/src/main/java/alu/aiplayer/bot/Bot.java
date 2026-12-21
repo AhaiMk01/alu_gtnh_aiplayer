@@ -522,29 +522,7 @@ public final class Bot implements BotConnection.Listener {
             p.getFoodStats()
                 .getFoodLevel());
         o.addProperty("xpLevel", p.experienceLevel);
-        o.addProperty("heldSlot", p.inventory.currentItem);
-        ItemStack held = p.inventory.getCurrentItem();
-        o.add("held", held == null ? JsonNull.INSTANCE : Names.describe(held));
-        JsonArray inv = new JsonArray();
-        int free = 0;
-        for (int i = 0; i < p.inventory.mainInventory.length; i++) {
-            ItemStack s = p.inventory.mainInventory[i];
-            if (s == null) {
-                if (i < Inventories.CARRY_SLOTS) free++;
-                continue;
-            }
-            JsonObject item = Names.describe(s);
-            item.addProperty("slot", i);
-            inv.add(item);
-        }
-        o.add("inventory", inv);
-        o.addProperty("freeSlots", free);
-        JsonArray armor = new JsonArray();
-        for (ItemStack s : p.inventory.armorInventory) armor.add(s == null ? JsonNull.INSTANCE : Names.describe(s));
-        o.add("armor", armor);
-        // Worn somewhere other mods keep, outside the armor slots (a pack on the back), with the tanks it shows.
-        JsonArray worn = ModClients.worn(p);
-        if (worn.size() > 0) o.add("worn", worn);
+        alu.aiplayer.world.PlayerView.carried(o, p);
         double above = aboveGround(p);
         if (above >= 0) o.addProperty("aboveGround", J.round(above));
         o.add("motion", moved(p));

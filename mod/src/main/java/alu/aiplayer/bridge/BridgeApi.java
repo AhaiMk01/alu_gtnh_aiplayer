@@ -267,6 +267,12 @@ public final class BridgeApi {
             JsonObject o = PlayerView.describe(who);
             o.addProperty("name", who.getCommandSenderName());
             o.addProperty("isBot", bots.isBot(who));
+            if (J.bool(p, "inventory", false)) {
+                if (!bots.isBot(who) && !AiPlayerMod.config().readPlayerInventories) {
+                    throw RpcException.denied("this server does not let players' inventories be read: readPlayerInventories is false in config/aiplayer/aiplayer.json");
+                }
+                PlayerView.carried(o, who);
+            }
             return o;
         });
         bridge.register("world.entities", p -> {

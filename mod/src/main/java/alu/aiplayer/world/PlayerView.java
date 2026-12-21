@@ -6,17 +6,22 @@ import java.util.List;
 
 import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.inventory.IInventory;
+import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 import alu.aiplayer.act.Drawers;
+import alu.aiplayer.act.Inventories;
 import alu.aiplayer.act.Machines;
+import alu.aiplayer.bot.ModClients;
 import alu.aiplayer.util.J;
 import alu.aiplayer.util.Names;
 
@@ -71,6 +76,33 @@ public final class PlayerView {
         }
         o.add("ahead", ahead(w, eye, look));
         return o;
+    }
+
+    /** What a player carries: the slot in hand, the inventory slot by slot, the armor, and what other mods have it wear. */
+    public static void carried(JsonObject o, EntityPlayerMP p) {
+        o.addProperty("heldSlot", p.inventory.currentItem);
+        ItemStack held = p.inventory.getCurrentItem();
+        o.add("held", held == null ? JsonNull.INSTANCE : Names.describe(held));
+        JsonArray inv = new JsonArray();
+        int free = 0;
+        for (int i = 0; i < p.inventory.mainInventory.length; i++) {
+            ItemStack s = p.inventory.mainInventory[i];
+            if (s == null) {
+                if (i < Inventories.CARRY_SLOTS) free++;
+                continue;
+            }
+            JsonObject item = Names.describe(s);
+            item.addProperty("slot", i);
+            inv.add(item);
+        }
+        o.add("inventory", inv);
+        o.addProperty("freeSlots", free);
+        JsonArray armor = new JsonArray();
+        for (ItemStack s : p.inventory.armorInventory) armor.add(s == null ? JsonNull.INSTANCE : Names.describe(s));
+        o.add("armor", armor);
+        // Worn somewhere other mods keep, outside the armor slots (a pack on the back), with the tanks it shows.
+        JsonArray worn = ModClients.worn(p);
+        if (worn.size() > 0) o.add("worn", worn);
     }
 
     /** The containers in front of the player, the ones most squarely in view and nearest first. */

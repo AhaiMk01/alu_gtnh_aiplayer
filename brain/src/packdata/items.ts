@@ -37,6 +37,7 @@ export class ItemTable {
   private countedAs: { exact: Map<string, PackItemInfo[]>; anyMeta: Map<string, PackItemInfo[]> } | undefined
   /** takenAt 算过的："id/meta" → 机器配方点名它时这一格还收哪些别的物品、它们合起来叫哪个矿辞名；只收它自己的记 null。 */
   private readonly taken = new Map<string, { ore: string | undefined; others: PackItemInfo[] } | null>()
+  private variantNames: Record<string, Record<string, string>> | undefined
   private ofId: Map<string, PackItemInfo[]> | undefined
   /** sameAsOre 算过的："id/meta" → 矿辞名，没有的记 null。 */
   private exactOres = new Map<string, string | null>()
@@ -70,6 +71,8 @@ export class ItemTable {
    * 同一个英文名对着几个中文名不一样的物品时不认（返回 undefined）；中文名也一样的（比如物品表里另有一条“任何 meta”的同名条目）照认。
    */
   byEnglishName(id: string, english: string): PackItemInfo | undefined {
+    const variant = this.variantName(id, english)
+    if (variant !== undefined) return { id, meta: 0, name: variant, en: english }
     this.english ??= this.englishIndex((item) => `${item.id}\n${(item.en ?? item.name).toLowerCase()}`)
     return this.english.get(`${id}\n${english.toLowerCase()}`) ?? undefined
   }
@@ -117,6 +120,28 @@ export class ItemTable {
     this.countedAs = undefined
     this.taken.clear()
     this.exactOres.clear()
+  }
+
+  /**
+   * 装上只靠附加数据区分的那些种各自的中文名（variant-names.json）：id → 英文名 → 中文名。
+   * 物品表里一个 id + meta 只有一行，CropsNH 的种子却是一种作物一个名字。带 %1$s 的一对是写法
+   * （"%1$s Seeds" → "%1$s种子"）：没单独列的，中间那个词拿英文名到物品表里查（仙人掌、小麦）。
+   */
+  setVariantNames(names: Record<string, Record<string, string>>): void {
+    this.variantNames = names
+  }
+
+  private variantName(id: string, english: string): string | undefined {
+    const names = this.variantNames?.[id]
+    if (!names) return undefined
+    if (names[english] !== undefined) return names[english]
+    for (const [pattern, local] of Object.entries(names)) {
+      const [before, after] = pattern.split('%1$s')
+      if (after === undefined || !english.startsWith(before!) || !english.endsWith(after)) continue
+      const what = this.byEnglishNameAlone(english.slice(before!.length, english.length - after.length))
+      if (what) return local.replace('%1$s', () => what.name)
+    }
+    return undefined
   }
 
   /** 有没有从游戏里问来的统一表。没有时不猜：机器配方点名的格子只当它收点名的那个。 */

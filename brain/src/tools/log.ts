@@ -93,7 +93,7 @@ export const readLog: Tool = {
   description:
     `Your activity log, read-only: every turn's opening message, what players said and what you said, each tool call and its result, your text, what passed between the talk line and the worker, events, errors. It is what the control panel shows, kept for the last ${LOG_KEEP_DAYS} days that have entries, so it still holds the turns that were replaced by a handover record in your history. ` +
     'Conditions combine. With a starting point (turn, from, after) you read forward from it; otherwise you get the latest entries that match. A page lists each entry on a line with the start of its detail; id reads one entry whole.',
-  brief: '{turn?, turnTo?, from?, to?, query?, kinds?, id?, after?, before?}: your activity log, which still holds turns that left your history -> entries[{id, time, kind, turn, who, text, detail}]',
+  brief: '{turn?, turnTo?, from?, to?, query?, kinds?, id?, after?, before?}: your activity log, older turns too -> entries[{id, time, kind, turn, who, text, detail}]',
   inputSchema: obj({
     turn: int('Entries of this turn (the handover record at the top of your history says which turns it replaced).', { min: 1 }),
     turnTo: int('With turn: through this turn.', { min: 1 }),

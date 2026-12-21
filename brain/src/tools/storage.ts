@@ -8,8 +8,9 @@
 // ME 终端（kind "me_terminal"）当一个容器列：它的 items 是它那个 ME 网络里存着的东西。同一个网络的几个终端只有一个带着 items
 // （身体在一次查询里已经这样给；切成几块查时这里再按 network 合一遍），所以存货总表不会把一个网络算两遍。
 
-import type { ContainerInfo, DrawerSlot } from '../bridge/protocol.ts'
-import { COVER_NOTE, formatContainer, formatPos, holdsCoverItems, itemKey, KINDS_MIXED, kindsUnderOneId, mergeItems, nameOf } from './format.ts'
+import type { ContainerInfo, DrawerSlot, Seed, Tank } from '../bridge/protocol.ts'
+import { COVER_NOTE, eachKind, formatContainer, formatPos, holdsCoverItems, itemKey, kindKey, KINDS_MIXED, kindsUnderOneId, mergeItems, nameOf, seedText, tankText } from './format.ts'
+import type { OneKind } from './format.ts'
 import { BASE_RADIUS, eachPiece, pieces, piecesText, spotOf } from './reach.ts'
 import type { Box3, Pieces } from './reach.ts'
 import { int, obj, str } from './schema.ts'
@@ -146,7 +147,7 @@ export const listContainers: Tool = {
 }
 
 function drawerSlotLine(s: DrawerSlot): string {
-  const what = `${s.count ?? 0}× ${nameOf(s) ?? itemKey({ id: s.id ?? '?', meta: s.meta ?? 0 })} [${itemKey({ id: s.id ?? '?', meta: s.meta ?? 0 })}]`
+  const what = `${s.count ?? 0}× ${nameOf(s) ?? itemKey({ id: s.id ?? '?', meta: s.meta ?? 0 })} [${itemKey({ id: s.id ?? '?', meta: s.meta ?? 0 })}]${s.seed ? ` (${seedText(s.seed)})` : ''}`
   return `- ${formatPos(s)} slot ${s.slot}: ${what}${typeof s.room === 'number' ? `, room for ${s.room} more` : ''}`
 }
 
@@ -189,7 +190,13 @@ interface StockLine {
   id: string
   meta: number
   name?: string
-  /** 几种东西共用这个 id/meta、数在一起时：各个容器报来的名字（一个容器只报其中一种的）。 */
+  /** 种子：作物和三项属性。作物、属性不同的各是一条，id/meta 一样。 */
+  seed?: Seed
+  /** 装着流体的容器：里面是什么。 */
+  fluidContainer?: Tank
+  /** 种类太多、身体没一一列的那些合成的一条：一共几种。 */
+  otherKinds?: number
+  /** 身体太老、几种东西共用这个 id/meta 数在一起时：各个容器报来的名字（一个容器只报其中一种的）。 */
   names?: string[]
   count: number
   /** 其中在自动化容器（接着漏斗、管道）里的。 */
@@ -307,11 +314,22 @@ export const listStock: Tool = {
     const merged = new Map<string, StockLine>()
     let truncated = 0
     let huge = 0
-    const put = (it: { id?: string; meta?: number; name?: string; count?: number }, place: Omit<StockLine['places'][number], 'count'>, automated: boolean): void => {
-      if (!it || typeof it.id !== 'string') return
-      const key = itemKey({ id: it.id, meta: it.meta ?? 0 })
+    const put = (it: OneKind, place: Omit<StockLine['places'][number], 'count'>, automated: boolean): void => {
+      const key = kindKey(it)
       let line = merged.get(key)
-      if (!line) merged.set(key, (line = { id: it.id, meta: it.meta ?? 0, count: 0, automated: 0, places: [], ...(it.name ? { name: it.name } : {}) }))
+      if (!line) {
+        merged.set(key, (line = {
+          id: it.id,
+          meta: it.meta ?? 0,
+          count: 0,
+          automated: 0,
+          places: [],
+          ...(it.name ? { name: it.name } : {}),
+          ...(it.seed ? { seed: it.seed } : {}),
+          ...(it.fluidContainer?.fluid !== undefined ? { fluidContainer: it.fluidContainer } : {}),
+          ...(it.otherKinds ? { otherKinds: it.otherKinds } : {}),
+        }))
+      }
       if (it.name && kindsUnderOneId(it) !== undefined) {
         line.names ??= []
         if (!line.names.includes(it.name)) line.names.push(it.name)
@@ -325,7 +343,7 @@ export const listStock: Tool = {
       if (cutByServer(c)) truncated++
       if (hugeNetwork(c)) huge++
       const automated = (c.attached?.length ?? 0) > 0 || (c.shared !== undefined && sharedAutomated.has(c.shared))
-      for (const it of c.items ?? []) {
+      for (const it of eachKind(c.items ?? [])) {
         // ME 终端只算网络自己存储里的（own）：总线对着的箱子、抽屉、桶、别的网络各有各的条目；me_network 列的本来就是自己的
         const left = c.kind === 'me_terminal' ? (it.own ?? it.count ?? 1) : (it.count ?? 1)
         if (left > 0) put({ ...it, count: left }, { x: c.x, y: c.y, z: c.z, ...(c.dim !== undefined ? { dim: c.dim } : {}), ...(c.kind ? { kind: c.kind } : {}) }, automated)
@@ -337,7 +355,7 @@ export const listStock: Tool = {
       for (const cover of c.covers ?? []) {
         if (cover.slots === undefined) continue
         covers++
-        for (const it of cover.items ?? []) put(it, { x: c.x, y: c.y, z: c.z, kind: 'cover', side: cover.side }, false)
+        for (const it of eachKind(cover.items ?? [])) put(it, { x: c.x, y: c.y, z: c.z, kind: 'cover', side: cover.side }, false)
       }
     }
     let list = [...merged.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
@@ -345,7 +363,7 @@ export const listStock: Tool = {
     const word = i.contains?.trim().toLowerCase()
     // 数在一起的那些里有没有要找的，名字对不上也说不准：没列出来的另说一声
     const unsure = word ? list.filter((l) => l.names && l.count > 1) : []
-    if (word) list = list.filter((l) => [nameOf(l), l.name, ...(l.names ?? []), itemKey(l)].join('\n').toLowerCase().includes(word))
+    if (word) list = list.filter((l) => [nameOf(l), l.name, ...(l.names ?? []), itemKey(l), l.seed?.crop].join('\n').toLowerCase().includes(word))
     const mixed = unsure.filter((l) => !list.includes(l))
     if (i.below !== undefined) list = list.filter((l) => l.count < i.below!)
     const skipped = unioned.filter((c) => c.kind === 'drawer_controller' || (c.kind === 'machine' && !countedMachine(c))).length
@@ -374,8 +392,9 @@ export const listStock: Tool = {
     const lines = shown.map((l) => {
       const places = [...l.places].sort((a, b) => b.count - a.count)
       const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.dim !== undefined ? ` in dim ${p.dim}` : ''}${p.kind === 'drawers' ? ' drawers' : p.kind === 'deep_storage' ? ' bulk storage' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' || p.kind === 'me_network' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
-      const name = nameOf(l)
-      return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}${!l.names || l.count < 2 ? '' : l.names.length === 1 ? ` (${KINDS_MIXED})` : ` (SEVERAL KINDS counted together, they share this id/meta: ${l.names.slice(0, NAMES_SHOWN).join(', ')}${l.names.length > NAMES_SHOWN ? `, … ${l.names.length} names` : ''}, and there may be more, a container reports the name of one only; inspect_block with "detail" on a container shows each)`}`
+      const name = l.otherKinds ? `${l.otherKinds} other kinds of` : nameOf(l)
+      const detail = l.seed ? ` (${seedText(l.seed)})` : l.fluidContainer ? ` {container: ${tankText(l.fluidContainer)}}` : ''
+      return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]${detail}: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}${!l.names || l.count < 2 ? '' : l.names.length === 1 ? ` (${KINDS_MIXED})` : ` (SEVERAL KINDS counted together, they share this id/meta: ${l.names.slice(0, NAMES_SHOWN).join(', ')}${l.names.length > NAMES_SHOWN ? `, … ${l.names.length} names` : ''}, and there may be more, a container reports the name of one only; inspect_block with "detail" on a container shows each)`}`
     })
     const range = list.length > shown.length ? `Items ${offset + 1}–${offset + shown.length} of ${list.length}${filter ? ` ${filter}` : ''} (page ${page} of ${pages(list.length, STOCK_LINES_PER_PAGE)}), most first:` : `${list.length} item(s)${filter ? ` ${filter}` : ''}, most first:`
     return { content: `${notes.join(' ')} ${range}\n${lines.join('\n')}`, data: { items: list }, keepWhole: true }

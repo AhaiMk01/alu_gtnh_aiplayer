@@ -59,6 +59,8 @@ public final class Names {
             o.addProperty("rawDamage", stack.getItemDamage());
             o.addProperty("maxDamage", stack.getMaxDamage());
         }
+        JsonObject seed = seed(stack);
+        if (seed != null) o.add("seed", seed);
         // Fluid cells keep their contents in NBT, not in their display name or meta. Ask the item's own
         // interface on a copy: a named "Large Fluid Cell" is not necessarily empty.
         try {
@@ -85,6 +87,22 @@ public final class Names {
                 o.add("fluidContainer", tank);
             }
         } catch (Throwable ignored) {}
+        return o;
+    }
+
+    /**
+     * What a CropsNH seed is a seed of, with its three stats, from its saved data; null for anything else. "scanned"
+     * is whether it has been analysed: until then the game calls it an unknown seed.
+     */
+    public static JsonObject seed(ItemStack stack) {
+        net.minecraft.nbt.NBTTagCompound tag = stack.getTagCompound();
+        if (tag == null || !tag.hasKey("crop", 8) || !tag.hasKey("gr", 1) || !tag.hasKey("ga", 1) || !tag.hasKey("re", 1)) return null;
+        JsonObject o = new JsonObject();
+        o.addProperty("crop", tag.getString("crop"));
+        o.addProperty("growth", tag.getByte("gr"));
+        o.addProperty("gain", tag.getByte("ga"));
+        o.addProperty("resistance", tag.getByte("re"));
+        o.addProperty("scanned", tag.getBoolean("scan"));
         return o;
     }
 

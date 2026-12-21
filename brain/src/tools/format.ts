@@ -9,7 +9,9 @@ import type {
   BlueprintMaterial,
   BlueprintObstacle,
   BotStatus,
+  Carrying,
   ContainerInfo,
+  Counted,
   Cover,
   EntityInfo,
   InventoryItem,
@@ -27,6 +29,7 @@ import type {
   RecipeFindResult,
   RecipeIngredient,
   ScanResult,
+  Seed,
   ServerInfo,
   StockPlace,
   StockResult,
@@ -80,20 +83,59 @@ export interface MergedItem {
   /** 同种物品里最低的剩余耐久（仅工具）。 */
   minDurability?: number
   damageRanges?: { min: number; max: number; limit: number }[]
+  seed?: Seed
+  apart?: true
+  otherKinds?: number
 }
 
-/** 按物品（id + meta）合并数量。 */
-export function mergeItems(items: readonly (Item | InventoryItem)[]): MergedItem[] {
+/** 容器里的一种东西。 */
+export interface OneKind extends Item {
+  own?: number
+  /** 身体按附加数据分开数过：这一条确实只是一种。 */
+  apart?: true
+  /** 种类太多，身体没一一列的那些合成的一条：一共几种。 */
+  otherKinds?: number
+}
+
+/** 同一个 id/meta 下身体分开数了的几种（variants）各成一条；别的原样一条。 */
+export function eachKind(items: readonly Counted[]): OneKind[] {
+  return items.flatMap((it): OneKind[] => {
+    if (!it || typeof it.id !== 'string') return []
+    const { variants, moreVariants, oneKind, ...whole } = it
+    if (!variants) return [oneKind ? { ...whole, apart: true } : whole]
+    const base = { id: it.id, ...(it.meta !== undefined ? { meta: it.meta } : {}) }
+    const kinds: OneKind[] = variants.map((v) => ({ ...base, ...v, apart: true }))
+    const left = (of: 'count' | 'own'): number => (it[of] ?? it.count) - variants.reduce((n, v) => n + (v[of] ?? v.count), 0)
+    if (moreVariants) kinds.push({ ...base, count: left('count'), ...(it.own !== undefined ? { own: left('own') } : {}), apart: true, otherKinds: moreVariants })
+    return kinds
+  })
+}
+
+/** 分得出的一种东西的键：id/meta，加上玩家看得出的不一样（名字、种子的属性、装着的流体）。老的身体数在一起的几种，名字只是其中一种的，不算。 */
+export function kindKey(it: OneKind): string {
+  return [itemKey(it), it.fluidContainer ? JSON.stringify(it.fluidContainer) : '', it.seed ? JSON.stringify(it.seed) : '', kindsUnderOneId(it) === undefined ? (it.name ?? '') : '', it.otherKinds ? 'others' : ''].join('\n')
+}
+
+/** 种子的作物和三项属性；不是种子是空串。 */
+export function seedText(seed: Seed | undefined): string {
+  if (!seed) return ''
+  return `${seed.scanned ? '' : `not analysed, crop ${seed.crop}, `}growth ${seed.growth}, gain ${seed.gain}, resistance ${seed.resistance}`
+}
+
+/** 按物品（id + meta）合并数量；身体按附加数据分开数了的，一种一条。 */
+export function mergeItems(items: readonly (Item | InventoryItem | Counted)[]): MergedItem[] {
   const map = new Map<string, MergedItem>()
-  for (const it of items) {
-    if (!it || typeof it.id !== 'string') continue
-    const key = itemKey(it) + (it.fluidContainer ? JSON.stringify(it.fluidContainer) : '')
+  for (const it of eachKind(items)) {
+    const key = kindKey(it)
     const count = typeof it.count === 'number' ? it.count : 1
     let m = map.get(key)
     if (!m) {
       m = { id: it.id, meta: it.meta ?? 0, count: 0 }
       if (it.name) m.name = it.name
       if (it.fluidContainer) m.fluidContainer = it.fluidContainer
+      if (it.seed) m.seed = it.seed
+      if (it.apart) m.apart = true
+      if (it.otherKinds) m.otherKinds = it.otherKinds
       map.set(key, m)
     }
     m.count += count
@@ -219,10 +261,11 @@ export function nameOf(x: { id?: unknown; meta?: unknown; name?: unknown }, opts
 export const KINDS_MIXED = 'may be several kinds: this id/meta is shared by kinds that differ only in saved data, counted together here under the name of one; inspect_block with "detail" on the container tells them apart'
 
 /**
- * 身体把同一个 id/meta 的东西数在一起，名字只报碰到的头一件的。这样东西靠附加数据分成好几种、报来的又是其中一种的名字时
+ * 老的身体把同一个 id/meta 的东西数在一起，名字只报碰到的头一件的（现在的分开数，见 eachKind）。这样东西靠附加数据分成好几种、报来的又是其中一种的名字时
  * （CropsNH 的种子：一个 id/meta 三千多种作物），返回一共有几种；不是这种情形时没有。
  */
-export function kindsUnderOneId(x: { id?: unknown; meta?: unknown; name?: unknown }): number | undefined {
+export function kindsUnderOneId(x: { id?: unknown; meta?: unknown; name?: unknown; seed?: unknown; apart?: unknown }): number | undefined {
+  if (x.apart === true || x.seed !== undefined) return undefined
   if (typeof x.id !== 'string' || typeof x.name !== 'string') return undefined
   const known = localNames?.get(x.id, typeof x.meta === 'number' ? x.meta : undefined)
   if (!known?.variants || known.variants < 2 || x.name === known.name || x.name === known.en) return undefined
@@ -262,9 +305,16 @@ export function dataWithLocalNames(value: unknown, depth = 0, key = ''): unknown
     if (typeof value[0] === 'number') return value
     return value.map((v) => dataWithLocalNames(v, depth + 1, key))
   }
-  const thing = value as { id?: unknown; meta?: unknown; name?: unknown; en?: unknown; x?: unknown; count?: unknown; fluid?: unknown; fluidName?: unknown; fluidEn?: unknown }
+  const thing = value as { id?: unknown; meta?: unknown; name?: unknown; en?: unknown; x?: unknown; count?: unknown; fluid?: unknown; fluidName?: unknown; fluidEn?: unknown; variants?: unknown }
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(value)) out[k] = dataWithLocalNames(v, depth + 1, k)
+  // 分开数的几种自己不带 id：名字照它们所属的那一样查
+  if (typeof thing.id === 'string' && Array.isArray(thing.variants)) {
+    out.variants = thing.variants.map((v) => {
+      const { id: _id, meta: _meta, ...named } = dataWithLocalNames({ ...(v as object), id: thing.id, meta: thing.meta }, depth + 1) as Record<string, unknown>
+      return named
+    })
+  }
   // 流体（罐、输入输出仓里的）：同一个规矩，名字是游戏里的中文名，身体给的英文名留在 en（仓上是 fluidEn）
   if (typeof thing.fluid === 'string') {
     const local = localFluids?.get(thing.fluid)?.name
@@ -296,8 +346,10 @@ export function dataWithLocalNames(value: unknown, depth = 0, key = ''): unknown
 
 export function formatItem(m: MergedItem): string {
   let s = `${m.count}× ${itemKey(m)}`
-  const name = nameOf(m)
+  const name = m.otherKinds ? undefined : nameOf(m)
   if (name) s += ` "${name}"`
+  if (m.otherKinds) s += ` (${m.otherKinds} other kinds)`
+  if (m.seed) s += ` (${seedText(m.seed)})`
   if (m.minDurability !== undefined) s += ` (${Math.round(m.minDurability * 100)}% durability)`
   if (m.damageRanges?.length) s += ` [raw damage ${m.damageRanges.map((r) => `${r.min}${r.max !== r.min ? `–${r.max}` : ''}/${r.limit}`).join(', ')}]`
   if (m.fluidContainer) s += ` {container: ${tankText(m.fluidContainer)}}`
@@ -405,6 +457,22 @@ export function formatDayTime(dayTime: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
+/** 身上有什么：手里的、工具、背包、盔甲、穿在别处的，一样一行。 */
+export function carryingLines(status: Carrying, itemLimit = 40): string[] {
+  const lines: string[] = []
+  if (status.held) lines.push(`Holding: ${formatItem(mergeItems([status.held])[0]!)}`)
+  // 工具单独一行、全部列出：干活前模型最需要知道的就是手里有什么工具，不能被一长串杂物挤掉。
+  const inv = status.inventory ?? []
+  const tools = inv.filter((i) => typeof i.durability === 'number')
+  const others = inv.filter((i) => typeof i.durability !== 'number')
+  lines.push(`Tools: ${tools.length > 0 ? formatItems(tools, 12) : 'none'}`)
+  lines.push(`Inventory (${status.freeSlots ?? '?'} of 36 slots free): ${formatItems(others, itemLimit)}`)
+  const armor = (status.armor ?? []).filter((a): a is Item => a !== null && a !== undefined)
+  if (armor.length > 0) lines.push(`Armor: ${formatItems(armor, 4)}`)
+  for (const w of status.worn ?? []) lines.push(`Worn ${wornText(w)}`)
+  return lines
+}
+
 export function formatStatus(status: BotStatus, opts: { itemLimit?: number } = {}): string {
   if (!status.online) return `${status.name}: OFFLINE (not in the game world; nothing can be done until it is brought online)`
   const lines: string[] = []
@@ -416,16 +484,7 @@ export function formatStatus(status: BotStatus, opts: { itemLimit?: number } = {
       `, health ${status.health ?? '?'}/${status.maxHealth ?? '?'}, food ${status.food ?? '?'}` +
       (flags.length > 0 ? `, ${flags.join(', ')}` : ''),
   )
-  if (status.held) lines.push(`Holding: ${formatItem(mergeItems([status.held])[0]!)}`)
-  // 工具单独一行、全部列出：干活前模型最需要知道的就是手里有什么工具，不能被一长串杂物挤掉。
-  const inv = status.inventory ?? []
-  const tools = inv.filter((i) => typeof i.durability === 'number')
-  const others = inv.filter((i) => typeof i.durability !== 'number')
-  lines.push(`Tools: ${tools.length > 0 ? formatItems(tools, 12) : 'none'}`)
-  lines.push(`Inventory (${status.freeSlots ?? '?'} of 36 slots free): ${formatItems(others, opts.itemLimit ?? 40)}`)
-  const armor = (status.armor ?? []).filter((a): a is Item => a !== null && a !== undefined)
-  if (armor.length > 0) lines.push(`Armor: ${formatItems(armor, 4)}`)
-  for (const w of status.worn ?? []) lines.push(`Worn ${wornText(w)}`)
+  lines.push(...carryingLines(status, opts.itemLimit))
   lines.push(`Current task: ${status.task ? formatTask(status.task) : 'none'}`)
   const queue = status.queue ?? []
   if (queue.length > 0) lines.push(`Queued tasks: ${queue.map((t) => `${t.id} ${t.type}`).join(', ')}`)
@@ -1377,6 +1436,9 @@ export function formatRecipes(r: RecipeFindResult, opts: { machineFilter?: strin
   return lines.join('\n')
 }
 
+/** find_in_storage 一处最多写几种：一柜种子可以有上百种。 */
+const STOCK_KINDS_SHOWN = 12
+
 /** world.stock 的结果：每样东西一共多少、在哪几处（坐标、容器名、是不是抽屉、数量、具体是哪种物品）。 */
 export function formatStock(res: StockResult, radius: number, from: { of: string; hint: string; looked?: string } = { of: 'you', hint: '' }): string {
   // 切成几块查的：查了哪几块、花了多久
@@ -1399,7 +1461,8 @@ export function formatStock(res: StockResult, radius: number, from: { of: string
     }
     lines.push(`- ${what}: ${it.total} in total`)
     for (const p of it.places ?? []) {
-      const exact = (p.items ?? []).map((x) => kindText(x.count, x)).join(', ')
+      const kinds = mergeItems(p.items ?? [])
+      const exact = `${kinds.slice(0, STOCK_KINDS_SHOWN).map(formatItem).join(', ')}${kinds.length > STOCK_KINDS_SHOWN ? `, … and ${kinds.length - STOCK_KINDS_SHOWN} more kinds: list_containers with "at" this place and radius 0 lists each` : ''}`
       if (p.kind === 'cover') {
         // 在覆盖板里：不在那个方块自己的格子里，要点那个面、蹲着打开覆盖板的界面才拿得到
         inCover = true

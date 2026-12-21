@@ -561,30 +561,16 @@ public final class Machines {
             j.addProperty("name", alu.aiplayer.util.Names.displayName(c.item));
             if (c.screen) j.addProperty("screen", true);
             if (c.holds != null) {
-                java.util.Map<String, JsonObject> merged = new java.util.LinkedHashMap<>();
+                alu.aiplayer.util.Tally held = new alu.aiplayer.util.Tally();
                 int used = 0;
                 for (ItemStack st : c.holds) {
                     if (st == null || st.stackSize <= 0) continue;
                     used++;
-                    String key = alu.aiplayer.util.Names.itemId(st.getItem()) + "@" + alu.aiplayer.util.Names.meta(st);
-                    JsonObject item = merged.get(key);
-                    if (item == null) {
-                        item = alu.aiplayer.util.Names.describe(st);
-                        item.remove("durability");
-                        merged.put(key, item);
-                    } else {
-                        item.addProperty("count", item.get("count").getAsInt() + st.stackSize);
-                    }
+                    held.add(st, st.stackSize);
                 }
                 j.addProperty("slots", c.holds.length);
                 j.addProperty("usedSlots", used);
-                com.google.gson.JsonArray items = new com.google.gson.JsonArray();
-                for (JsonObject item : merged.values()) {
-                    if (items.size() >= kinds) break;
-                    items.add(item);
-                }
-                j.add("items", items);
-                if (merged.size() > items.size()) j.addProperty("moreKinds", merged.size() - items.size());
+                held.write(j, kinds, false);
             }
             out.add(j);
         }

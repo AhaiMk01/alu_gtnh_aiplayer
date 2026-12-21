@@ -61,6 +61,7 @@ export const LOOKUPS: readonly Lookup[] = [
   { name: 'task_status', group: 'world', does: 'a bot\'s running task, queue and recent results' },
   { name: 'look_around', group: 'world', does: 'players, mobs, containers and terrain near a bot or a place' },
   { name: 'get_player_position', group: 'world', does: 'where a player stands and what they point at', positional: ['player'] },
+  { name: 'get_player_inventory', group: 'world', does: 'what a player carries and wears, if the server allows it', positional: ['player'], noBot: true },
   { name: 'inspect_block', group: 'world', does: 'one block: id, tanks, covers, saved data', positional: ['x', 'y', 'z'] },
   { name: 'find_blocks', group: 'world', does: 'the nearest blocks of given ids', positional: ['ids'] },
   { name: 'scan_area', group: 'world', does: 'surface heights of a rectangle', positional: ['x1', 'z1', 'x2', 'z2'] },

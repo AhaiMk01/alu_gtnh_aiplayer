@@ -38,6 +38,7 @@ import { baseMethods, setBaseMethod } from './methods.ts'
 import { todo } from './todo.ts'
 import {
   findBlocks,
+  getPlayerInventory,
   getPlayerPosition,
   getStatus,
   inspectBlock,
@@ -247,6 +248,7 @@ export const LIBRARY_TOOLS: readonly Tool[] = [
   listStock,
   listDrawers,
   listEntities,
+  getPlayerInventory,
   findUses,
   listQuestLines,
   probeBlock,

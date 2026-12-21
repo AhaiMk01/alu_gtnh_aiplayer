@@ -24,6 +24,7 @@
 | `quests.jsonl` `questlines.json` | 任务书，见“任务书” | `make-packdata.py quests` |
 | `guide.jsonl` | 游戏内指南（玩家按 G 打开的那本）的每一页，见“游戏内指南” | `make-packdata.py guide` |
 | `items.jsonl` | 物品表，见“物品” | `tools/export-packdata` |
+| `variant-names.json` | 种子的中文名，见“种子的名字” | `make-packdata.py seeds` |
 | `unified.json` | GregTech 把哪个物品当成哪个，见“配方”里的“一格收什么” | `tools/export-gt-facts.ts`（问跑着的服务器；同一遍里把 `recipes.jsonl` 也补上） |
 | `blocks.jsonl` | 方块颜色表，见“方块颜色” | `tools/export-packdata` |
 | `textures/atlas.png` `textures/atlas.json` | 方块贴图的图集，见“方块贴图” | `make-packdata.py textures` |
@@ -49,6 +50,19 @@
 ```
 
 各文件都是 UTF-8、`\n` 换行。生成时先写临时文件再改名，所以不会读到写了一半的文件。
+
+## 种子的名字
+
+```sh
+tools/make-packdata.py seeds --jar <服务器>/mods/cropsnh-<版本>.jar \
+  --lang "<客户端>/.minecraft/config/txloader/load/Crops NH[cropsnh]/lang/zh_CN.lang" --out brain/packdata
+```
+
+CropsNH 的种子全是 `cropsnh:genericSeed/0`，作物只写在附加数据里。物品表按 id 和 meta 一行一个，所以只有其中一种的名字。`variant-names.json` 补上其余的：`{ "<id>": { "<服务器报的英文名>": "<中文名>" } }`。
+
+带 `%1$s` 的一对是写法。仙人掌、大蒜这些作物用的是别的物品的名字，CropsNH 的语言文件里没有。大脑按写法取出中间的词，拿英文名到物品表里查。物品表里查不到的（2.9.2 里有可可果、颠茄、曼德拉草、水洋蓟、雪铃花）仍显示英文名。
+
+没有这个文件时，种子一律显示英文名。
 
 ## 任务书
 

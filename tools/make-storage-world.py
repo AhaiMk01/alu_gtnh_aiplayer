@@ -388,6 +388,25 @@ put((129, Y, 66), "appliedenergistics2:tile.BlockInterface", 0, {
 cable((130, Y, 66), {WEST: BUS, NORTH: TERM})
 power((131, Y, 66))
 
+# 12. Things that share one id and meta (tools/live-kinds.py): CropsNH seeds, whose crop and stats are saved data, in a
+#     chest that network S's bus faces and in a drawer.
+SEED = "cropsnh:genericSeed"
+
+
+def seed(crop, gain, count, scanned=1):
+    return stack(SEED, 0, count, tag={"crop": "cropsnh:" + crop, "gr": Byte(23), "ga": Byte(gain), "re": Byte(0), "scan": Byte(scanned)})
+
+
+power((137, Y, 60))
+put((138, Y, 60), "appliedenergistics2:tile.BlockDrive", 0, drive())
+cable((139, Y, 60), {SOUTH: TERM, EAST: BUS})
+put((140, Y, 60), "minecraft:chest", 0, {"id": "Chest", "Items": chest_items(
+    seed("slimeplant", 31, 5), seed("barley", 1, 9), seed("slimeplant", 5, 3), seed("slimeplant", 31, 2),
+    seed("barley", 2, 1, scanned=0), stack("minecraft:coal", count=20))})
+put((140, Y, 57), "StorageDrawers:fullDrawers1", 0, {
+    "id": "StorageDrawers:tileDrawersStandard", "Dir": Byte(NORTH), "Cap": Int(32),
+    "Slots": List([{"Count": Int(70), "ItemStack": seed("barley", 1, 1)}], 10)})
+
 # ---- chunks ------------------------------------------------------------------------------------------------------
 written = []
 for dim, (blocks, tiles) in WORLDS.items():

@@ -214,10 +214,11 @@ describe('本地资料用到才读', () => {
     assert.equal(said.length, 0)
     const items = lazy.items
     assert.ok(items)
-    assert.equal(said.length, 1)
     assert.match(said[0]!, /^物品表/)
+    assert.ok(!said.some((m) => m.startsWith('配方册')))
+    const once = said.length
     assert.equal(lazy.items, items)
-    assert.equal(said.length, 1)
+    assert.equal(said.length, once)
     // 流体表要配方册：问它才把配方册读了
     assert.ok(lazy.fluids)
     assert.ok(said.some((m) => m.startsWith('配方册')))

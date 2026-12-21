@@ -33,6 +33,7 @@ public final class Kinds {
         JsonObject o = Names.describe(stack);
         o.remove("count");
         o.remove("durability");
+        o.remove("seed");
         return o;
     }
 

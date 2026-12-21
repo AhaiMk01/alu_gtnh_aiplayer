@@ -37,6 +37,7 @@ import alu.aiplayer.bridge.RpcException;
 import alu.aiplayer.nav.NavWorld;
 import alu.aiplayer.util.J;
 import alu.aiplayer.util.Names;
+import alu.aiplayer.util.Tally;
 
 /** Read-only views of the world for the brain. None of them load or generate chunks. */
 public final class WorldQueries {
@@ -407,7 +408,11 @@ public final class WorldQueries {
         Map<String, JsonObject> out = new LinkedHashMap<>();
         if (!(te instanceof IInventory)) return out;
         JsonArray items = describeContainer(w, te, Integer.MAX_VALUE).getAsJsonArray("items");
-        for (com.google.gson.JsonElement e : items) out.put(alu.aiplayer.util.Kinds.key(e.getAsJsonObject()), e.getAsJsonObject());
+        for (com.google.gson.JsonElement e : items) {
+            JsonObject item = e.getAsJsonObject();
+            for (String key : new String[] { "variants", "moreVariants", "oneKind" }) item.remove(key);
+            out.put(alu.aiplayer.util.Kinds.key(item), item);
+        }
         return out;
     }
 
@@ -452,6 +457,8 @@ public final class WorldQueries {
                     o.addProperty("id", Names.itemId(slot.prototype.getItem()));
                     o.addProperty("meta", Names.meta(slot.prototype));
                     o.addProperty("name", Names.displayName(slot.prototype));
+                    JsonObject seed = Names.seed(slot.prototype);
+                    if (seed != null) o.add("seed", seed);
                     o.addProperty("count", slot.count);
                     o.addProperty("room", slot.room);
                 }
@@ -625,30 +632,16 @@ public final class WorldQueries {
         c.addProperty("side", SIDE_NAMES[p.view.side]);
         c.addProperty("network", p.network);
         if (p.through != null) c.addProperty("through", p.through);
-        Map<String, JsonObject> merged = new LinkedHashMap<>();
-        for (MeNetworks.Stored st : p.items()) tallyKind(merged, st.prototype, st.count);
-        listMostFirst(c, merged, kinds);
+        Tally held = tally(p.items());
+        held.write(c, kinds, true);
+        c.addProperty("kinds", held.size());
         return c;
     }
 
-    /** {@code merged} into c's items, most first, at most {@code kinds} of them; kinds and moreKinds say how many. */
-    private static void listMostFirst(JsonObject c, Map<String, JsonObject> merged, int kinds) {
-        List<JsonObject> sorted = new ArrayList<>(merged.values());
-        Collections.sort(
-            sorted,
-            (a, b) -> Long.compare(
-                b.get("count")
-                    .getAsLong(),
-                a.get("count")
-                    .getAsLong()));
-        JsonArray items = new JsonArray();
-        for (JsonObject item : sorted) {
-            if (items.size() >= kinds) break;
-            items.add(item);
-        }
-        c.add("items", items);
-        c.addProperty("kinds", merged.size());
-        if (merged.size() > items.size()) c.addProperty("moreKinds", merged.size() - items.size());
+    private static Tally tally(List<MeNetworks.Stored> stored) {
+        Tally t = new Tally();
+        for (MeNetworks.Stored st : stored) t.add(st.prototype, st.count);
+        return t;
     }
 
     /**
@@ -887,11 +880,11 @@ public final class WorldQueries {
             List<Object[]> at = new ArrayList<>();
             for (Place p : stores.values()) {
                 long count = 0;
-                Map<String, JsonObject> kinds = new LinkedHashMap<>();
+                Tally kinds = new Tally();
                 for (MeNetworks.Stored st : p.items()) {
                     if (!want.matches(st.prototype)) continue;
                     count += st.count;
-                    tallyKind(kinds, st.prototype, st.count);
+                    kinds.add(st.prototype, st.count);
                 }
                 if (count <= 0) continue;
                 total += count;
@@ -906,14 +899,9 @@ public final class WorldQueries {
                 if (!p.joined() && plain++ >= 6) continue;
                 JsonObject c = p.json();
                 c.addProperty("count", (Long) pl[1]);
-                if (want.open()) {
-                    // Which exact items these are, so they can be asked for by id and meta.
-                    JsonArray exact = new JsonArray();
-                    @SuppressWarnings("unchecked")
-                    Map<String, JsonObject> found = (Map<String, JsonObject>) pl[2];
-                    for (JsonObject k : found.values()) if (exact.size() < 4) exact.add(k);
-                    c.add("items", exact);
-                }
+                Tally found = (Tally) pl[2];
+                // Which exact items these are, so they can be asked for by id and meta, and what each kind of them is.
+                if (want.open() || found.hasVariants()) c.add("items", found.toJson(4, false));
                 where.add(c);
             }
             o.add("places", where);
@@ -1107,21 +1095,6 @@ public final class WorldQueries {
         }
     }
 
-    private static void tallyKind(Map<String, JsonObject> into, ItemStack s, long count) {
-        String key = Names.itemId(s.getItem()) + "@" + Names.meta(s);
-        JsonObject k = into.get(key);
-        long had = 0;
-        if (k == null) {
-            k = Names.describe(s);
-            k.remove("durability");
-            into.put(key, k);
-        } else {
-            had = k.get("count")
-                .getAsLong();
-        }
-        k.addProperty("count", had + count);
-    }
-
     /**
      * A processing machine's or bus's own layout: how many slots take inputs and how many hold products, and how
      * many of each are in use. Its inventory as a whole also counts slots a player never puts anything in (the
@@ -1199,22 +1172,11 @@ public final class WorldQueries {
             c.addProperty("unreadable", true);
             return c;
         }
-        Map<String, JsonObject> merged = new LinkedHashMap<>();
-        for (MeNetworks.Stored st : v.stored) tallyKind(merged, st.prototype, st.count);
+        Tally listed = tally(v.stored);
         Place home = v.networkId == null ? null : stores.get("me:" + v.networkId);
-        if (home != null) {
-            Map<String, Long> own = new HashMap<>();
-            for (MeNetworks.Stored st : home.items()) own.merge(Names.itemId(st.prototype.getItem()) + "@" + Names.meta(st.prototype), st.count, Long::sum);
-            for (Map.Entry<String, JsonObject> e : merged.entrySet()) {
-                long count = e.getValue()
-                    .get("count")
-                    .getAsLong();
-                long mine = Math.min(count, own.getOrDefault(e.getKey(), 0L));
-                if (mine < count) e.getValue()
-                    .addProperty("own", mine);
-            }
-        }
-        listMostFirst(c, merged, kinds);
+        if (home != null) listed.markOwn(tally(home.items()));
+        listed.write(c, kinds, true);
+        c.addProperty("kinds", listed.size());
         if (v.moreNetworks) c.addProperty("moreNetworks", true);
         return c;
     }
@@ -1231,7 +1193,7 @@ public final class WorldQueries {
         String shared = SharedInventories.key(te);
         if (shared != null) c.addProperty("shared", shared);
         int size = 0, used = 0;
-        Map<String, JsonObject> merged = new LinkedHashMap<>();
+        Tally held = new Tally();
         if (Drawers.isSlave(te)) {
             // It opens the drawers of the controller it is joined to, as the controller does: nothing of its own.
             c.addProperty("kind", "drawer_controller");
@@ -1256,17 +1218,7 @@ public final class WorldQueries {
                 size++;
                 if (d.prototype == null || d.count <= 0) continue;
                 used++;
-                String key = Names.itemId(d.prototype.getItem()) + "@" + Names.meta(d.prototype);
-                JsonObject item = merged.get(key);
-                long already = item == null ? 0
-                    : item.get("count")
-                        .getAsLong();
-                if (item == null) {
-                    item = Names.describe(d.prototype);
-                    item.remove("durability");
-                    merged.put(key, item);
-                }
-                item.addProperty("count", already + d.count);
+                held.add(d.prototype, d.count);
             }
         } else if (DeepStorage.is(te)) {
             // A barrel: one kind of item in bulk, its slots showing only the stack in the output slot.
@@ -1276,18 +1228,7 @@ public final class WorldQueries {
             if (capacity >= 0) c.addProperty("capacity", capacity);
             for (DeepStorage.Held h : DeepStorage.contents(te)) {
                 used = 1;
-                // Kinds told apart only by their tags are one line here, as in any chest.
-                String key = Names.itemId(h.item.getItem()) + "@" + Names.meta(h.item);
-                JsonObject item = merged.get(key);
-                long already = item == null ? 0
-                    : item.get("count")
-                        .getAsLong();
-                if (item == null) {
-                    item = Names.describe(h.item);
-                    item.remove("durability");
-                    merged.put(key, item);
-                }
-                item.addProperty("count", already + h.count);
+                held.add(h.item, h.count);
             }
         } else try {
             size = inv.getSizeInventory();
@@ -1295,18 +1236,7 @@ public final class WorldQueries {
                 ItemStack s = inv.getStackInSlot(i);
                 if (s == null || s.stackSize <= 0) continue;
                 used++;
-                String key = Names.itemId(s.getItem()) + "@" + Names.meta(s);
-                JsonObject item = merged.get(key);
-                if (item == null) {
-                    item = Names.describe(s);
-                    item.remove("durability");
-                    merged.put(key, item);
-                } else {
-                    item.addProperty(
-                        "count",
-                        item.get("count")
-                            .getAsLong() + s.stackSize);
-                }
+                held.add(s, s.stackSize);
             }
         } catch (Throwable t) {
             c.addProperty("unreadable", true);
@@ -1314,13 +1244,7 @@ public final class WorldQueries {
         c.addProperty("slots", size);
         c.addProperty("usedSlots", used);
         machineSlots(c, inv, te);
-        JsonArray items = new JsonArray();
-        for (JsonObject item : merged.values()) {
-            if (items.size() >= kinds) break;
-            items.add(item);
-        }
-        c.add("items", items);
-        if (merged.size() > items.size()) c.addProperty("moreKinds", merged.size() - items.size());
+        held.write(c, kinds, false);
         return c;
     }
 

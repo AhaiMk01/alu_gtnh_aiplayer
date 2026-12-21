@@ -5,6 +5,7 @@
   make-packdata.py textures --client CLIENT.zip --jar minecraft-1.7.10-client.jar --out brain/packdata
   make-packdata.py guide --client CLIENT.zip --out brain/packdata
   make-packdata.py gui --pack RESOURCEPACK.zip --jar minecraft-1.7.10-client.jar --out brain/packdata
+  make-packdata.py seeds --jar cropsnh.jar --lang zh_CN.lang --out brain/packdata
 
 quests    the quest book (BetterQuesting) in Chinese: quests.jsonl, questlines.json and the "quests" section
           of meta.json
@@ -15,6 +16,8 @@ guide     the pages of the in-game guide (GuideNH, the book a player opens with 
           guide.jsonl and the "guide" section of meta.json
 gui       the look of the game's screens (a slot, the panel's corners and edges, hearts and food), from a resource
           pack or the vanilla jar: gui/*.png, gui/gui.json and the "gui" section of meta.json
+seeds     the Chinese name of every CropsNH seed, which all share one item id: variant-names.json and the "seeds"
+          section of meta.json
 
 The client pack is only read. Each output file is replaced in one step, and meta.json keeps the sections that
 other subcommands wrote.
@@ -1135,6 +1138,42 @@ def cmd_guide(args):
         ", ".join("%d %s" % (n, k) for k, n in sorted(others.items())) or "nothing"))
 
 
+SEED_ITEM = "cropsnh:genericSeed"
+SEED_FORMAT = "cropsnh_genericSeeds.format"
+SEED_KINDS = re.compile(r"cropsnh_(?:crops\..+|genericSeeds\.(?!format$).+)$")
+
+
+def cmd_seeds(args):
+    with zipfile.ZipFile(args.jar) as jar:
+        english = read_lang(jar.read("assets/cropsnh/lang/en_US.lang").decode("utf-8-sig"))
+    with open(args.lang, encoding="utf-8-sig") as fh:
+        translated = read_lang(fh.read())
+    if SEED_FORMAT not in english or SEED_FORMAT not in translated:
+        fail("no %s in the language files: not the ones of CropsNH, or its keys have changed" % SEED_FORMAT)
+    names, shared = {}, set()
+    for key, en in english.items():
+        if not SEED_KINDS.match(key) or not translated.get(key):
+            continue
+        # The game fills the crop's name into "%1$s Seeds".
+        name = plain_name(english[SEED_FORMAT].replace("%1$s", en))
+        local = plain_name(translated[SEED_FORMAT].replace("%1$s", translated[key]))
+        if names.setdefault(name, local) != local:
+            shared.add(name)
+    # Two crops of one English name and different Chinese ones: the name does not tell which it is.
+    for name in shared:
+        del names[name]
+    count = len(names)
+    if not count:
+        fail("no seed has a name in both language files")
+    # The crops of other mods and of the game itself (cactus, garlic) are named after an item, whose name the item
+    # table has: the brain fills it in here.
+    names[english[SEED_FORMAT]] = translated[SEED_FORMAT]
+    os.makedirs(args.out, exist_ok=True)
+    write_atomic(os.path.join(args.out, "variant-names.json"), dump({SEED_ITEM: dict(sorted(names.items()))}) + "\n")
+    update_meta(args.out, "seeds", {"format": 1, "source": os.path.basename(args.jar), "generatedAt": now_utc(), "names": count, "ambiguous": sorted(shared)})
+    print("seeds: %d names; left out because two crops share the English one: %s" % (count, ", ".join(sorted(shared)) or "none"))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Builds the brain's local pack data from the game client pack (docs/PACKDATA.md).")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -1162,6 +1201,11 @@ def main():
     guide.add_argument("--pack", action="append", metavar="ZIP", help="a guide pack to read instead of the ones in the client pack; may be given several times, a later one's pages replace an earlier one's")
     guide.add_argument("--out", required=True, metavar="DIR", help="where the pack data goes, e.g. brain/packdata")
     guide.set_defaults(run=cmd_guide)
+    seeds = commands.add_parser("seeds", help="the Chinese names of the CropsNH seeds: variant-names.json")
+    seeds.add_argument("--jar", required=True, metavar="JAR", help="the CropsNH jar (only read), for the English names the server reports")
+    seeds.add_argument("--lang", required=True, metavar="LANG", help="the client's .minecraft/config/txloader/load/Crops NH[cropsnh]/lang/zh_CN.lang")
+    seeds.add_argument("--out", required=True, metavar="DIR", help="where the pack data goes, e.g. brain/packdata")
+    seeds.set_defaults(run=cmd_seeds)
     args = parser.parse_args()
     args.run(args)
 
