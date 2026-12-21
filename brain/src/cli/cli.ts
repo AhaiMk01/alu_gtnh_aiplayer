@@ -87,7 +87,7 @@ function shared(a: string, b: string): number {
 
 async function runLookup(lookup: Lookup, argv: readonly string[], env: CliEnv): Promise<number> {
   const tool = env.lookups.tool(lookup.name)!
-  const options = { ...(lookup.positional ? { positional: lookup.positional } : {}), bot: lookup.noBot !== true, picture: tool.picture === true }
+  const options = { ...(lookup.positional ? { positional: lookup.positional } : {}), ...(lookup.words ? { words: true } : {}), bot: lookup.noBot !== true, picture: tool.picture === true }
   let parsed
   try {
     parsed = parseArgs(tool.inputSchema, argv, options)

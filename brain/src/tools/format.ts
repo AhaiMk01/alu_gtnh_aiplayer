@@ -215,6 +215,20 @@ export function nameOf(x: { id?: unknown; meta?: unknown; name?: unknown }, opts
   return server
 }
 
+/** 这样的东西后面写的一句。只看到一个名字时说不准是不是真有好几种，所以写 may。 */
+export const KINDS_MIXED = 'may be several kinds: this id/meta is shared by kinds that differ only in saved data, counted together here under the name of one; inspect_block with "detail" on the container tells them apart'
+
+/**
+ * 身体把同一个 id/meta 的东西数在一起，名字只报碰到的头一件的。这样东西靠附加数据分成好几种、报来的又是其中一种的名字时
+ * （CropsNH 的种子：一个 id/meta 三千多种作物），返回一共有几种；不是这种情形时没有。
+ */
+export function kindsUnderOneId(x: { id?: unknown; meta?: unknown; name?: unknown }): number | undefined {
+  if (typeof x.id !== 'string' || typeof x.name !== 'string') return undefined
+  const known = localNames?.get(x.id, typeof x.meta === 'number' ? x.meta : undefined)
+  if (!known?.variants || known.variants < 2 || x.name === known.name || x.name === known.en) return undefined
+  return known.variants
+}
+
 /**
  * 任务结果、错误详情这类原样给模型看的 JSON：里面带 id 的东西补上（或换成）本地物品表的名字。
  * 没有本地物品表时原样返回。
@@ -589,7 +603,10 @@ export function formatContainer(c: ContainerInfo, itemLimit: number): string {
   // 没列出来的种数算在一起：这里只列前 itemLimit 种的，加上身体自己没给的（moreKinds）。怎么看全由调用的工具在结果里说
   const merged = mergeItems(c.items ?? [])
   const hidden = Math.max(0, merged.length - itemLimit) + count(c.moreKinds)
-  const listed = merged.slice(0, itemLimit).map(formatItem).join(', ')
+  const listed = merged
+    .slice(0, itemLimit)
+    .map((m) => `${formatItem(m)}${m.count > 1 && kindsUnderOneId(m) !== undefined ? ` (${KINDS_MIXED})` : ''}`)
+    .join(', ')
   return `${head}${note}: ${merged.length === 0 && hidden === 0 ? 'empty' : `${listed}${hidden > 0 ? `${listed ? ', ' : ''}… and ${hidden} more kinds` : ''}`}${covers}`
 }
 
@@ -1759,7 +1776,7 @@ type GuideLine = (m: { x?: number; y?: number; z?: number; id?: string; meta?: n
 function otherMachineLines(others: readonly OtherMachineLine[], radius: number, guide?: GuideLine): string[] {
   if (others.length === 0) return []
   const lines = [
-    `${others.length} other machine(s) within ${Math.min(radius, 32)} blocks (other mods' machines, furnaces: recognised from the recipe book; their state cannot be read. process_items can try normal container operations; special slots or controls may require separate actions or support):`,
+    `${others.length} other machine(s) within ${radius} blocks (other mods' machines, furnaces: recognised from the recipe book; their state cannot be read. process_items can try normal container operations; special slots or controls may require separate actions or support):`,
   ]
   for (const o of others.slice(0, 30)) {
     const auto = attachedText(o.attached)

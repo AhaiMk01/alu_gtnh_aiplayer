@@ -18,6 +18,7 @@ import { CHISEL_WAY, chiselData, chiselDetail, chiselMatches, chiselSummary, isC
 import { formatPos, itemKey, nameOf } from './format.ts'
 import { guideNote } from './guide.ts'
 import { SLOTS_COMPARED, comparable, compareKinds, kindsKey } from './kinds.ts'
+import { everyMachine } from './surroundings.ts'
 import { fail } from './types.ts'
 import type { ToolContext, ToolResult } from './types.ts'
 import { gtFluidUnitNote } from './unit-notes.ts'
@@ -242,7 +243,7 @@ export interface Surroundings {
   machines: MachineInfo[]
   /** 身体读不懂状态、但配方册说能做某类配方的机器。没查过时是 undefined（查一次要把周围的容器扫一遍，见 findOthers）。 */
   others?: OtherMachine[]
-  /** 范围里一共多少台（machines 只是每次查询里最近的那些）。 */
+  /** 范围里一共大约多少台。挤得太密、问到次数上限还没问全时，machines 比它少。 */
   machinesTotal: number
   /** 合成台，由近到远。 */
   tables: FindMatch[]
@@ -315,15 +316,14 @@ export async function lookAround(ctx: ToolContext): Promise<Surroundings> {
     const me = await whereItStands(ctx)
     if (!me) return { machines: [], machinesTotal: 0, tables: [], error: `offline: ${ctx.botName} is not in the game world` }
     const [sets, tables] = await Promise.all([
-      Promise.all(spread(me, MACHINES_QUERY_STEP).map((at) => ctx.bridge.worldMachines(at, { radius: MACHINES_QUERY_RADIUS, limit: 60 }))),
+      Promise.all(spread(me, MACHINES_QUERY_STEP).map((at) => everyMachine(ctx, at, MACHINES_QUERY_RADIUS))),
       findTables(ctx, me),
     ])
     const machines = new Map<string, MachineInfo>()
     let missed = 0
     for (const set of sets) {
-      const got = set.machines ?? []
-      missed += Math.max(0, (set.total ?? 0) - got.length)
-      for (const m of got) machines.set(`${m.x},${m.y},${m.z}`, { ...m, dist: distance(me, m) })
+      missed += set.unseen
+      for (const m of set.machines) machines.set(`${m.x},${m.y},${m.z}`, { ...m, dist: distance(me, m) })
     }
     const sorted = [...machines.values()].sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0))
     around = { machines: sorted, machinesTotal: sorted.length + missed, tables }
@@ -635,10 +635,19 @@ export function alsoText(recipe: Recipe, nm: Namer, book: RecipeBook | undefined
   return text
 }
 
+/** 名字后面带上 id/meta 和矿辞名：有别的东西也叫这个名字时用（宝石和它磨成的粉都叫“岩盐”，矿辞名 gemRockSalt、dustRockSalt 才分得开）。 */
+function exactName(o: { id: string; meta: number; name?: string }, nm: Namer): string {
+  const ore = nm.item(o.id, o.meta)?.ores?.[0]
+  return `${nm.label(o.id, o.meta, o.name).replace(/\]$/, '')}${ore !== undefined ? `, ${ore}` : ''}]`
+}
+
 function outputText(recipe: Recipe, nm: Namer): string {
-  const items = recipe.out.map((o) => `${quantity(o.n)}× ${o.name ?? nm.name(o.id, o.meta)}${o.chance !== undefined ? ` (${quantity(o.chance * 100)}% chance)` : ''}`)
+  const called = (x: { id: string; meta: number; name?: string }): string => x.name ?? nm.name(x.id, x.meta)
+  const all = [...recipe.in.flatMap((s) => (s.kind === 'item' ? [s] : [])), ...recipe.out]
+  const shared = (o: { id: string; meta: number; name?: string }): boolean => all.some((x) => (x.id !== o.id || x.meta !== o.meta) && called(x) === called(o))
+  const items = recipe.out.map((o) => `${quantity(o.n)}× ${shared(o) ? exactName(o, nm) : called(o)}${o.chance !== undefined ? ` (${quantity(o.chance * 100)}% chance)` : ''}`)
   const fluids = recipe.fout.map((f) => `${quantity(f.mb)} mB ${f.name}`)
-  return [...items, ...fluids].join(', ') || 'nothing listed'
+  return [...items, ...fluids].join(', ') || (FUEL_PAGES.has(recipe.handler.key) ? 'power' : 'nothing listed')
 }
 
 /** 这条配方出几个要查的那个物品（有概率的按期望算）。 */
@@ -677,9 +686,10 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
     }
   }
   const power: string[] = []
-  if (recipe.eut !== undefined) power.push(`${tierOf(recipe.eut)} (${recipe.eut} EU/t)`)
-  if (recipe.ticks !== undefined) power.push(seconds(recipe.ticks))
-  if (recipe.special !== undefined) power.push(/blast/i.test(recipe.handler.key) ? `coil heat ${recipe.special} K` : `special value ${recipe.special}`)
+  const fuel = FUEL_PAGES.has(recipe.handler.key)
+  if (recipe.eut !== undefined && !fuel) power.push(`${tierOf(recipe.eut)} (${recipe.eut} EU/t)`)
+  if (recipe.ticks !== undefined && !fuel) power.push(seconds(recipe.ticks))
+  if (recipe.special !== undefined) power.push(/blast/i.test(recipe.handler.key) ? `coil heat ${recipe.special} K` : fuel ? `burned for ${recipe.special} EU per mB (a solid fuel: ${recipe.special * 1000} EU each), before the generator's efficiency` : `special value ${recipe.special}`)
   if (recipe.handler.grid) power.push(isHandCraft(recipe) ? (fitsPocketGrid(recipe) ? 'fits your 2x2 grid' : 'needs a crafting table (3x3)') : 'grid too big for you')
   // 游戏标成“NEI 里显示用的”那些：照常列出来，带一个标记；这是什么意思在结果末尾说一次（FAKE_FACT）
   return `${power.length > 0 ? `${line} — ${power.join(', ')}` : line}${alsoText(recipe, nm, opts.book)}${recipe.fake ? ` ${FAKE_TAG}` : ''}`
@@ -700,10 +710,24 @@ function requireBook(ctx: ToolContext): { items: ItemTable | undefined; recipes:
 /** 一种流体给模型看的写法：名字加注册名（查配方时两个都认）。 */
 export const fluidLabel = (f: FluidInfo): string => `${f.name} [fluid ${f.fluid}]`
 
-/** 产出（或者用到）这种流体的配方：GregTech 的页写在 fout / fin 里；别的页把流体画成“流体展示”物品，也算上。 */
+/** GregTech 的发电燃料页：特殊值是每 mB 发多少 EU（FuelFrontend 照这个写；固体燃料一个顶 1000 mB）。 */
+const FUEL_PAGES = new Set(['gt.recipe.gasturbinefuel', 'gt.recipe.dieselgeneratorfuel', 'gt.recipe.extremedieselgeneratorfuel', 'gt.recipe.thermalgeneratorfuel', 'gt.recipe.plasmageneratorfuels', 'gt.recipe.semifluidgeneratorfuels', 'bw.fuels.acidgens'])
+const CANNER_PAGE = 'gt.recipe.canner'
+
+/** 拿这种流体当燃料的条目：多数燃料页写的不是流体，是装着它的单元；哪种单元装的是它，看装罐机的配方。 */
+function fuelRefs(recipes: RecipeBook, fluid: string): number[] {
+  const page = (ref: number): string | undefined => recipes.handlerOfRecipe(ref)?.key
+  const cells = recipes.usesFluid(fluid).filter((ref) => page(ref) === CANNER_PAGE).flatMap((ref) => {
+    const r = recipes.get(ref)
+    return r && r.fin.length === 1 && r.out.length === 1 ? r.out : []
+  })
+  return cells.flatMap((c) => recipes.usesOf(c.id, c.meta)).filter((ref) => FUEL_PAGES.has(page(ref) ?? ''))
+}
+
+/** 产出（或者用到）这种流体的配方：GregTech 的页写在 fout / fin 里；别的页把流体画成“流体展示”物品，也算上；拿它发电的燃料页也算用到。 */
 export function fluidRefs(recipes: RecipeBook, fluids: FluidTable | undefined, fluid: string, which: 'makes' | 'uses'): number[] {
   const display = fluids?.displayItems(fluid) ?? []
-  const lists = which === 'makes' ? [recipes.makesFluid(fluid), ...display.map((d) => recipes.makesOf(d.id, d.meta))] : [recipes.usesFluid(fluid), ...display.map((d) => recipes.usesOf(d.id, d.meta))]
+  const lists = which === 'makes' ? [recipes.makesFluid(fluid), ...display.map((d) => recipes.makesOf(d.id, d.meta))] : [recipes.usesFluid(fluid), fuelRefs(recipes, fluid), ...display.map((d) => recipes.usesOf(d.id, d.meta))]
   return lists.length === 1 ? [...lists[0]!] : [...new Set(lists.flat())].sort((a, b) => a - b)
 }
 
@@ -1396,7 +1420,8 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
       const r = recipes.get(ref)
       const first = r?.out[0]
       // 只出流体的配方（蒸馏）：拿它出的第一种流体当例子
-      const name = first ? (first.name ?? nm.name(first.id, first.meta)) : r?.fout[0]?.name
+      // 和问的那样同名的（岩盐宝石磨成岩盐粉）带上 id 和矿辞名，不然像是自己做自己
+      const name = first ? (label.startsWith(`${first.name ?? nm.name(first.id, first.meta)} [`) && !(first.id === target.id && first.meta === target.meta) ? exactName(first, nm) : (first.name ?? nm.name(first.id, first.meta))) : r?.fout[0]?.name
       if (name && !examples.includes(name)) examples.push(name)
       if (examples.length >= 3) break
     }

@@ -31,6 +31,8 @@ export interface Lookup {
   does: string
   /** 不带 -- 直接跟在命令后面的参数，按顺序对上这些参数名。 */
   positional?: readonly string[]
+  /** 最后一个位置参数是一句话：后面多出来的词都接上去，不用加引号。 */
+  words?: true
   /** 不看是哪个 bot：没有 --bot。 */
   noBot?: true
 }
@@ -45,12 +47,12 @@ export const LOOKUP_GROUPS: Record<LookupGroup, string> = {
 
 /** 大脑的工具里开放给外面的那些，按用途排。 */
 export const LOOKUPS: readonly Lookup[] = [
-  { name: 'find_item', group: 'pack', does: 'find items and fluids by Chinese or English name, id or ore name', positional: ['query'] },
+  { name: 'find_item', group: 'pack', does: 'find items and fluids by Chinese or English name, id or ore name', positional: ['query'], words: true },
   { name: 'find_recipes', group: 'pack', does: 'how an item or fluid is made (NEI "R"), and what near the bot can make it', positional: ['id', 'meta'] },
   { name: 'find_uses', group: 'pack', does: 'what an item or fluid is an ingredient of (NEI "U")', positional: ['id', 'meta'] },
   { name: 'total_materials', group: 'pack', does: 'what making a thing takes down its whole tree, against what is stored', positional: ['id', 'meta'] },
-  { name: 'find_structure', group: 'pack', does: 'how a multiblock machine is built, tier by tier', positional: ['name'], noBot: true },
-  { name: 'find_quests', group: 'pack', does: 'search the quest book by words, chapter and state', positional: ['query'], noBot: true },
+  { name: 'find_structure', group: 'pack', does: 'how a multiblock machine is built, tier by tier', positional: ['name'], words: true, noBot: true },
+  { name: 'find_quests', group: 'pack', does: 'search the quest book by words, chapter and state', positional: ['query'], words: true, noBot: true },
   { name: 'get_quest', group: 'pack', does: 'one quest in full: requirements, tasks, rewards', positional: ['id'], noBot: true },
   { name: 'list_quest_lines', group: 'pack', does: 'the quest book chapters, with a player\'s progress', noBot: true },
   { name: 'read_guide', group: 'pack', does: 'the in-game guide (the G book): its books, pages, search', noBot: true },
@@ -67,10 +69,10 @@ export const LOOKUPS: readonly Lookup[] = [
   { name: 'probe_block', group: 'world', does: 'whether a bot could dig a block now, and with what', positional: ['x', 'y', 'z'] },
   { name: 'list_entities', group: 'world', does: 'loaded entities near a bot or a place' },
   { name: 'list_containers', group: 'storage', does: 'containers nearby with their contents, a page at a time' },
-  { name: 'list_stock', group: 'storage', does: 'everything stored nearby as one table', positional: ['contains'] },
+  { name: 'list_stock', group: 'storage', does: 'everything stored nearby as one table', positional: ['contains'], words: true },
   { name: 'find_in_storage', group: 'storage', does: 'where given items are kept', positional: ['items'] },
   { name: 'list_drawers', group: 'storage', does: 'every slot a drawer controller manages', positional: ['x', 'y', 'z'] },
-  { name: 'find_machines', group: 'storage', does: 'machines nearby: recipes, tier, power, busy or idle', positional: ['name'] },
+  { name: 'find_machines', group: 'storage', does: 'machines nearby: recipes, tier, power, busy or idle', positional: ['name'], words: true },
   { name: 'check_structure', group: 'storage', does: 'compare a standing multiblock with a tier of its build', positional: ['at', 'tier'] },
   { name: 'list_blueprints', group: 'blueprints', does: 'the blueprints on the server', noBot: true },
   { name: 'read_blueprint', group: 'blueprints', does: 'what a blueprint holds: size, materials, cells', positional: ['name'], noBot: true },

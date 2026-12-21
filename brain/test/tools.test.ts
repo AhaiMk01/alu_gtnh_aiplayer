@@ -1758,24 +1758,20 @@ describe('物品、配方、库存、合成', () => {
   it('find_machines：每台机器的坐标、名字、跑哪种配方、等级、有没有电、是不是正在忙或被关了；可以按名字筛', async (t) => {
     const s = setup(t)
     // world.machines 的结果，形状照 docs/PROTOCOL.md
-    s.game.handlers['world.machines'] = (p) =>
-      p.name === 'Centrifuge'
-        ? { machines: [], total: 0 }
-        : {
+    s.game.handlers['world.machines'] = () => ({
             machines: [
               { x: -40, y: 99, z: -80, name: 'Advanced Lathe', recipes: 'Lathe', tier: 'MV', inputSlots: 1, active: false, storedEU: 51200, inputVoltage: 128, dist: 5.4 },
               { x: -38, y: 99, z: -80, name: 'Basic Assembling Machine', recipes: 'Assembler', tier: 'LV', inputSlots: 6, active: false, storedEU: 0, inputVoltage: 0, dist: 7 },
               { x: -36, y: 99, z: -80, name: 'Basic Macerator', recipes: 'Macerator', tier: 'LV', inputSlots: 1, active: true, progress: 74, maxProgress: 200, storedEU: 900, inputVoltage: 32, dist: 9.2 },
               { x: -34, y: 99, z: -80, name: 'Basic Wiremill', recipes: 'Wiremill', tier: 'LV', inputSlots: 1, active: false, storedEU: 300, inputVoltage: 32, switchedOff: true, dist: 11 },
             ],
-            total: 9,
-          }
+            total: 4,
+    })
     const res = await s.run('find_machines')
     assert.equal(res.isError, undefined)
-    // 以 bot 为中心
-    assert.deepEqual(s.game.callsOf('world.machines'), [{ bot: 'Alu', radius: 32 }])
     const lines = res.content.split('\n')
-    assert.match(lines[0]!, /^4 GregTech machine\(s\) within 32 blocks of you \(9 in range, the nearest 4 shown: give "name" or a smaller radius to see the others\), nearest first\./)
+    assert.match(lines[0]!, /^4 GregTech machine\(s\) within 32 blocks of you, nearest first\./)
+    assert.match((await s.run('find_machines', { limit: 1 })).content, /^1 GregTech machine\(s\) within 32 blocks of you \(4 in range, the nearest 1 shown: give "name" or a smaller radius to see the others\), nearest first\./)
     assert.deepEqual(lines.slice(1), [
       '- (-40,99,-80) "Advanced Lathe": runs Lathe recipes, tier MV, 1 input slot(s), has power (51200 EU stored), idle, 5 blocks away',
       '- (-38,99,-80) "Basic Assembling Machine": runs Assembler recipes, tier LV, 6 input slot(s), NO POWER (0 EU stored), idle, 7 blocks away',
@@ -1784,7 +1780,6 @@ describe('物品、配方、库存、合成', () => {
     ])
 
     const none = await s.run('find_machines', { name: ' Centrifuge ', radius: 48, limit: 5 })
-    assert.deepEqual(s.game.callsOf('world.machines')[1], { bot: 'Alu', radius: 48, name: 'Centrifuge', limit: 5 })
     assert.match(none.content, /^No GregTech machine whose name or recipe type contains "Centrifuge" within 48 blocks of you/)
     // 没列出来不等于用不了：带界面的方块都能当机器用
     assert.match(none.content, /Any block with a screen can still be used as a machine: give its position to process_items, or open it with open_screen\./)

@@ -9,7 +9,7 @@
 // （身体在一次查询里已经这样给；切成几块查时这里再按 network 合一遍），所以存货总表不会把一个网络算两遍。
 
 import type { ContainerInfo, DrawerSlot } from '../bridge/protocol.ts'
-import { COVER_NOTE, formatContainer, formatPos, holdsCoverItems, itemKey, mergeItems, nameOf } from './format.ts'
+import { COVER_NOTE, formatContainer, formatPos, holdsCoverItems, itemKey, KINDS_MIXED, kindsUnderOneId, mergeItems, nameOf } from './format.ts'
 import { BASE_RADIUS, eachPiece, pieces, piecesText, spotOf } from './reach.ts'
 import type { Box3, Pieces } from './reach.ts'
 import { int, obj, str } from './schema.ts'
@@ -30,6 +30,11 @@ const SERVER_PAGE = 50
 export const CONTAINER_KINDS_ALL = 2000
 /** 一页列好几个容器时，每个容器在文字里最多列这么多种（data 里是全的）。 */
 export const KINDS_PER_LINE = 30
+
+/** 数在一起的几种东西，名字最多写这么多个。 */
+const NAMES_SHOWN = 8
+/** 按名字没法确定的那些，最多点名这么多样（多的在前）。 */
+const MIXED_SHOWN = 4
 
 /** 身体没列全的容器（老的身体不认 kinds，一个容器最多给 60 种）。 */
 const cutByServer = (c: ContainerInfo): boolean => (c.moreKinds ?? 0) > 0 && c.kind !== 'me_terminal' && c.kind !== 'me_network'
@@ -184,6 +189,8 @@ interface StockLine {
   id: string
   meta: number
   name?: string
+  /** 几种东西共用这个 id/meta、数在一起时：各个容器报来的名字（一个容器只报其中一种的）。 */
+  names?: string[]
   count: number
   /** 其中在自动化容器（接着漏斗、管道）里的。 */
   automated: number
@@ -305,6 +312,10 @@ export const listStock: Tool = {
       const key = itemKey({ id: it.id, meta: it.meta ?? 0 })
       let line = merged.get(key)
       if (!line) merged.set(key, (line = { id: it.id, meta: it.meta ?? 0, count: 0, automated: 0, places: [], ...(it.name ? { name: it.name } : {}) }))
+      if (it.name && kindsUnderOneId(it) !== undefined) {
+        line.names ??= []
+        if (!line.names.includes(it.name)) line.names.push(it.name)
+      }
       const n = typeof it.count === 'number' ? it.count : 1
       line.count += n
       if (automated) line.automated += n
@@ -332,7 +343,10 @@ export const listStock: Tool = {
     let list = [...merged.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
     const kinds = list.length
     const word = i.contains?.trim().toLowerCase()
-    if (word) list = list.filter((l) => `${nameOf(l) ?? ''}\n${l.name ?? ''}\n${itemKey(l)}`.toLowerCase().includes(word))
+    // 数在一起的那些里有没有要找的，名字对不上也说不准：没列出来的另说一声
+    const unsure = word ? list.filter((l) => l.names && l.count > 1) : []
+    if (word) list = list.filter((l) => [nameOf(l), l.name, ...(l.names ?? []), itemKey(l)].join('\n').toLowerCase().includes(word))
+    const mixed = unsure.filter((l) => !list.includes(l))
     if (i.below !== undefined) list = list.filter((l) => l.count < i.below!)
     const skipped = unioned.filter((c) => c.kind === 'drawer_controller' || (c.kind === 'machine' && !countedMachine(c))).length
     // ME 网络：一个网络算一处（带着东西的那个终端）；黑着的终端看不到里面
@@ -351,6 +365,7 @@ export const listStock: Tool = {
       ...(truncated > 0 ? [`The game server did not list everything in ${truncated} container(s) (its mod is too old to list more than 60 kinds of a container): what it left out is missing from these totals. find_in_storage still finds a particular item.`] : []),
     ]
     const filter = [word ? `containing "${i.contains!.trim()}"` : '', i.below !== undefined ? `with fewer than ${i.below}` : ''].filter(Boolean).join(' and ')
+    if (mixed.length > 0) notes.push(`Not searched by name: ${mixed.slice(0, MIXED_SHOWN).map((l) => `${l.count}× [${itemKey(l)}] at ${formatPos([...l.places].sort((a, b) => b.count - a.count)[0]!)}`).join(', ')}${mixed.length > MIXED_SHOWN ? ` and ${mixed.length - MIXED_SHOWN} more` : ''}. Kinds that differ only in saved data are counted together there, and one called "${i.contains!.trim()}" may be among them: inspect_block with "detail" at that position shows each.`)
     if (list.length === 0) return { content: `${notes.join(' ')} None ${filter || 'at all'}.`, data: { items: [] } }
     const page = i.page ?? 1
     const offset = (page - 1) * STOCK_LINES_PER_PAGE
@@ -360,7 +375,7 @@ export const listStock: Tool = {
       const places = [...l.places].sort((a, b) => b.count - a.count)
       const where = places.slice(0, 2).map((p) => `${formatPos(p)}${p.dim !== undefined ? ` in dim ${p.dim}` : ''}${p.kind === 'drawers' ? ' drawers' : p.kind === 'deep_storage' ? ' bulk storage' : p.kind === 'cover' ? ` cover ${p.side ?? '?'}` : p.kind === 'me_terminal' || p.kind === 'me_network' ? ' ME network' : ''}${p.automated ? ' AUTOMATED' : ''} ${p.count}`)
       const name = nameOf(l)
-      return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}`
+      return `- ${l.count}× ${name ? `${name} ` : ''}[${itemKey(l)}]: ${where.join(', ')}${places.length > 2 ? `, and ${places.length - 2} more place(s)` : ''}${l.automated > 0 ? ` (${l.automated} of them in automated containers)` : ''}${!l.names || l.count < 2 ? '' : l.names.length === 1 ? ` (${KINDS_MIXED})` : ` (SEVERAL KINDS counted together, they share this id/meta: ${l.names.slice(0, NAMES_SHOWN).join(', ')}${l.names.length > NAMES_SHOWN ? `, … ${l.names.length} names` : ''}, and there may be more, a container reports the name of one only; inspect_block with "detail" on a container shows each)`}`
     })
     const range = list.length > shown.length ? `Items ${offset + 1}–${offset + shown.length} of ${list.length}${filter ? ` ${filter}` : ''} (page ${page} of ${pages(list.length, STOCK_LINES_PER_PAGE)}), most first:` : `${list.length} item(s)${filter ? ` ${filter}` : ''}, most first:`
     return { content: `${notes.join(' ')} ${range}\n${lines.join('\n')}`, data: { items: list }, keepWhole: true }

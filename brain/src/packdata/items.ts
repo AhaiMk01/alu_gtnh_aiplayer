@@ -215,6 +215,12 @@ export class ItemTable {
     return entry ?? undefined
   }
 
+  /** 中文名或英文名正好是它的物品（不分大小写）；同名的都给。 */
+  named(name: string): readonly PackItemInfo[] {
+    const text = name.trim().toLowerCase()
+    return this.list.filter((i) => i.meta !== ANY_META && (i.name.toLowerCase() === text || i.en?.toLowerCase() === text))
+  }
+
   /** 登记在这个矿辞名下的物品。 */
   withOre(ore: string): readonly PackItemInfo[] {
     if (!this.ores) {

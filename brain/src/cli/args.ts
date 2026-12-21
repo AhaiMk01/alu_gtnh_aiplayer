@@ -7,6 +7,8 @@
 //   --ids a,b,c             一串简单值：逗号分开，或者重复写这个参数
 //   --items id/meta --items ore=plateSteel    一串小对象：每写一次是一个
 //   --chisel '[{…}]'        再复杂的：JSON
+//   不带 -- 的位置参数：物品可以接连写好几个；找名字的命令把剩下的词拼成一句（find_item HV 培育机）
+//   收 x、y、z 的命令也认 152,60,417 和 --at 152,60,417：别的命令都是这样写位置的
 //   --project @plan.json    JSON 和长文字可以放在文件里，写 @路径（整张产线图不该挤在一行命令里）
 //   物品写成 id/meta（结果里就是这么印的）时，id 和 meta 一起认。
 // 不认得的参数直接报错并列出有哪些，不悄悄忽略：悄悄忽略的话调用的人以为筛过了，其实没有。
@@ -38,6 +40,8 @@ export interface Parsed {
 export interface ParseOptions {
   /** 不带 -- 的参数按顺序对上这些名字。 */
   positional?: readonly string[]
+  /** 最后一个位置参数是一句话：多出来的词用空格接在它后面。 */
+  words?: boolean
   /** 这条命令认不认 --bot。 */
   bot: boolean
   /** 这条命令会不会出图（--help 里才提 --out）。 */
@@ -48,9 +52,13 @@ export interface ParseOptions {
 
 const flagName = (key: string): string => `--${key}`
 
+/** 这条命令的位置是分开的 x、y、z 三个参数：--at 是它们合在一起的写法。 */
+const splitPlace = (schema: ObjectSchema): boolean => 'x' in schema.properties && 'y' in schema.properties && 'z' in schema.properties && !('at' in schema.properties)
+const place = (schema: ObjectSchema): ObjectSchema => ({ type: 'object', properties: { x: schema.properties.x!, y: schema.properties.y!, z: schema.properties.z! } })
+
 /** 这条命令认得的全部参数（报错和 --help 里列的）。 */
 export function knownFlags(schema: ObjectSchema, opts: ParseOptions): string[] {
-  return [...Object.keys(schema.properties).map(flagName), ...(opts.bot ? ['--bot'] : []), '--data', '--max-chars', '--out', '--json', '--help']
+  return [...Object.keys(schema.properties).map(flagName), ...(splitPlace(schema) ? ['--at'] : []), ...(opts.bot ? ['--bot'] : []), '--data', '--max-chars', '--out', '--json', '--help']
 }
 
 const isScalar = (s: Schema): boolean => s.type === 'string' || s.type === 'integer' || s.type === 'number' || s.type === 'boolean'
@@ -160,14 +168,39 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
   const props = schema.properties
   const positional = [...(opts.positional ?? [])]
   const read = opts.readFile ?? readFromDisk
+  /** 一处位置一次写全：x、y、z 三个参数一起给。 */
+  const putPlace = (raw: string, what: string): void => {
+    const at = flat(place(schema), raw, what)
+    for (const key of ['x', 'y', 'z']) {
+      if (!(key in at)) throw new UsageError(`${what} takes x,y,z, got "${raw}"`)
+      put(input, key, props[key]!, at[key], key)
+      const taken = positional.indexOf(key)
+      if (taken >= 0) positional.splice(taken, 1)
+    }
+  }
+  /** 位置参数都给完了，最后那个还接着收的：一串东西再加一个，一句话再接一个词。 */
+  const last = opts.positional?.at(-1)
+  const more = last !== undefined && (props[last]!.type === 'array' || opts.words === true) ? last : undefined
   const unknown = (flag: string): UsageError => new UsageError(`unknown flag ${flag}`)
 
+  /** 最后那个位置参数是不带 -- 给的：这时才把后面的词接上去。 */
+  let bare = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (!arg.startsWith('--') || arg === '--') {
       // 不带 -- 的：按顺序对上位置参数。物品的 id/meta 写在一起时一次占两个位置
-      const key = positional.shift()
+      if (positional[0] === 'x' && splitPlace(schema) && arg.includes(',')) {
+        putPlace(arg, 'the position')
+        continue
+      }
+      const key = positional.shift() ?? more
       if (key === undefined) throw new UsageError(`unexpected argument "${arg}"`)
+      if (opts.words && key === last && key in input) {
+        if (!bare) throw new UsageError(`${key} is given twice`)
+        input[key] = `${String(input[key])} ${arg}`
+        continue
+      }
+      if (key === last) bare = true
       const slash = /^(.+)\/(\d+)$/.exec(arg)
       if (key === 'id' && slash && 'meta' in props && positional[0] === 'meta') {
         positional.shift()
@@ -206,6 +239,10 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
         continue
       }
       put(input, name, prop, value(prop, raw, flag, read), flag)
+      continue
+    }
+    if (name === 'at' && splitPlace(schema)) {
+      putPlace(next(), flag)
       continue
     }
     switch (name) {
@@ -257,18 +294,30 @@ function typeText(schema: Schema): string {
   return 'n'
 }
 
+/** 数字参数收多大的：工具的说明里不一定写，超了才报错的话只能一次次试。 */
+function rangeText(schema: Schema): string {
+  if (schema.type !== 'integer' && schema.type !== 'number') return ''
+  const { minimum, maximum } = schema
+  if (minimum !== undefined && maximum !== undefined) return `${minimum} to ${maximum}`
+  return minimum !== undefined ? `at least ${minimum}` : maximum !== undefined ? `at most ${maximum}` : ''
+}
+
 /** 一条命令的 --help：它是什么、怎么写、每个参数。只讲这一条命令。 */
 export function helpText(bin: string, name: string, description: string, schema: ObjectSchema, opts: ParseOptions): string {
   const positional = opts.positional ?? []
   const required = schema.required ?? []
-  const usage = [bin, name, ...positional.map((key) => (required.includes(key) ? `<${key}>` : `[${key}]`)), '[flags]'].join(' ')
+  const usage = [bin, name, ...positional.map((key, n) => {
+    const again = n === positional.length - 1 && (opts.words === true || schema.properties[key]?.type === 'array') ? '…' : ''
+    return required.includes(key) ? `<${key}${again}>` : `[${key}${again}]`
+  }), '[flags]'].join(' ')
   const lines = [`usage: ${usage}`, '', description, '', 'flags:']
   for (const [key, prop] of Object.entries(schema.properties)) {
     const type = typeText(prop)
     const many = prop.type === 'array' && isFlat(prop.items)
-    const notes = [required.includes(key) ? 'required' : '', positional.includes(key) ? 'also positional' : '', many ? 'repeat for more' : '', prop.description ?? ''].filter((s) => s.length > 0)
+    const notes = [required.includes(key) ? 'required' : '', positional.includes(key) ? 'also positional' : '', many ? 'repeat for more' : '', rangeText(prop), prop.description ?? ''].filter((s) => s.length > 0)
     lines.push(`  --${key}${type ? ` <${type}>` : ''}${notes.length > 0 ? `  ${notes.join('; ')}` : ''}`)
   }
+  if (splitPlace(schema)) lines.push('  --at <x,y,z>  the position in one piece instead of x, y and z')
   if (opts.bot) lines.push('  --bot <name>  which bot is "you" in this call (default: see the home view)')
   if (opts.picture) lines.push('  --out <file>  where to save the picture (default: a new file in the temp folder; its path is printed)')
   lines.push('  --data  print the result as JSON data instead of text, whole (it can be large: redirect it to a file); not every command has data')

@@ -259,7 +259,7 @@ gtnh stop clawd                                              # 让它停下手�
 
 **这台机器上游戏在哪**：环境变量（和大脑的一样：`AIPLAYER_BRIDGE_HOST`、`AIPLAYER_BRIDGE_PORT`、`AIPLAYER_BRIDGE_TOKEN_FILE` 或 `AIPLAYER_BRIDGE_TOKEN`、`AIPLAYER_PACKDATA`），没有就看 `tools/local.env`（不进 git，`tools/live` 用的也是它）里的 `AIPLAYER_LIVE_SERVER=<游戏服务器目录>`（口令在它的 `config/aiplayer/bridge-token.txt`）和 `AIPLAYER_LIVE_BRIDGE_PORT`。都没有就只有资料那一半。`AIPLAYER_CLI_BOT`、`AIPLAYER_CLI_PLAYER`（两处都可以写）是没说 `--bot`、查任务书进度没说 `--player` 时用谁。
 
-- **参数怎么写**：照工具自己的参数来，一个参数一个 `--名字`；常用的那一两个可以不写名字直接跟在命令后面。物品写成结果里印的 `id/meta`；位置写 `--at 152,60,417`；一串值用逗号；再复杂的给 JSON（`--json` 是整个参数对象），JSON 和长文字可以放在文件里写 `@路径`。不认得的参数直接报错并列出有哪些，不悄悄忽略。
+- **参数怎么写**：照工具自己的参数来，一个参数一个 `--名字`；常用的那一两个可以不写名字直接跟在命令后面。物品写成结果里印的 `id/meta`；位置写 `--at 152,60,417`（参数是 `x`、`y`、`z` 的命令也认，也可以直接写 `152,60,417`）；一串值用逗号；`find_in_storage` 后面可以接连写好几样，每样是 `id/meta`、矿辞名或者正好的物品名；按名字找的命令（`find_item`、`find_machines`、`list_stock` 这些）几个词不用加引号；`--help` 里写着每个数字参数最大多少；再复杂的给 JSON（`--json` 是整个参数对象），JSON 和长文字可以放在文件里写 `@路径`。不认得的参数直接报错并列出有哪些，不悄悄忽略。
 - **输出**：工具的结果原样印在标准输出上；命令行自己的（首页、状态、报错、提示）用 [TOON](https://toonformat.dev/) 写。`--data` 给同一个结果的 JSON（整份，不截；大的重定向进文件），`view_area` 把图存成文件、印出路径。标准错误上平时什么都没有（`AIPLAYER_CLI_DEBUG=1` 看读了哪些资料、连接怎么回事）。退出码：0 查到了（包括“没有”），1 查不了，2 命令写错了。
 - **谁是“you”**：工具是写给 bot 的，结果里的 you 是 bot。`--bot` 说从哪个 bot 的位置和背包看；不说时用配置的默认，没配就看服务器上的——只有一个在线就是它，好几个在线时取第一个，并在用到它的结果后面写明是谁、还有谁。
 - **对游戏只读，有两道**：命令的清单是明写的一份，每个名字都得在大脑的“只查不动”清单里；连 bridge 的那一层另外只放行只读的协议方法（`src/cli/read-only.ts`），会改东西的方法发不出去。说话、走动、点界面、开任务、领任务奖励都不在这里：要它做事，在游戏里或面板上跟 bot 说。
@@ -411,7 +411,7 @@ test/              node:test；模拟 bridge（mock-bridge.ts）和模拟模型�
 
 旧名字：`list_blueprints` `list_drafts` `list_images`（现在是 `list_designs`），`set_home` `list_homes` `join_team`（现在是 `run_command`）。
 
-**看一个基地那么大。** `find_in_storage`、`list_stock`、`list_containers` 的 `radius` 最大 160（一个基地）：身体一次只看得了 64 格（库存）或 32 格（容器），工具自己把一大片切成身体看得了的立方体（一块挨一块、不重叠，同一个容器只落在一块里），各问一次再合起来，结果里写明切了几块、合起来盖住哪一片，花得久就写花了多久（`tools/reach.ts`）。`find_in_storage` 不给范围也不给 `at` 时就是看它周围 160 格。`view_area` 和 `scan_area` 的盒子超过 64 时不画，照实说要分几张、每张的两个角是什么。
+**看一个基地那么大。** `find_in_storage`、`list_stock`、`list_containers`、`find_machines` 的 `radius` 最大 160（一个基地）：身体一次只看得了 64 格（库存）或 32 格（容器），工具自己把一大片切成身体看得了的立方体（一块挨一块、不重叠，同一个容器只落在一块里），各问一次再合起来，结果里写明切了几块、合起来盖住哪一片，花得久就写花了多久（`tools/reach.ts`）。`find_in_storage` 不给范围也不给 `at` 时就是看它周围 160 格。`view_area` 和 `scan_area` 的盒子超过 64 时不画，照实说要分几张、每张的两个角是什么。
 
 **看周围的工具可以换中心。** `look_around`、`find_blocks`、`list_containers`、`list_stock`、`find_in_storage`、`find_machines` 默认以它自己为中心；给 `at`（一个坐标）就以那个地方为中心看（`tools/where.ts`）。主人说的是某个地方的东西时该这么用：实测它站在五十格外、以自己为中心查了一圈没找到目标箱子，就停下来问主人要坐标了。所以以自己为中心什么都没找到时，结果里会提醒一句“可以给 at 看别处”。`view_area`、`scan_area` 本来就是给范围的，`list_drawers` 给的是抽屉管理器的坐标（`list_stock`、`list_drawers` 是库函数）。
 

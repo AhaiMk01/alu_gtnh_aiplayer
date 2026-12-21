@@ -17,7 +17,8 @@ import { arr, bool, int, obj, pos, str } from './schema.ts'
 import { queue, startTask } from './tasks.ts'
 import { fail } from './types.ts'
 import { BASE_RADIUS, eachPiece, pieces, piecesText, spotOf } from './reach.ts'
-import { AT, lookFrom } from './where.ts'
+import { everyContainer, everyMachine } from './surroundings.ts'
+import { AT, ELSEWHERE_HINT, lookFrom } from './where.ts'
 import type { At } from './where.ts'
 import type { Tool, ToolContext, ToolResult } from './types.ts'
 
@@ -27,7 +28,6 @@ export const STOCK_MAX_ITEMS = 24
 export const STOCK_MAX_RADIUS = 64
 export const CRAFT_MAX_COUNT = 2304
 export const CRAFT_MAX_ROUNDS = 64
-export const MACHINES_MAX_RADIUS = 64
 /** find_in_storage 看整个基地时，四个查询点各往斜方向错开这么多格。 */
 /** 看一大片时，文字里每样东西列最多的这么几处（data 里是全的）。 */
 const STOCK_PLACES_SHOWN = 6
@@ -36,8 +36,6 @@ const STOCK_PLACES_SHOWN = 6
 function fewPlaces(res: StockResult): StockResult {
   return { ...res, items: (res.items ?? []).map((it) => ({ ...it, places: (it.places ?? []).slice(0, STOCK_PLACES_SHOWN), ...((it.places ?? []).length > STOCK_PLACES_SHOWN || it.morePlaces ? { morePlaces: (it.morePlaces ?? 0) + Math.max(0, (it.places ?? []).length - STOCK_PLACES_SHOWN) } : {}) })) }
 }
-/** 身体不认识的机器是从容器里认出来的，容器一次最多看 32 格。 */
-const OTHER_MACHINES_RADIUS = 32
 export const MACHINES_MAX_LIMIT = 60
 const MACHINES_DEFAULT_LIMIT = 30
 export const PROCESS_MAX_INPUTS = 9
@@ -160,11 +158,20 @@ export const findInStorage: Tool = {
   ),
   async run(ctx, i: { items: { id?: string; meta?: number; ore?: string }[]; radius?: number; at?: At }) {
     const wanted: StockQuery[] = []
+    const table = ctx.packdata?.items
     for (const [n, it] of i.items.entries()) {
       if ((it.id === undefined) === (it.ore === undefined)) return fail(`items[${n}] needs exactly one of "id" (an item) or "ore" (an ore-dictionary name)`)
       if (it.ore !== undefined) wanted.push({ ore: it.ore })
+      else if (table && !it.id!.includes(':')) {
+        // 写的是矿辞名或名字，不是 id：正好叫这个的都查
+        const text = it.id!.trim()
+        const named = table.withOre(text).length > 0 ? [{ ore: text }] : table.named(text).map(({ id, meta }) => ({ id, meta }))
+        if (named.length === 0) return fail(`items[${n}]: "${text}" is not an item id, an ore-dictionary name, or the exact name of an item. find_item {query: "${text}"} finds items by part of a name; list_stock {contains: "${text}"} lists what is stored under such a name.`)
+        wanted.push(...named)
+      }
       else wanted.push(it.meta === undefined ? { id: it.id! } : { id: it.id!, meta: it.meta })
     }
+    if (wanted.length > STOCK_MAX_ITEMS) return fail(`Those names stand for ${wanted.length} different items and at most ${STOCK_MAX_ITEMS} can be looked for at once: give the id/meta of the ones you mean (find_item lists them).`)
     // 没说看多远：给了 at 看它周围 32 格；也没给 at 是看整个基地（它周围 BASE_RADIUS 格）
     const radius = i.radius ?? (i.at === undefined ? BASE_RADIUS : 32)
     // 比身体一次看得了的远：切成每个方向 64 格的几块，各查一次再合起来（块挨着不重叠，同一个容器只会在一块里）
@@ -263,44 +270,35 @@ export const findMachines: Tool = {
   description: `The machines around you or around "at", nearest first. GregTech machines and multiblock controllers: what recipes each runs, its tier, power, whether it is busy; for a multiblock also whether it is formed, its buses and hatches. Then other mods' machines and furnaces, whose state cannot be read.`,
   inputSchema: obj({
     name: str('Only machines whose name or recipe type contains this, Chinese or English, e.g. "车床", "Lathe".', { maxLength: 60 }),
-    radius: int('Search radius in blocks (default 32).', { min: 1, max: MACHINES_MAX_RADIUS }),
+    radius: int('Search radius in blocks (default 32).', { min: 1, max: BASE_RADIUS }),
     limit: int('How many to return (default 30).', { min: 1, max: MACHINES_MAX_LIMIT }),
     at: AT,
   }),
   async run(ctx, i: { name?: string; radius?: number; limit?: number; at?: At }) {
     const name = i.name?.trim() || undefined
     const radius = i.radius ?? 32
-    const from = await lookFrom(ctx, i.at)
+    const where = await spotOf(ctx, i.at)
+    if (!where) return fail(`${ctx.botName} is not in the game world, so there is no "around you" to look at: give "at".`)
     const book = ctx.packdata?.recipes
     const handlers = book?.handlers
     const wayName = (key: string): string | undefined => handlers?.find((h) => h.key === key)?.name
-    // 身体按名字筛只认它自己的英文名。名字写的是中文（结果里写的就是中文名）：把范围里的都要来，在这边照中文名和配方页的中文名筛
-    const chinese = name !== undefined && /[^\x00-\x7f]/.test(name)
-    const asked = await ctx.bridge.worldMachines(
-      from.center,
-      { radius, ...(name !== undefined && !chinese ? { name } : {}), ...(chinese ? { limit: MACHINES_MAX_LIMIT } : i.limit !== undefined ? { limit: i.limit } : {}) },
-    )
-    let res = asked
-    // 范围里的机器比一次要得来的多时，没要来的那些这边筛不到：照实说
-    let unseen = ''
-    if (chinese) {
-      const word = name!.toLowerCase()
-      const all = asked.machines ?? []
-      const kept = all.filter((m) => `${nameOf(m) ?? ''}\n${typeof m.recipeKey === 'string' ? (wayName(m.recipeKey) ?? '') : ''}`.toLowerCase().includes(word))
-      res = { ...asked, machines: kept.slice(0, i.limit ?? MACHINES_DEFAULT_LIMIT), total: kept.length }
-      const inRange = asked.total ?? all.length
-      if (inRange > all.length) unseen = `\nOnly the nearest ${all.length} of the ${inRange} machines in range were looked at for that Chinese name: a smaller radius, or the English name, covers the others.`
+    // 名字在这边筛，不交给身体：它只认自己的英文名，结果里写的却是中文名
+    const near = await everyMachine(ctx, where.spot, radius)
+    const words = name?.toLowerCase().split(/\s+/) ?? []
+    const named = (...names: (string | undefined)[]): boolean => {
+      const text = names.join('\n').toLowerCase()
+      return words.every((w) => text.includes(w))
     }
+    const kept = near.machines.filter((m) => named(m.name, nameOf(m), m.recipes, typeof m.recipeKey === 'string' ? wayName(m.recipeKey) : undefined))
+    const res = { machines: kept.slice(0, i.limit ?? MACHINES_DEFAULT_LIMIT), total: kept.length }
+    const unseen = near.unseen > 0 ? `NOT COMPLETE: about ${near.unseen} more machine(s) in range were not looked at, too many stand close together. A smaller radius covers them.\n` : ''
     // 身体不认识的机器（别的 mod 的、熔炉）：把同一片地方的容器看一遍，照配方册认
     let others: OtherMachineLine[] = []
     if (book) {
       try {
-        const seen = await ctx.bridge.worldContainers(from.center, { radius: Math.min(radius, OTHER_MACHINES_RADIUS), limit: 100 })
-        const word = name?.toLowerCase()
-        // 网络的存储总线读到的范围外的方块不算“这里的”机器
-        others = otherMachines((seen.containers ?? []).filter((c) => !c.outOfRange), asked.machines ?? [], book, ctx.packdata?.items)
+        others = otherMachines(await everyContainer(ctx, where.spot, radius), near.machines, book, ctx.packdata?.items, where.spot)
           .map((o) => ({ ...o, wayNames: o.ways.map((key) => wayName(key) ?? key) }))
-          .filter((o) => word === undefined || `${o.name ?? ''}\n${nameOf(o.item) ?? ''}\n${o.wayNames.join('\n')}`.toLowerCase().includes(word))
+          .filter((o) => named(o.name, nameOf(o.item), ...o.wayNames))
       } catch (e) {
         // 容器看不了时，身体认识的那些机器照样给
         if (!(e instanceof BridgeError)) throw e
@@ -331,7 +329,7 @@ export const findMachines: Tool = {
           }
         : undefined
     // data：身体的原样回答（每台机器的状态、总线和仓、覆盖板、流体罐），加上照配方册认出来的别的机器
-    return { content: formatMachines(res, { radius, of: from.of, hint: from.hint, others, ...(name !== undefined ? { name } : {}), ...(handlers ? { wayName } : {}), ...(noteLine ? { guide: noteLine } : {}) }) + unseen, data: { machines: res.machines ?? [], total: res.total ?? res.machines?.length ?? 0, others } }
+    return { content: unseen + formatMachines(res, { radius, of: where.of, hint: i.at ? '' : ELSEWHERE_HINT, others, ...(name !== undefined ? { name } : {}), ...(handlers ? { wayName } : {}), ...(noteLine ? { guide: noteLine } : {}) }), data: { ...res, others } }
   },
 }
 

@@ -432,8 +432,6 @@ describe('身体读不全状态的机器：照配方册认，可以试', () => {
       "1 other machine(s) within 32 blocks (other mods' machines, furnaces: recognised from the recipe book; their state cannot be read. process_items can try normal container operations; special slots or controls may require separate actions or support):",
       '- (14,64,-4) "熔炉": runs "烧制" recipes; AUTOMATED: Hopper at (14,65,-4) feeds or drains it',
     ])
-    // 和身体认识的机器查的是同一片地方
-    assert.deepEqual(s.game.callsOf('world.containers').at(-1), { bot: 'Alu', radius: 32, limit: 100 })
     // 按名字筛：身体那边没有叫这个的，照配方册认出来的那台有
     s.game.handlers['world.machines'] = () => ({ machines: [], total: 0 })
     const furnace = (await s.run('find_machines', { name: '烧制' })).content.split('\n')

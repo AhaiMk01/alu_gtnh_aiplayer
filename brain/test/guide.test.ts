@@ -393,33 +393,21 @@ describe('按名字找机器：中文名、英文名都认', { skip }, () => {
     )
   })
 
-  it('find_machines 的 name：结果里写的是中文名，照中文名筛也认（身体只认英文名，所以把范围里的都要来在这边筛）；英文名照旧交给身体筛', async (t) => {
+  it('find_machines 的 name：结果里写的是中文名，照中文名筛也认，英文名、配方页的名字一样认', async (t) => {
     const f = setup(t)
     const machines = [
       { x: 1, y: 64, z: 1, name: 'Vacuum Freezer', ...VF, kind: 'multiblock', formed: true, recipes: 'Vacuum Freezer', recipeKey: 'gt.recipe.vacuumfreezer', tier: 'HV', active: false, storedEU: 100 },
       { x: 5, y: 64, z: 5, name: 'Electric Blast Furnace', ...EBF, kind: 'multiblock', formed: true, recipes: 'Blast Furnace', tier: 'MV', active: false, storedEU: 100 },
     ]
-    // 身体照它自己的英文名筛
-    f.game.handlers['world.machines'] = (p) => {
-      const word = typeof p.name === 'string' ? p.name.toLowerCase() : undefined
-      const kept = machines.filter((m) => word === undefined || m.name.toLowerCase().includes(word))
-      return { machines: kept, total: kept.length }
-    }
+    f.game.handlers['world.machines'] = () => ({ machines, total: machines.length })
     f.game.handlers['world.containers'] = () => ({ containers: [], total: 0, offset: 0 })
     const zh = await f.call('find_machines', { name: '高炉' })
     assert.match(zh.text, /^1 GregTech machine\(s\) whose name or recipe type contains "高炉" within 32 blocks of you, nearest first\./)
     assert.ok(zh.text.includes('- (5,64,5) "工业高炉"') && !zh.text.includes('真空冷冻机'), zh.text)
-    // 中文名没有交给身体（它认不了），要的是范围里的全部
-    assert.deepEqual(f.game.callsOf('world.machines').at(-1), { bot: 'Alu', radius: 32, limit: 60 })
     // 配方页的中文名也认：冰箱跑的那一页叫“急冻”，它自己的名字里没有这两个字
     assert.deepEqual((await f.call('find_machines', { name: '急冻' })).data.machines.map((m: any) => m.name), ['真空冷冻机'])
-    // 英文名：照旧交给身体
     const en = await f.call('find_machines', { name: 'Blast' })
-    assert.deepEqual(f.game.callsOf('world.machines').at(-1), { bot: 'Alu', radius: 32, name: 'Blast' })
     assert.ok(en.text.includes('- (5,64,5) "工业高炉"') && !en.text.includes('真空冷冻机'))
-    // 范围里的机器比一次要得来的多：照实说只看了最近的多少台
-    f.game.handlers['world.machines'] = () => ({ machines, total: 75 })
-    assert.ok((await f.call('find_machines', { name: '高炉' })).text.endsWith('\nOnly the nearest 2 of the 75 machines in range were looked at for that Chinese name: a smaller radius, or the English name, covers the others.'))
   })
 })
 

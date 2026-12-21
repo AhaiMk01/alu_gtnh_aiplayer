@@ -118,6 +118,28 @@ describe('命令行参数 ↔ 工具的参数', () => {
     assert.throws(() => parseArgs(schema, ['--bot', 'Alu'], { bot: false }), /unknown flag --bot/)
   })
 
+  it('位置参数写不下时接着收：一串东西再加一个，一句话再接一个词；别的命令多出来的照样报错', () => {
+    assert.deepEqual(parse(['a:b/1', 'c:d', 'ore=plateSteel'], ['items']).input, { items: [{ id: 'a:b', meta: 1 }, { id: 'c:d' }, { ore: 'plateSteel' }] })
+    const words = (argv: string[]) => parseArgs(schema, argv, { positional: ['query'], words: true, bot: true }).input
+    assert.deepEqual(words(['HV', '培育机', '--radius', '8', '二']), { query: 'HV 培育机 二', radius: 8 })
+    // --query 写了一次，又跟着别的词：说不清是哪句，报错
+    assert.throws(() => words(['--query', 'a', 'b']), /query is given twice/)
+    assert.throws(() => words(['a', '--query', 'b']), /--query is given twice/)
+  })
+
+  it('收 x、y、z 的命令：分开写、写在一起、写 --at 是一回事；缺一个的照实说', () => {
+    const xyz: ObjectSchema = { type: 'object', properties: { name: { type: 'string' }, x: { type: 'integer' }, y: { type: 'integer', minimum: 0, maximum: 255 }, z: { type: 'integer' }, detail: { type: 'boolean' } }, required: ['x', 'y', 'z'] }
+    const at = (argv: string[], positional = ['x', 'y', 'z']) => parseArgs(xyz, argv, { positional, bot: true }).input
+    const same = { x: 150, y: 64, z: -4 }
+    for (const argv of [['150', '64', '-4'], ['150,64,-4'], ['--at', '150,64,-4'], ['--at=x=150,y=64,z=-4']]) assert.deepEqual(at(argv), same, argv.join(' '))
+    assert.deepEqual(at(['house', '150,64,-4'], ['name', 'x', 'y', 'z']), { name: 'house', ...same })
+    assert.throws(() => at(['--at', '150,64']), /--at takes x,y,z, got "150,64"/)
+    assert.throws(() => at(['--at', '1,2,3', '--x', '1']), /--x is given twice/)
+    const help = helpText('gtnh', 'inspect_block', 'One block.', xyz, { positional: ['x', 'y', 'z'], bot: true })
+    assert.match(help, /--at <x,y,z>/)
+    assert.match(help, /--y <n>  required; also positional; 0 to 255/)
+  })
+
   it('--help 只讲这一条命令：怎么写、每个参数、物品的写法', () => {
     const help = helpText('gtnh', 'find_recipes', 'How it is made.', { ...schema, required: ['id'] }, { positional: ['id', 'meta'], bot: true })
     assert.match(help, /^usage: gtnh find_recipes <id> \[meta\] \[flags\]\n\nHow it is made\./)
