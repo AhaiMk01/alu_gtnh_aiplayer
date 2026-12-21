@@ -16,8 +16,7 @@ guide     the pages of the in-game guide (GuideNH, the book a player opens with 
           guide.jsonl and the "guide" section of meta.json
 gui       the look of the game's screens (a slot, the panel's corners and edges, hearts and food), from a resource
           pack or the vanilla jar: gui/*.png, gui/gui.json and the "gui" section of meta.json
-seeds     the Chinese name of every CropsNH seed, which all share one item id: variant-names.json and the "seeds"
-          section of meta.json
+seeds     the Chinese name of every CropsNH seed, which all share one item id: variant-names.json
 
 The client pack is only read. Each output file is replaced in one step, and meta.json keeps the sections that
 other subcommands wrote.
@@ -1170,7 +1169,7 @@ def cmd_seeds(args):
     names[english[SEED_FORMAT]] = translated[SEED_FORMAT]
     os.makedirs(args.out, exist_ok=True)
     write_atomic(os.path.join(args.out, "variant-names.json"), dump({SEED_ITEM: dict(sorted(names.items()))}) + "\n")
-    update_meta(args.out, "seeds", {"format": 1, "source": os.path.basename(args.jar), "generatedAt": now_utc(), "names": count, "ambiguous": sorted(shared)})
+    # Not in meta.json: saved production analyses are tied to that file's content and would all count as outdated.
     print("seeds: %d names; left out because two crops share the English one: %s" % (count, ", ".join(sorted(shared)) or "none"))
 
 
