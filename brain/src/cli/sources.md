@@ -67,10 +67,10 @@ The pack's mods live in the GitHub organisation `GTNewHorizons`: `GT5-Unofficial
 
 ## Spreadsheets and the calculator
 
-Underground fluids, bee breeding and crop breeding are in this server's data for its own version: use `gtnh find_recipes` on the fluid, bee or seed, not a sheet. Ore veins are not: the commands name a vein's planets and leave out its ores, so take veins from the ore tabs below.
+Ore veins, underground fluids, bee breeding and crop breeding are in this server's data for its own version: use `gtnh find_recipes` on the ore, fluid, bee or seed, not a sheet. For a vein it gives the four ores and the planets; only the heights, size and weight come from the ore tabs below.
 
 - **GTNH Power Planner 2.9** compares ways to make power: turbines, engines, boilers, reactors and fusion, with rotor and fuel data. The in-game guide links it. Document `1KDitUw4xMIhlRBaEzPe62n_0hlhH37H9E1voBPCXKN4`; tabs such as `Large Turbines`, `Large Engines`, `Rotor Data`, `Fuel Data`, `1. Large Boiler`, `9. LFTR`, `10. Fusion Reactor`.
-- **Official GTNH Spreadsheet** (`https://www.gtnewhorizons.com/spreadsheet`) has the ore veins with their planets, heights and weights, and tier, cable, pipe, oil and biome tables. Document `1EIZtJU5eBbnUlrg7fD_ZyIzsr9sn4l4no9ek6M_iSVM`; tabs such as `Ore Sheet (2.8.0)`, `Small Ore (2.8.0)`, `GT Tiers`, `Cables (2.8.0)`, `Oil Stats`, `Biomes`. A tab names the version it was tested on, or `(Outdated)`.
+- **Official GTNH Spreadsheet** (`https://www.gtnewhorizons.com/spreadsheet`) has the heights, density, size and weight of the ore veins, and tier, cable, pipe, oil and biome tables. Document `1EIZtJU5eBbnUlrg7fD_ZyIzsr9sn4l4no9ek6M_iSVM`; tabs such as `Ore Sheet (2.8.0)`, `Small Ore (2.8.0)`, `GT Tiers`, `Cables (2.8.0)`, `Oil Stats`, `Biomes`. A tab names the version it was tested on, or `(Outdated)`.
 - **LFTR fuel values**: document `1_1JGSt5-ELdra6emngUc7XvKSJc-_-RO0yreRIbOrx0`. The quest book links it.
 - **Thaumcraft pipes** (essentia suction and tubes): `https://docs.google.com/document/d/1fMvJ5HbeOdy4UgBMe47cggis02idxWoMDgK81SgowEo/export?format=txt`.
 - **ShadowTheAge's calculator** (`https://shadowtheage.github.io/gtnh/`) solves a production line from the pack's recipes. It is an interactive page: point the user to it for a second opinion on a `gtnh production_plan`, and do not try to drive it.

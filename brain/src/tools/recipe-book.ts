@@ -8,6 +8,7 @@
 import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, BlockPos, ContainerInfo, FindMatch, InventoryItem, MachineInfo } from '../bridge/protocol.ts'
 import { ANY_META, CIRCUIT_ID } from '../packdata/index.ts'
+import { VEIN_ROLES, depositOre, depositsOf } from '../packdata/deposits.ts'
 import { VENDING_HANDLER } from '../packdata/recipes.ts'
 import type { CarvingBook, FluidInfo, FluidTable, GuideBook, PackData, Recipe, RecipeBook, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable, PackItemInfo } from '../packdata/items.ts'
@@ -656,7 +657,37 @@ export function yieldOf(recipe: Recipe, target: { id: string; meta: number; same
   return recipe.out.reduce((n, o) => (is(o) ? n + o.n * (o.chance ?? 1) : n), 0)
 }
 
+/** 一条矿脉（或贫瘠矿石）里的矿石和各在哪几格；同一种矿占两格的合在一起。 */
+function depositOres(recipe: Recipe, nm: Namer): { id: string; meta: number; name: string; roles: string[] }[] {
+  const out: { id: string; meta: number; name: string; roles: string[] }[] = []
+  recipe.deposit?.ores.forEach((s, n) => {
+    const ore = depositOre(recipe.deposit!, s, nm.items)
+    if (!ore) return
+    const role = recipe.deposit!.kind === 'vein' ? VEIN_ROLES[n] : undefined
+    const known = out.find((o) => o.id === ore.id && o.meta === ore.meta)
+    if (known) known.roles.push(...(role ? [role] : []))
+    else out.push({ id: ore.id, meta: ore.meta, name: nm.name(ore.id, ore.meta), roles: role ? [role] : [] })
+  })
+  return out
+}
+
+function depositLine(recipe: Recipe, nm: Namer): string {
+  const ores = depositOres(recipe, nm).map((o) => `${o.name}${o.roles.length > 0 ? ` (${o.roles.join(', ')})` : ''}`).join(', ')
+  const where = recipe.in.map((s) => slotName(s, nm, false)).join(', ')
+  return `#${recipe.ref}: ${recipe.deposit!.kind === 'vein' ? 'ore vein' : 'small ore'} of ${ores || 'nothing listed'} — in ${where || 'no dimension listed'}`
+}
+
+const DEPOSIT_FACT = 'These are places the world generates the ore, not recipes. The book lists no height, size or chance for them.'
+
+/** 地里哪里有这种矿：文字和数据。不是矿时是 undefined。 */
+function depositPart(recipes: RecipeBook, asked: { id: string; meta: number; info?: PackItemInfo }, nm: Namer): { found: Recipe[]; lines: string[]; data: Record<string, unknown>[] } | undefined {
+  const found = depositsOf(recipes, nm.items, { id: asked.id, meta: asked.meta, ...(asked.info?.ores ? { ores: asked.info.ores } : {}) })
+  if (found.length === 0) return undefined
+  return { found, lines: ['Mined from the ground (every stone\'s version of the ore counts):', ...found.map((r) => `- ${depositLine(r, nm)}`), DEPOSIT_FACT], data: found.map((r) => recipeData(r, nm)) }
+}
+
 export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): string {
+  if (recipe.deposit) return depositLine(recipe, nm)
   const slots = mergedSlots(recipe.in)
   if (recipe.handler.key === VENDING_HANDLER) {
     return `#${recipe.ref}: ${slots.map((s) => `${quantity(s.n)}× ${slotName(s, nm, true)}`).join(' + ') || 'no NEI inputs'} → ${outputText(recipe, nm)} [NEI trade requirements, including any retained items; native trade rules distinguish consumed inputs from nonConsumedItems]`
@@ -851,6 +882,8 @@ export function findItemLocal(items: ItemTable, recipes: RecipeBook | undefined,
     if (recipes) {
       const made = recipes.makesOf(h.id, h.meta).length
       const used = recipes.usesOf(h.id, h.meta, h.ores).length
+      const ground = depositsOf(recipes, items, h).length
+      if (ground > 0) facts.push(`in the ground: ${ground} vein or small-ore entries (find_recipes lists where)`)
       facts.push(made > 0 ? `${made} recipe(s) make it` : 'no recipe makes it', used > 0 ? `used in ${used}` : 'used in none')
     }
     if (h.ores && h.ores.length > 0) facts.push(`ore names: ${h.ores.slice(0, 4).join(', ')}${h.ores.length > 4 ? ` +${h.ores.length - 4}` : ''}`)
@@ -1047,7 +1080,38 @@ async function overclockNote(ctx: ToolContext, r: Recipe, input: RecipeQuery): P
   }
 }
 
+/** 用 way 点名要矿脉信息、贫瘠矿石信息那两页时，只给那两页的。 */
+function depositsByWay(ctx: ToolContext, input: RecipeQuery): ToolResult | undefined {
+  if (input.way === undefined || input.way.trim().length === 0) return undefined
+  const { items, recipes, packdata } = requireBook(ctx)
+  const nm = namer(items)
+  const asked = resolveAsked(packdata, recipes, input, nm)
+  if ('content' in asked || asked.kind !== 'item') return undefined
+  const found = depositPart(recipes, asked, nm)?.found ?? []
+  // 只认页名和完整的页编号：编号里带着 gregtech5、ore，按“含不含”认会截走问别的方式的
+  const way = input.way.trim().toLowerCase()
+  const shown = found.filter((r) => r.handler.key.toLowerCase() === way || r.handler.name.toLowerCase().includes(way))
+  if (shown.length === 0) return undefined
+  return { content: [`${asked.label} in the ground:`, ...shown.map((r) => `- ${depositLine(r, nm)}`), DEPOSIT_FACT].join('\n'), data: { deposits: shown.map((r) => recipeData(r, nm)) }, keepWhole: true }
+}
+
 export async function findRecipesLocal(ctx: ToolContext, input: RecipeQuery): Promise<ToolResult | string> {
+  const inGround = depositsByWay(ctx, input)
+  if (inGround) return inGround
+  const result = await findRecipesAndTrades(ctx, input)
+  if (typeof result !== 'string' && result.isError) return result
+  // 筛过的问的是配方，不带矿脉
+  if (input.way !== undefined || input.contains !== undefined || input.circuit !== undefined || input.page !== undefined || input.machine || input.tier) return result
+  const { items, recipes, packdata } = requireBook(ctx)
+  const nm = namer(items)
+  const asked = resolveAsked(packdata, recipes, input, nm)
+  const ground = 'content' in asked || asked.kind !== 'item' ? undefined : depositPart(recipes, asked, nm)
+  if (!ground) return result
+  const base = typeof result === 'string' ? { content: result } : result
+  return { ...base, content: [base.content, ...ground.lines].join('\n'), data: { ...(base.data as Record<string, unknown> | undefined), deposits: ground.data }, keepWhole: true }
+}
+
+async function findRecipesAndTrades(ctx: ToolContext, input: RecipeQuery): Promise<ToolResult | string> {
   const result = await findRecipesInBook(ctx, input)
   if (typeof result !== 'string' && result.isError) return result
   const { items, recipes, packdata } = requireBook(ctx)
@@ -1248,6 +1312,7 @@ export function recipeData(r: Recipe, nm: Namer): Record<string, unknown> {
     recipe: r.ref,
     way: r.handler.name,
     ...(r.handler.key === VENDING_HANDLER ? { inputSemantics: 'NEI requirements, including retained items; see tradeRules inputs/nonConsumedItems for consumption' } : {}),
+    ...(r.deposit ? { deposit: { kind: r.deposit.kind, ores: depositOres(r, nm) } } : {}),
     in: mergedSlots(r.in).map(slot),
     out: r.out.map((o) => ({ id: o.id, meta: o.meta, name: o.name ?? nm.name(o.id, o.meta), count: o.n, ...(o.chance !== undefined ? { chance: o.chance } : {}) })),
     ...(r.fin.length > 0 ? { fluidsIn: r.fin.map(fluid) } : {}),
@@ -1392,6 +1457,7 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
           (!contains ||
             r.out.some((o) => slotMatches({ kind: 'item', id: o.id, meta: o.meta, n: o.n, ...(o.name ? { name: o.name } : {}) }, contains, nm)) ||
             r.in.some((s) => slotMatches(s, contains, nm)) ||
+            (r.deposit?.ores.some((s) => slotMatches(s, contains, nm)) ?? false) ||
             [...r.fin, ...r.fout].some((f) => f.name.toLowerCase().includes(contains) || f.f.toLowerCase().includes(contains))) &&
           (input.circuit === undefined || circuitNumber(r) === input.circuit)
         if (hit) loaded!.set(ref, r)
@@ -1420,8 +1486,15 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
   for (const w of ways.slice(0, USE_WAYS_SHOWN)) {
     // 每种方式举几个产物当例子
     const examples: string[] = []
+    let ground = false
     for (const ref of w.refs) {
       const r = recipes.get(ref)
+      if (r?.deposit) {
+        ground = true
+        for (const o of depositOres(r, nm)) if (examples.length < 3 && !examples.includes(o.name)) examples.push(o.name)
+        if (examples.length >= 3) break
+        continue
+      }
       const first = r?.out[0]
       // 只出流体的配方（蒸馏）：拿它出的第一种流体当例子
       // 和问的那样同名的（岩盐宝石磨成岩盐粉）带上 id 和矿辞名，不然像是自己做自己
@@ -1429,7 +1502,7 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
       if (name && !examples.includes(name)) examples.push(name)
       if (examples.length >= 3) break
     }
-    lines.push(`- ${w.handler.name}${wayLabel(w.handler, ways) === w.handler.name ? '' : ` (way "${w.handler.key}")`}: ${w.refs.length} recipe(s)${examples.length > 0 ? `, e.g. makes ${examples.join(', ')}` : ''}`)
+    lines.push(`- ${w.handler.name}${wayLabel(w.handler, ways) === w.handler.name ? '' : ` (way "${w.handler.key}")`}: ${w.refs.length} recipe(s)${examples.length > 0 ? `, e.g. ${ground ? 'ores' : 'makes'} ${examples.join(', ')}` : ''}`)
   }
   if (ways.length > USE_WAYS_SHOWN) lines.push(`- … and ${ways.length - USE_WAYS_SHOWN} more way(s) with ${ways.slice(USE_WAYS_SHOWN).reduce((n, w) => n + w.refs.length, 0)} recipe(s): ${ways.slice(USE_WAYS_SHOWN).map((w) => `"${wayLabel(w.handler, ways)}"`).join(', ')}`)
   lines.push('See the recipes with "way" (one of the names above), narrowed with "contains" (a word of the product or of another ingredient) and "circuit" (the programmed circuit number), page by page.')

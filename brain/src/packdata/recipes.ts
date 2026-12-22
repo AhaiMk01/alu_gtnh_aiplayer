@@ -80,6 +80,8 @@ export interface Recipe {
   alsoAt?: [eut: number, ticks: number][]
   among?: number
   amongOrMore?: boolean
+  /** 这一条不是配方，是地里长的矿（见 deposits.ts）：in 是哪些星球有，ores 是矿石，drops 是贫瘠矿石挖下来掉的。 */
+  deposit?: { kind: 'vein' | 'small'; ores: RecipeSlot[]; drops: RecipeSlot[] }
 }
 
 export const ANY_META = 32767
@@ -87,6 +89,12 @@ export const ANY_META = 32767
 export const CIRCUIT_ID = 'gregtech:gt.integrated_circuit'
 
 export const VENDING_HANDLER = 'com.cubefury.vendingmachine.integration.nei.NeiRecipeHandler'
+
+/** 写着地里长什么矿的两页。 */
+const DEPOSIT_PAGES: Readonly<Record<string, 'vein' | 'small'>> = {
+  'gtneioreplugin.plugin.gregtech5.PluginGT5VeinStat': 'vein',
+  'gtneioreplugin.plugin.gregtech5.PluginGT5SmallOreStat': 'small',
+}
 
 /** This native NEI handler returns its products as other stacks, unlike most handlers. */
 function products(raw: Record<string, unknown>): unknown {
@@ -185,6 +193,8 @@ export class RecipeBook {
   readonly size: number
   /** 其中游戏标成“NEI 里显示用的”（fake:true）有多少条。它们照常查得到。 */
   readonly fake: number
+  /** 写着地里长什么矿的那些条的编号（Recipe.deposit）。 */
+  readonly depositRefs: readonly number[]
   private readonly fd: number
   private readonly offsets: Uint32Array
   private readonly lengths: Uint32Array
@@ -243,6 +253,7 @@ export class RecipeBook {
     }
     let bad = 0
     let fake = 0
+    const depositRefs: number[] = []
     const onLine = (text: string, offset: number, length: number): void => {
       // 每一行都占一个编号（坏行也占）：编号就是行号
       const ref = offsets.length
@@ -267,6 +278,7 @@ export class RecipeBook {
       }
       handlerOf.push(h)
       if (r.fake === true) fake++
+      if (DEPOSIT_PAGES[r.h] !== undefined) depositRefs.push(ref)
       const outputs = products(r)
       if (Array.isArray(outputs)) for (const o of outputs) if (isRecord(o) && typeof o.id === 'string') add(makes, itemPosting(o.id, typeof o.meta === 'number' ? o.meta : 0), ref)
       if (Array.isArray(r.in)) {
@@ -313,7 +325,7 @@ export class RecipeBook {
       fs.closeSync(fd)
       throw e
     }
-    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, ruledOut, fake, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
+    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, ruledOut, fake, depositRefs, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
     return { book, bad, ms: Math.round(performance.now() - started) }
   }
 
@@ -327,6 +339,7 @@ export class RecipeBook {
     used: Map<string, number[]>,
     ruledOut: Map<string, number[]>,
     fake: number,
+    depositRefs: readonly number[],
     fluids: { makes: Map<string, number[]>; used: Map<string, number[]>; names: Map<string, string> },
     loadedSource: { dir: string; recipes: string; handlers: string | undefined },
   ) {
@@ -343,6 +356,7 @@ export class RecipeBook {
     this.fluidUsed = fluids.used
     this.fluidNames = fluids.names
     this.fake = fake
+    this.depositRefs = depositRefs
     this.size = offsets.length
     this.byKey = new Map(handlers.map((h) => [h.key, h]))
   }
@@ -454,6 +468,11 @@ export class RecipeBook {
     if (typeof r.among === 'number' && r.among > 1) {
       recipe.among = r.among
       if (r.amongOrMore === true) recipe.amongOrMore = true
+    }
+    const kind = DEPOSIT_PAGES[handler.key]
+    if (kind !== undefined) {
+      const shown = list(r.other, slot)
+      recipe.deposit = kind === 'vein' ? { kind, ores: shown, drops: [] } : { kind, ores: shown.slice(0, 1), drops: shown.slice(1) }
     }
     return recipe
   }
