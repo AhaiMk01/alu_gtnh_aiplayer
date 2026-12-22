@@ -5,7 +5,7 @@ Where to look when the question is how a mechanic works, what a version changed,
 ## Trust, highest first
 
 1. **This server's data** (`gtnh` commands): exact for the pack version the user runs. `gtnh status` prints it as `pack`. Its in-game guide explains mechanics too, in Chinese, and its `changelog` book is the release notes with a chapter per new system (crops, new multiblocks, AE2 changes): search it first with `gtnh read_guide --query <word>`.
-2. **The official wiki**: maintained by the pack's team, written for the current release.
+2. **The two wikis**: the official one in English, maintained by the pack's team, and the Chinese one the team links to. Both are written for the current release.
 3. **Source repositories and changelogs**: the final word on a mechanic, and the only place for exact formulas.
 4. **Community guides**: the best source for how people actually build a line and in what order, and often written for another version.
 
@@ -13,7 +13,7 @@ Every recipe, voltage, amount and structure taken from tiers 2 to 4 is checked w
 
 ## Reading a page with a browser
 
-The community sites and the mod wikis refuse plain HTTP clients. Read them through a real browser with `patchright-cli`, in a session of its own, from a scratch folder (it leaves snapshot files in `.patchright-cli/` under the working directory):
+The Chinese wiki, the community sites and the mod wikis refuse plain HTTP clients. Read them through a real browser with `patchright-cli`, in a session of its own, from a scratch folder (it leaves snapshot files in `.patchright-cli/` under the working directory):
 
 ```sh
 patchright-cli -s=gtnh open --background "<url>"     # first page: starts the browser without taking focus
@@ -38,6 +38,23 @@ If `patchright-cli` stops with `ModuleNotFoundError: patchright_cli`, a broken c
 - A page's sections: `https://wiki.gtnewhorizons.com/w/api.php?action=parse&page=<Title>&prop=tocdata&format=json`. Each has an `index`.
 - One section as wikitext, tables included: `https://wiki.gtnewhorizons.com/w/index.php?title=<Title>&action=raw&section=<index>`. Without `&section` it is the whole page, which for the large ones is 60,000 characters and more.
 - Pages worth knowing: `CropsNH` (breeding and propagation, each crop stat, nutrients, tools, "Notable Crops by Power Tier", the crop list, Crop Manager against Industrial Farm), `Industrial Farm`, `Version 2.9.0` and the other `Version <n>` pages, `Changelog`, and pages for the multiblocks and the tiers. A wiki page describes the current release unless it says otherwise.
+
+## The Chinese wiki
+
+`https://gtnh.huijiwiki.com` (GTNH中文维基). Written by players for this pack, and the wiki the pack's own GitHub page and in-game guide send Chinese readers to. About 4,800 articles against the English one's 650. A machine's page can carry its structure, its use, a guide (`指南`) and its history (`历史`). Start here for a Chinese question, a Chinese name or a players' nickname (俗称).
+
+It refuses `curl` (403). Read every address below through the browser. Pages are titled with the names the game shows in Chinese (`gtnh find_item` gives them).
+
+- A page: `https://gtnh.huijiwiki.com/wiki/<中文名>`. A heading repeats alone on its line, so `sed -n '/^指南$/,$p'` on the page text reads from that section on.
+- Search: `https://gtnh.huijiwiki.com/api.php?action=query&list=search&srsearch=<词>&srprop=size&format=json&utf8=1`.
+- A page's wikitext: `https://gtnh.huijiwiki.com/wiki/<中文名>?action=raw`.
+- Pages worth knowing: `CropsNH`, `CropsNH/作物`, `工业农场`, `矿物处理`, `升压、超频与并行`, `任务`, and `版本/<n>` for a release's changes.
+
+Read the notes at the top of a page before using it:
+
+- `数据版本` is the pack version of the generated data and `人工内容校对于版本` the version the text was last checked against. Either can differ from the user's `pack`.
+- Under `历史`, an entry marked `未来` is in a release that is not out yet.
+- `主要内容由大语言模型深度参与了撰写` means a language model wrote much of the page. Treat that page as tier 4.
 
 ## Source repositories and changelogs
 
@@ -64,4 +81,4 @@ How each behaved for a signed-out browser when this was written. They change; `t
 - **百度贴吧** gtnh吧 (`https://tieba.baidu.com/f?kw=gtnh`, search inside it with `https://tieba.baidu.com/f/search/res?ie=utf-8&kw=gtnh&qw=<词>`) opens for the first visit or two, then shows a slider puzzle (`百度安全验证`).
 - **Reddit** `r/GTNH` (`https://www.reddit.com/r/GTNH/search/?q=<words>&restrict_sr=1`) usually shows "Prove your humanity" and then blocks the network; its `.json` addresses and `old.reddit.com` are closed to signed-out visitors. If the environment has a dedicated Reddit reader (a skill or a command line of its own), use that instead of the browser.
 
-Search the Chinese sites with the Chinese names the game shows (`gtnh find_item` gives them) plus `GTNH` or `格雷科技新视野`. A post that names its pack version is worth more than one that does not. When no community source could be read, say so and answer from tiers 1 to 3: the wiki's tier pages and "Notable … by Power Tier" sections carry much of the same advice.
+Search the Chinese sites with the Chinese names the game shows (`gtnh find_item` gives them) plus `GTNH` or `格雷科技新视野`. A post that names its pack version is worth more than one that does not. When no community source could be read, say so and answer from tiers 1 to 3: the guides on the Chinese wiki, and the official wiki's tier pages and "Notable … by Power Tier" sections carry much of the same advice.

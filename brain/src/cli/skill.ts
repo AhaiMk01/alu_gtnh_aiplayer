@@ -2,7 +2,7 @@
 // 内容从命令的清单（lookups.ts）生成，不另抄一份；每个参数怎么写不在这里，agent 用到时看 `--help`（那是从工具自己的 schema 来的）。
 // 命令的绝对路径是这台机器上的，所以文件不进 git：`skill --install` 生成到 agent 的技能目录里。
 //
-// 技能目录里还有一份 SOURCES.md（就是这个目录下的 sources.md，原样复制）：这台服务器以外的资料在哪、怎么读——官方维基、
+// 技能目录里还有一份 SOURCES.md（就是这个目录下的 sources.md，原样复制）：这台服务器以外的资料在哪、怎么读——官方维基、中文维基、
 // 各模组的源码仓库和更新日志、社区攻略。那些不做成命令：它们是网页，agent 用自己的浏览器工具（patchright-cli）去读，
 // 这份文件告诉它去哪、网址怎么写、每个站有什么坑。SKILL.md 里只留一句指过去的话，用到才读。
 
@@ -96,7 +96,7 @@ export function renderSkill(bin: string, manual: string): string {
     '',
     '## Beyond this server',
     '',
-    'The commands say what this pack contains. For how a mechanic works, what a version changed, or how players build and order things, read `SOURCES.md` beside this file first: the official wiki, the mod repositories and changelogs, and the community sites (Reddit, MC百科, 贴吧, B站), with the address forms that work and how to read each with `patchright-cli`. Numbers found there are checked against these commands before they reach the user.',
+    'The commands say what this pack contains. For how a mechanic works, what a version changed, or how players build and order things, read `SOURCES.md` beside this file first: the official wiki, the Chinese wiki, the mod repositories and changelogs, and the community sites (Reddit, MC百科, 贴吧, B站), with the address forms that work and how to read each with `patchright-cli`. Numbers found there are checked against these commands before they reach the user.',
     '',
     '## Reading and writing arguments',
     '',
