@@ -353,6 +353,17 @@ describe('服务器连接满了', () => {
     const door = await crowded(t, port, Number.POSITIVE_INFINITY)
     await assert.rejects(new ReadOnlyBridge(connect(t, door.port, game.token), { connectWaitMs: 400 }).request('server.info'), (e) => e instanceof BridgeError && /is up but kept closing/.test(e.message) && !/may be stopped/.test(e.message))
     assert.ok(door.seen() > 1)
+    // 时限到的那一刻可能正在重试：重试中也还记着刚被断开
+    const client = connect(t, door.port, game.token)
+    const retrying = new Promise<boolean | undefined>((resolve) => {
+      let away = false
+      client.onStatus((s) => {
+        if (s.state === 'waiting') away = true
+        else if (s.state === 'connecting' && away) resolve(s.turnedAway)
+      })
+    })
+    client.start()
+    assert.equal(await retrying, true)
     const started = Date.now()
     await assert.rejects(new ReadOnlyBridge(connect(t, port, 'wrong')).request('server.info'), (e) => e instanceof BridgeError && /unauthorized/.test(e.message))
     assert.ok(Date.now() - started < 3000)

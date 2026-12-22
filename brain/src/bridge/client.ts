@@ -195,16 +195,18 @@ export class BridgeClient {
       token = this.opts.token()
     } catch (e) {
       this.lastError = errorText(e)
+      this.turnedAway = false
       this.scheduleReconnect(false)
       return
     }
     if (token === undefined) {
       this.lastError = undefined
+      this.turnedAway = false
       this.setState('unconfigured')
       return
     }
 
-    this.turnedAway = false
+    // turnedAway 留着上一次的，到这一次有了结果（close）再改：正在重试时有人问起，答案还是“刚被断开”
     this.helloFailed = false
     this.setState('connecting')
     this.chunks = []
