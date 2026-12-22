@@ -364,6 +364,10 @@ describe('服务器连接满了', () => {
     })
     client.start()
     assert.equal(await retrying, true)
+    // 换了设置重连：以前的事不再提
+    client.restart()
+    assert.equal(client.status().state, 'connecting')
+    assert.equal(client.status().turnedAway, undefined)
     const started = Date.now()
     await assert.rejects(new ReadOnlyBridge(connect(t, port, 'wrong')).request('server.info'), (e) => e instanceof BridgeError && /unauthorized/.test(e.message))
     assert.ok(Date.now() - started < 3000)

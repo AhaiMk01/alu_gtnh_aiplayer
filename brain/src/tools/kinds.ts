@@ -14,7 +14,7 @@ import { lookIntoStorage } from './materials.ts'
 import type { Held } from './materials.ts'
 import { isRecycling, membersOfSlot, serves, thingKeyOfSlot } from './material-tree.ts'
 import type { TreeThing } from './material-tree.ts'
-import { availability, circuitOf, isTool, lookAround, mergedSlots, namer, quantity, signature, slotName, wayKind } from './recipe-book.ts'
+import { availability, circuitOf, isTool, lookAround, mergedSlots, namer, needTexts, quantity, signature, slotName, wayKind } from './recipe-book.ts'
 import type { ToolContext } from './types.ts'
 
 /** 最多比这么多种；每种最多读这么多条配方、摆这么多条。 */
@@ -202,7 +202,7 @@ export async function compareKinds(ctx: ToolContext, slot: RecipeSlot, need: num
       lines.push(`- ${label}: ${stock}; no recipe it can run makes it`)
       continue
     }
-    const shown = k.options.slice(0, RECIPES_SHOWN).map((o) => `#${o.recipe.ref} ${o.recipe.handler.name}${o.rounds > 1 ? ` ×${o.rounds}` : ''} — ${o.state}; ${o.short.length === 0 ? `every item ingredient is ${held ? 'in storage' : 'listed'}` : `lacks ${o.short.slice(0, SHORT_SHOWN).join(', ')}${o.short.length > SHORT_SHOWN ? ` and ${o.short.length - SHORT_SHOWN} more` : ''}`}${o.fluids.length > 0 ? `; takes fluid ${o.fluids.join(', ')}` : ''}`)
+    const shown = k.options.slice(0, RECIPES_SHOWN).map((o) => `#${o.recipe.ref} ${o.recipe.handler.name}${o.rounds > 1 ? ` ×${o.rounds}` : ''} — ${o.state}; ${o.short.length === 0 ? `every item ingredient is ${held ? 'in storage' : 'listed'}` : `lacks ${o.short.slice(0, SHORT_SHOWN).join(', ')}${o.short.length > SHORT_SHOWN ? ` and ${o.short.length - SHORT_SHOWN} more` : ''}`}${o.fluids.length > 0 ? `; takes fluid ${o.fluids.join(', ')}` : ''}${o.recipe.needs ? `; also needs ${needTexts(o.recipe, nm).join(', ')}, not looked for in storage` : ''}`)
     const rest = k.options.length - shown.length + k.more
     lines.push(`- ${label}: ${stock}; ${shown.join(' | or ')}${rest > 0 ? ` (+${rest} more recipe(s))` : ''}`)
   }

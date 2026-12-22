@@ -15,7 +15,7 @@ import { ANY_META } from '../packdata/index.ts'
 import { METHOD_TEXT_MAX_CHARS, METHOD_WHY_MAX_CHARS, ORDER_KEY, machineKey, partKey, readyKey, sameKey, thingKey } from '../store/methods.ts'
 import type { MachineMethod, Method, MethodBy, MethodPos, OrderMethod, PartMethod, ReadyMethod, RecipeMark, ThingMethod } from '../store/methods.ts'
 import { serves, thingKeyOfFluid, thingKeyOfSlot } from './material-tree.ts'
-import { circuitOf, fluidLabel, isTool, lookAround, mergedSlots, namer, quantity, slotName } from './recipe-book.ts'
+import { circuitOf, fluidLabel, isTool, lookAround, mergedSlots, namer, needTexts, quantity, slotName } from './recipe-book.ts'
 import type { Namer } from './recipe-book.ts'
 import { arr, bool, int, obj, pos, str } from './schema.ts'
 import { fail } from './types.ts'
@@ -78,6 +78,7 @@ export function recipeText(recipe: Recipe, nm: Namer): string {
     ...recipe.fin.map((f) => `${quantity(f.mb)} mB ${f.name}`),
     ...slots.filter((s) => circuitOf(s) !== undefined).map((s) => `circuit ${circuitOf(s)}`),
     ...slots.filter((s) => circuitOf(s) === undefined && (s.n === 0 || isTool(s))).map((s) => `${slotName(s, nm, false)} (not used up)`),
+    ...(recipe.needs ? [`also ${needTexts(recipe, nm).join(', ')}`] : []),
   ]
   const outs = [...recipe.out.map((o) => `${quantity(o.n)}× ${o.name ?? nm.name(o.id, o.meta)}${o.chance !== undefined ? ` (${quantity(o.chance * 100)}%)` : ''}`), ...recipe.fout.map((f) => `${quantity(f.mb)} mB ${f.name}`)]
   return `${ins.join(' + ') || 'nothing'} → ${outs.join(' + ') || 'nothing'}`

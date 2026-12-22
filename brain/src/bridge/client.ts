@@ -126,6 +126,7 @@ export class BridgeClient {
   restart(): void {
     this.stop()
     this.lastError = undefined
+    this.turnedAway = false
     this.start()
   }
 
@@ -206,7 +207,7 @@ export class BridgeClient {
       return
     }
 
-    // turnedAway 留着上一次的，到这一次有了结果（close）再改：正在重试时有人问起，答案还是“刚被断开”
+    // turnedAway 留着上一次的，到这一次有了结果（连上、断开）或者换了设置（restart）再改：正在重试时有人问起，答案还是“刚被断开”
     this.helloFailed = false
     this.setState('connecting')
     this.chunks = []
@@ -295,6 +296,7 @@ export class BridgeClient {
       this.hello = hello
       this.connectedAt = Date.now()
       this.lastError = undefined
+      this.turnedAway = false
       this.attempt = 0
       this.ready = true
       this.setState('connected')

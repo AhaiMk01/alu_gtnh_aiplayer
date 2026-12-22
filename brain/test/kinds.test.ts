@@ -24,12 +24,16 @@ import { tmpDir } from './helpers.ts'
 /** 游戏的统一表里的这几行：三种电路板都被当成占位的“任意 LV 电路板”（点名它的机器配方收它们）。 */
 const CIRCUITS_AS_ANY_LV = Object.fromEntries([0, 1, 2].map((n) => [`${P.circuit(n).id}/${n}`, 'dreamcraft:CircuitLV/0']))
 
-function setup(t: { after(fn: () => void): void }, boxes: Box[], extra: { items?: object[]; recipes?: object[]; unified?: Record<string, string> } = {}) {
+function setup(t: { after(fn: () => void): void }, boxes: Box[], extra: { items?: object[]; recipes?: object[]; pages?: object[]; unified?: Record<string, string> } = {}) {
   const tmp = tmpDir()
   t.after(tmp.cleanup)
   writePlanFixture(tmp.dir)
   for (const [file, rows] of [['items.jsonl', extra.items], ['recipes.jsonl', extra.recipes]] as const) {
     for (const row of rows ?? []) fs.appendFileSync(path.join(tmp.dir, file), `${JSON.stringify(row)}\n`)
+  }
+  if (extra.pages) {
+    const file = path.join(tmp.dir, 'handlers.json')
+    fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), ...extra.pages]))
   }
   if (extra.unified) fs.writeFileSync(path.join(tmp.dir, 'unified.json'), JSON.stringify({ ...UNIFIED, ...extra.unified }))
   const packdata = loadPackData(tmp.dir)
@@ -165,6 +169,17 @@ describe('任何 xxx 的几种并排摆出来', () => {
     const byMachine = await run('find_recipes', { ...bent })
     assert.equal(byMachine.ok, true)
     assert.equal(byMachine.lines.filter((l) => /different kinds fit/.test(l)).length, 1, byMachine.text)
+  })
+
+  it('原料都有、但页上还画着别的要求（催化器）的：不只说原料齐了，写明还要什么', async (t) => {
+    const pool = 'vazkii.botania.client.integration.nei.recipe.RecipeHandlerManaPool'
+    const run = setup(t, [chest([stack(P.steelIngot, 20), stack(P.steelScrew, 3)])], {
+      items: [{ id: 'demo:pooled', meta: 0, name: '电路板丁', en: 'Circuit 3', ores: ['circuitBasic'] }, { id: 'demo:catalyst', meta: 0, name: '催化器', en: 'Catalyst' }],
+      recipes: [{ h: pool, in: [{ id: P.steelScrew.id, meta: P.steelScrew.meta, n: 1 }], out: [{ id: 'demo:pooled', meta: 0, n: 1 }], other: [{ id: 'demo:catalyst', meta: 0, n: 1 }] }],
+      pages: [{ key: pool, name: '魔力灌注', machines: [{ id: 'demo:pool', meta: 0 }] }],
+    })
+    const line = (await run('find_recipes', { ...P.board })).lines.find((l) => l.startsWith('- 电路板丁'))
+    assert.match(line ?? '', /every item ingredient is in storage; also needs 1× 催化器 \[demo:catalyst\][^;]*, not looked for in storage$/)
   })
 
   it('total_materials：没定做法的“任何 circuitBasic”下面同样摆出三种的现状，data 里也有', async (t) => {

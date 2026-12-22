@@ -47,6 +47,7 @@ import {
   spread,
   wayKind,
   whereItStands,
+  needTexts,
 } from './recipe-book.ts'
 import type { Namer, Surroundings } from './recipe-book.ts'
 import { cube } from './reach.ts'
@@ -541,6 +542,13 @@ export const totalMaterials: Tool = {
           if (group.length > 0) out.push(`- ${label} (${group.length}): ${listed(group, (t) => `${amount(t, short(t))}${haveText(t)}${more(t)}`)}`)
         }
       } else if (jobs.length > 0) out.push(held ? 'No raw material is missing: storage covers them.' : 'No raw material is needed.')
+      // 不能按个数算料的要求（源质、催化器）：上面的数里没有，照实说
+      const besides = jobs.filter((t) => t.recipe!.needs)
+      if (besides.length > 0) {
+        out.push(`Also needed, NOT in the amounts above and not looked for in storage (${besides.length} job(s)), each round:`)
+        for (const t of besides.slice(0, listMax)) out.push(`- ${thingName(t, nm, false)}, ${t.recipe!.handler.name} #${t.recipe!.ref} × ${t.rounds}: ${needTexts(t.recipe!, nm).join(', ')}`)
+        if (besides.length > listMax) out.push(`- … and ${besides.length - listMax} more job(s) (all of them are in data)`)
+      }
       // 4. 缺的能力
       const lacking: string[] = []
       const byWay = new Map<RecipeHandler, TreeThing<Note>[]>()
@@ -666,7 +674,7 @@ export const totalMaterials: Tool = {
         const src = r.in[0] as Extract<RecipeSlot, { kind: 'item' }>
         return { chisel: { group: groupOfStep.get(r.ref)!, from: { id: src.id, meta: src.meta, name: nm.name(src.id, src.meta) } }, way: 'chisel', rounds: t.rounds, makes, needed: t.needed, ...rule }
       }
-      return { recipe: r.ref, way: r.handler.name, rounds: t.rounds, makes, needed: t.needed, ...rule }
+      return { recipe: r.ref, way: r.handler.name, rounds: t.rounds, makes, needed: t.needed, ...(r.needs ? { alsoNeeds: needTexts(r, nm) } : {}), ...rule }
     }
     // 保留旧数据原因码 "cannot run" 兼容调用方；只指规划器没有可展开步骤，不是全局玩家能力判断。
     const why = (t: TreeThing<Note>): string => (t.note?.undecided ? 'undecided' : t.note?.ready ? 'ready' : t.loop ? 'loop' : t.unfit ? 'unfit' : t.cut ? 'limit' : t.note?.onlyOther ? 'cannot run' : 'none')

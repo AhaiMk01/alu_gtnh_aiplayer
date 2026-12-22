@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { errorText, isRecord } from '../util.ts'
 import { pageRole, slotRole } from './pages.ts'
+import type { SlotRole } from './pages.ts'
 
 export interface RecipeHandler {
   /** 配方页的编号，recipes.jsonl 用它指回来。 */
@@ -95,6 +96,16 @@ export const CIRCUIT_ID = 'gregtech:gt.integrated_circuit'
 
 function products(raw: Record<string, unknown>): unknown {
   return Array.isArray(raw.out) && raw.out.length === 0 && typeof raw.h === 'string' && pageRole(raw.h) === 'product' ? raw.other : raw.out
+}
+
+/** 画在旁边的格子和各是什么。示例不算；写着要 0 个的就是不要（最便宜的法杖，六种源质都写着 0）。 */
+function sideSlots(raw: Record<string, unknown>): [role: Exclude<SlotRole, 'example'>, slot: Record<string, unknown>][] {
+  const roles = pageRole(String(raw.h))
+  if (typeof roles === 'string' || !Array.isArray(raw.other)) return []
+  return raw.other.flatMap((s: unknown, n): [Exclude<SlotRole, 'example'>, Record<string, unknown>][] => {
+    const role = slotRole(roles, n)
+    return role === 'example' || !isRecord(s) || (role === 'needs' && s.n === 0) ? [] : [[role, s]]
+  })
 }
 
 const READ_CHUNK = 8 << 20
@@ -300,10 +311,7 @@ export class RecipeBook {
         }
       }
       slotsInto(r.in, used)
-      if (typeof role !== 'string' && Array.isArray(r.other)) {
-        slotsInto(r.other.filter((_, n) => slotRole(role, n) === 'needs'), used)
-        slotsInto(r.other.filter((_, n) => slotRole(role, n) === 'gives'), gives)
-      }
+      for (const [is, raw] of sideSlots(r)) if (is !== 'shown') slotsInto([raw], is === 'gives' ? gives : used)
       fluidsOf(r.fout, fluidMakes, ref)
       fluidsOf(r.fin, fluidUsed, ref)
     }
@@ -491,14 +499,14 @@ export class RecipeBook {
     else if (role === 'small') {
       const [ore, ...drops] = list(r.other, slot)
       recipe.deposit = { kind: role, ores: ore ? [ore] : [], drops }
-    } else if (Array.isArray(r.other)) {
-      r.other.forEach((raw, n) => {
+    } else {
+      for (const [is, raw] of sideSlots(r)) {
         const s = slot(raw)
-        if (!s) return
-        const is = slotRole(role, n)
-        // 要 0 个就是不要（最便宜的法杖，六种源质都写着 0）
-        if (is !== 'example' && !(is === 'needs' && s.n === 0)) (recipe[is] ??= []).push(s)
-      })
+        if (!s) continue
+        if (is === 'input') recipe.in.push(s)
+        else if (is === 'kept') recipe.in.push({ ...s, n: 0 })
+        else (recipe[is] ??= []).push(s)
+      }
     }
     return recipe
   }

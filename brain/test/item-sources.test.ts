@@ -48,9 +48,12 @@ const RECIPES = [
   { h: 'demo.forge', in: [{ id: RAW, meta: 5085, n: 1 }], out: [{ id: ORE, meta: 57, n: 1 }] },
   // 4：售货机卖钯矿石
   { h: VENDING_HANDLER, in: [{ id: RAW, meta: 5035, n: 1 }], out: [], other: [{ id: ORE, meta: 52, n: 1 }] },
+  // 5：和 1 的星球一样、矿石不一样的另一条矿脉
+  { h: VEIN, in: [planet('Ne')], out: [], other: [nether(35), nether(35), nether(85), nether(85)] },
 ]
 const VEIN_0 = '#0: ore vein of 铂矿石 (primary, between), 钯矿石 (secondary), 锡矿石 (sporadic) — in 下界, 月球'
 const VEIN_1 = '#1: ore vein of 铜矿石 (primary), 锡矿石 (secondary, between), 钯矿石 (sporadic) — in 下界'
+const VEIN_5 = '#5: ore vein of 铜矿石 (primary, secondary), 铂矿石 (between, sporadic) — in 下界'
 const SMALL_2 = '#2: small ore of 贫瘠铜矿石 — in 月球'
 
 interface Pack {
@@ -83,11 +86,11 @@ function setup(t: { after(fn: () => void): void }, pack = GROUND): (name: string
 const found = (r: ToolResult): string[] => r.content.split('\n').filter((l) => l.startsWith('- #')).map((l) => l.slice(2))
 
 describe('地里长的矿', () => {
-  it('问普通矿石、别的石头里的、粗矿，都列出它在哪几条矿脉、同脉的矿、哪些星球', async (t) => {
+  it('问普通矿石、别的石头里的、粗矿，都列出它在哪几条矿脉、同脉的矿、哪些星球；星球一样、矿石不一样的不合并', async (t) => {
     const run = setup(t)
     for (const item of [{ id: ORE, meta: 85 }, { id: ORE, meta: 1085 }, { id: RAW, meta: 5085 }]) {
       const r = await run('find_recipes', item)
-      assert.deepEqual(found(r), [VEIN_0], JSON.stringify(item))
+      assert.deepEqual(found(r), [VEIN_0, VEIN_5], JSON.stringify(item))
       assert.match(r.content, /The recipe book has no recipe that makes/)
       assert.match(r.content, /The book lists no height, size or chance/)
     }
@@ -95,7 +98,7 @@ describe('地里长的矿', () => {
 
   it('贫瘠矿石：从它自己、从同一种矿都查得到；名字用普通石头里的那种', async (t) => {
     const run = setup(t)
-    for (const item of [{ id: ORE, meta: 23035 }, { id: ORE, meta: 16035 }, { id: ORE, meta: 35 }]) assert.deepEqual(found(await run('find_recipes', item)), [VEIN_1, SMALL_2], JSON.stringify(item))
+    for (const item of [{ id: ORE, meta: 23035 }, { id: ORE, meta: 16035 }, { id: ORE, meta: 35 }]) assert.deepEqual(found(await run('find_recipes', item)), [VEIN_1, VEIN_5, SMALL_2], JSON.stringify(item))
   })
 
   it('有做法的矿：做法照旧，后面另列矿脉；矿脉不算进配方数', async (t) => {
@@ -124,11 +127,14 @@ const SAG = 'crazypants.enderio.nei.SagMillRecipeHandler'
 const OVEN = 'alkalus.main.nei.NEI_Handler_Oven'
 const ARCANE = 'com.gtnewhorizons.aspectrecipeindex.nei.arcaneworkbench.ShapedArcaneRecipeHandler'
 const POOL = 'vazkii.botania.client.integration.nei.recipe.RecipeHandlerManaPool'
+const IMBUE = 'lumien.randomthings.Handler.ModCompability.NEI.ImbuingStationRecipeHandler'
+const ALCHEMY = 'WayofTime.alchemicalWizardry.client.nei.NEIAlchemyRecipeHandler'
+const SEQUENCER = 'binnie.genetics.nei.SequencerRecipeHandler'
 const FURNACE = 'codechicken.nei.recipe.FurnaceRecipeHandler'
 const one = (name: string, n = 1) => ({ id: `demo:${name}`, meta: 0, n })
 const vis = (name: string, n: number) => ({ id: 'aspectrecipeindex:aspect', meta: 1, n, name })
 const SIDE: Pack = {
-  items: [...['flesh', 'bone', 'sword', 'ore', 'dust', 'sand', 'sapling', 'ash', 'breath', 'jar', 'plank', 'wand', 'lens', 'leather', 'catalyst', 'odd', 'emerald', 'coal'].map((id) => ({ id: `demo:${id}`, meta: 0, name: `<${id}>` })), { id: 'minecraft:spawn_egg', meta: 54, name: '生成 僵尸' }],
+  items: [...['flesh', 'bone', 'sword', 'ore', 'dust', 'sand', 'sapling', 'ash', 'breath', 'jar', 'plank', 'wand', 'lens', 'leather', 'catalyst', 'odd', 'emerald', 'coal', 'potion', 'eye', 'orb', 'slate', 'dna', 'database', 'blank'].map((id) => ({ id: `demo:${id}`, meta: 0, name: `<${id}>` })), { id: 'minecraft:spawn_egg', meta: 54, name: '生成 僵尸' }, { id: 'aspectrecipeindex:aspect', meta: 1, name: '源质' }],
   recipes: [
     // 0、1：认不出的生物、僵尸。同一样东西画了两格（概率不同）
     { h: MOB_PAGE, in: [], out: [], other: [one('flesh'), one('sword')] },
@@ -147,8 +153,12 @@ const SIDE: Pack = {
     { h: FURNACE, in: [one('sand')], out: [one('ash')], other: [one('coal')] },
     { h: 'demo.unknown', in: [one('sand')], out: [one('ash', 3)], other: [one('coal')] },
     { h: VILLAGER_PAGE, in: [one('emerald', 7), one('coal')], out: [], other: [one('sword'), one('emerald')] },
+    // 11：旁边的就是原料；12：旁边的放着不用掉；13：还回来的在第二格
+    { h: IMBUE, in: [one('jar')], out: [one('potion')], other: [one('eye', 2), one('bone')] },
+    { h: ALCHEMY, in: [one('sand')], out: [one('slate')], other: [one('orb')] },
+    { h: SEQUENCER, in: [one('dna')], out: [], other: [one('database'), one('blank')] },
   ],
-  pages: [{ key: MOB_PAGE, name: '掉落' }, { key: SAG, name: 'SAG磨粉机' }, { key: OVEN, name: '巫师烤炉' }, { key: ARCANE, name: '奥术合成' }, { key: POOL, name: '魔力灌注' }, { key: FURNACE, name: '烧制' }, { key: 'demo.unknown', name: '怪机器' }, { key: VILLAGER_PAGE, name: '交易' }],
+  pages: [{ key: MOB_PAGE, name: '掉落' }, { key: SAG, name: 'SAG磨粉机' }, { key: OVEN, name: '巫师烤炉' }, { key: ARCANE, name: '奥术合成' }, { key: POOL, name: '魔力灌注' }, { key: FURNACE, name: '烧制' }, { key: 'demo.unknown', name: '怪机器' }, { key: VILLAGER_PAGE, name: '交易' }, { key: IMBUE, name: '酿造台' }, { key: ALCHEMY, name: '炼金术台' }, { key: SEQUENCER, name: '测序仪' }].map((p) => ({ ...p, machines: [{ id: `demo:machine_${p.name}`, meta: 0 }] })),
 }
 const sourceLines = (r: ToolResult): string[] => r.content.slice(Math.max(0, r.content.indexOf('Besides recipes'))).split('\n').filter((l) => l.startsWith('- ['))
 
@@ -196,6 +206,31 @@ describe('画在原料旁边的格子', () => {
     const run = setup(t, SIDE)
     assert.match((await run('find_recipes', { id: 'demo:wand' })).content, /#4: 1× <sword> \[demo:sword\]; needs 3 Aer vis, 5 Terra vis → 1× <wand>/)
     assert.match((await run('find_recipes', { id: 'demo:lens' })).content, /#5: 1× <bone> \[demo:bone\] → 1× <lens>/)
+  })
+
+  it('写着 0 的也不算用途', async (t) => {
+    assert.match((await setup(t, SIDE)('find_uses', { id: 'aspectrecipeindex:aspect', meta: 1 })).content, /ingredient of 1 recipe\(s\)/)
+  })
+
+  it('旁边的就是原料时并进原料，放着不用掉的和模具一样；总料都算到', async (t) => {
+    const run = setup(t, SIDE)
+    assert.match((await run('find_recipes', { id: 'demo:potion' })).content, /#11: 1× <jar> \[demo:jar\] \+ 2× <eye> \[demo:eye\] \+ 1× <bone> \[demo:bone\] → 1× <potion>/)
+    assert.match((await run('find_recipes', { id: 'demo:slate' })).content, /#12: 1× <sand> \[demo:sand\]; needs <orb> \[demo:orb\] \(stays in the machine, not used up\) → 1× <slate>/)
+    const potion = (await run('total_materials', { id: 'demo:potion', count: 3, stock: false })).data as { raw: { id: string; count: number }[] }
+    assert.deepEqual(potion.raw.map((r) => [r.id, r.count]).sort(), [['demo:bone', 3], ['demo:eye', 6], ['demo:jar', 3]])
+    const slate = (await run('total_materials', { id: 'demo:slate', count: 3, stock: false })).data as { raw: { id: string }[]; kept: { id: string }[] }
+    assert.deepEqual([slate.raw.map((r) => r.id), slate.kept.map((r) => r.id)], [['demo:sand'], ['demo:orb']])
+  })
+
+  it('不能按个数算料的要求，总料照实说没算进去', async (t) => {
+    const r = await setup(t, SIDE)('total_materials', { id: 'demo:wand', count: 2, stock: false })
+    assert.match(r.content, /Also needed, NOT in the amounts above[^\n]*\n- <wand>, 奥术合成 #4 × 2: 3 Aer vis, 5 Terra vis/)
+    assert.deepEqual((r.data as { jobs: { alsoNeeds?: string[] }[] }).jobs[0]!.alsoNeeds, ['3 Aer vis', '5 Terra vis'])
+    assert.doesNotMatch((await setup(t, SIDE)('total_materials', { id: 'demo:lens', stock: false })).content, /Also needed/)
+  })
+
+  it('测序仪还回来的空白序列查得到', async (t) => {
+    assert.deepEqual(sourceLines(await setup(t, SIDE)('find_recipes', { id: 'demo:blank', way: '测序仪' })), ['- [测序仪] #13: 1× <dna> [demo:dna] → may give 1× <blank> [the page also shows 1× <database>]'])
   })
 
   it('只差催化器的两条不当成重复的', async (t) => {

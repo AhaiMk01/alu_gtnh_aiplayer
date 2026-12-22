@@ -148,7 +148,7 @@ export function mergedSlots(slots: readonly RecipeSlot[]): RecipeSlot[] {
 
 /** 两条配方是不是一模一样（导出的配方册里同一条常常重复好几遍）。 */
 export function signature(r: Recipe): string {
-  return JSON.stringify([r.handler.key, r.in.map((s) => [slotKey(s), s.n, s.g ?? -1]), r.out.map((o) => [o.id, o.meta, o.n, o.chance ?? 1]), r.fin.map((f) => [f.f, f.mb]), r.fout.map((f) => [f.f, f.mb]), r.eut ?? 0, r.ticks ?? 0, r.special ?? 0, [r.gives, r.needs, r.shown].map((slots) => slots?.map((s) => [slotKey(s), s.n]) ?? 0)])
+  return JSON.stringify([r.handler.key, r.in.map((s) => [slotKey(s), s.n, s.g ?? -1]), r.out.map((o) => [o.id, o.meta, o.n, o.chance ?? 1]), r.fin.map((f) => [f.f, f.mb]), r.fout.map((f) => [f.f, f.mb]), r.eut ?? 0, r.ticks ?? 0, r.special ?? 0, [r.gives, r.needs, r.shown, r.deposit?.ores, r.deposit?.drops].map((slots) => slots?.map((s) => [slotKey(s), s.n]) ?? 0)])
 }
 
 // ── 身上有多少 ──
@@ -664,6 +664,9 @@ function sideText(slots: readonly RecipeSlot[], nm: Namer, target?: { id: string
 /** 奥术合成那几页的源质是拿同一个物品画的，只有名字不同。 */
 const needText = (s: RecipeSlot, nm: Namer): string => (s.kind === 'item' && s.id === 'aspectrecipeindex:aspect' ? `${quantity(s.n)} ${slotName(s, nm, false)} vis` : `${quantity(s.n)}× ${slotName(s, nm, true)} (the page does not say whether it is used up)`)
 
+/** 一条配方不能按个数算料的那些要求（Recipe.needs），一样一句；没有就是空的。 */
+export const needTexts = (recipe: Recipe, nm: Namer): string[] => mergedSlots(recipe.needs ?? []).map((s) => needText(s, nm))
+
 function outputText(recipe: Recipe, nm: Namer, target?: { id: string; meta: number }): string {
   const called = (x: { id: string; meta: number; name?: string }): string => x.name ?? nm.name(x.id, x.meta)
   const all = [...recipe.in.flatMap((s) => (s.kind === 'item' ? [s] : [])), ...recipe.out]
@@ -737,7 +740,7 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
     else if (isTool(s)) needs.push(`tool ${slotName(s, nm, true)}${have(s)} (may wear out or be consumed)`)
     else if (s.n === 0) needs.push(`${slotName(s, nm, true)}${have(s)} (stays in the machine, not used up)`)
   }
-  needs.push(...mergedSlots(recipe.needs ?? []).map((s) => needText(s, nm)))
+  needs.push(...needTexts(recipe, nm))
   let line = `#${recipe.ref}: ${sourceText(recipe, nm) ?? (parts.join(' + ') || 'nothing consumed')}${needs.length > 0 ? `; needs ${needs.join(', ')}` : ''} → ${outputText(recipe, nm, opts.target)}`
   if (recipe.shown) line += ` [the page also shows ${sideText(recipe.shown, nm)}]`
   if (opts.target) {
