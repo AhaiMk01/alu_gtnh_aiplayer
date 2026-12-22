@@ -7,7 +7,7 @@ Where to look when the question is how a mechanic works, what a version changed,
 1. **This server's data** (`gtnh` commands): exact for the pack version the user runs. `gtnh status` prints it as `pack`. Its in-game guide explains mechanics too, in Chinese, and its `changelog` book is the release notes with a chapter per new system (crops, new multiblocks, AE2 changes): search it first with `gtnh read_guide --query <word>`.
 2. **The two wikis**: the official one in English, maintained by the pack's team, and the Chinese one the team links to. Both are written for the current release.
 3. **Source repositories and changelogs**: the final word on a mechanic, and the only place for exact formulas.
-4. **Community guides**: the best source for how people actually build a line and in what order, and often written for another version.
+4. **Community guides and spreadsheets**: the best source for how people actually build a line and in what order, and often written for another version.
 
 Every recipe, voltage, amount and structure taken from tiers 2 to 4 is checked with `gtnh find_recipes`, `gtnh find_structure` or `gtnh read_guide` before it reaches the user. A number this server's data does not hold (a crop stat formula, a drop chance) is passed on with its source and the words "not checked here". When a source disagrees with this server's data, the server's data is right for this user; say which version the source was written for.
 
@@ -56,13 +56,33 @@ Read the notes at the top of a page before using it:
 - Under `历史`, an entry marked `未来` is in a release that is not out yet.
 - `主要内容由大语言模型深度参与了撰写` means a language model wrote much of the page. Treat that page as tier 4.
 
-## Source repositories and changelogs
+## Source repositories, changelogs and bug reports
 
 The pack's mods live in the GitHub organisation `GTNewHorizons`: `GT5-Unofficial` (GregTech and its multiblocks), `CropsNH`, `NewHorizonsCoreMod` (the pack's own recipes and quests), `EnderIO`, `Railcraft`, `Applied-Energistics-2-Unofficial`, `NotEnoughItems`, `StructureLib`, `GuideNH`, and `GT-New-Horizons-Modpack` for the pack itself. Chinese localisation: `Kiwi233/Translation-of-GTNH` and `GTNewHorizons/GTNH-Translations`.
 
 - **Changelogs** are in `GTNewHorizons/DreamAssemblerXXL` under `releases/changelogs/`, one file per pair of versions, named `changelog from <a> to <b>.md`. The folder is listed at `https://github.com/GTNewHorizons/DreamAssemblerXXL/tree/master/releases/changelogs`. A file is a download, not a page: fetch it with `curl -L "https://raw.githubusercontent.com/GTNewHorizons/DreamAssemblerXXL/master/releases/changelogs/changelog%20from%20<a>%20to%20<b>.md"` into a file and search that. A major release's file is over a megabyte. Inside, each mod has a heading `# Updated - <Mod> - <old> --> <new>` followed by its merged pull requests, so search for the mod's heading.
+- **Bug reports** are the issues of `GTNewHorizons/GT-New-Horizons-Modpack`, for every mod of the pack. Search them when a machine is built right and still misbehaves: `gh search issues --repo GTNewHorizons/GT-New-Horizons-Modpack "<English name>" --json number,title,state,createdAt`, then `gh issue view <number> --repo GTNewHorizons/GT-New-Horizons-Modpack --comments`. The report names the pack version it was seen on, and a closed one is fixed only in releases after it closed. Only read there: open an issue or comment only when the user asks for it.
 - **Code**: GitHub's code search shows nothing to a signed-out browser. Use `gh search code --repo GTNewHorizons/<repo> <word>`, or clone the repository and search it. Mechanics are in the Java sources and the config and JSON files beside them; `CropsNH` has no separate documentation.
 - Thaumcraft and Extra Utilities are closed source: their mechanics come from the wikis below.
+
+## Spreadsheets and the calculator
+
+Underground fluids, bee breeding and crop breeding are in this server's data for its own version: use `gtnh find_recipes` on the fluid, bee or seed, not a sheet. Ore veins are not: the commands name a vein's planets and leave out its ores, so take veins from the ore tabs below.
+
+- **GTNH Power Planner 2.9** compares ways to make power: turbines, engines, boilers, reactors and fusion, with rotor and fuel data. The in-game guide links it. Document `1KDitUw4xMIhlRBaEzPe62n_0hlhH37H9E1voBPCXKN4`; tabs such as `Large Turbines`, `Large Engines`, `Rotor Data`, `Fuel Data`, `1. Large Boiler`, `9. LFTR`, `10. Fusion Reactor`.
+- **Official GTNH Spreadsheet** (`https://www.gtnewhorizons.com/spreadsheet`) has the ore veins with their planets, heights and weights, and tier, cable, pipe, oil and biome tables. Document `1EIZtJU5eBbnUlrg7fD_ZyIzsr9sn4l4no9ek6M_iSVM`; tabs such as `Ore Sheet (2.8.0)`, `Small Ore (2.8.0)`, `GT Tiers`, `Cables (2.8.0)`, `Oil Stats`, `Biomes`. A tab names the version it was tested on, or `(Outdated)`.
+- **LFTR fuel values**: document `1_1JGSt5-ELdra6emngUc7XvKSJc-_-RO0yreRIbOrx0`. The quest book links it.
+- **Thaumcraft pipes** (essentia suction and tubes): `https://docs.google.com/document/d/1fMvJ5HbeOdy4UgBMe47cggis02idxWoMDgK81SgowEo/export?format=txt`.
+- **ShadowTheAge's calculator** (`https://shadowtheage.github.io/gtnh/`) solves a production line from the pack's recipes. It is an interactive page: point the user to it for a second opinion on a `gtnh production_plan`, and do not try to drive it.
+
+Sheets answer plain `curl`, one tab at a time:
+
+```sh
+curl -sL "https://docs.google.com/spreadsheets/d/<document>/htmlview" | grep -oE 'name: "[^"]+"'     # the tab names
+curl -sL -G "https://docs.google.com/spreadsheets/d/<document>/gviz/tq" --data-urlencode "tqx=out:csv" --data-urlencode "sheet=<tab name>"
+```
+
+A tab name that does not exist gives the first tab without an error, so copy the name from the list and check that the header fits. The planner's tabs are laid out as forms with their own example inputs: take its efficiencies and fuel values, not its totals.
 
 ## Mechanics of the base mods
 
