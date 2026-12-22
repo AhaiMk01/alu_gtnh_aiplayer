@@ -32,6 +32,7 @@ import com.google.gson.JsonPrimitive;
 import alu.aiplayer.AiPlayerMod;
 import codechicken.nei.recipe.GuiCraftingRecipe;
 import codechicken.nei.recipe.ICraftingHandler;
+import cpw.mods.fml.common.Loader;
 
 /**
  * Writes down how multiblock machines are built: for every controller NEI can preview, and every tier of it, the
@@ -51,29 +52,47 @@ final class StructureExport {
 
     private StructureExport() {}
 
-    /** Returns how many structures were written; 0 when the preview mod is not there. */
-    static int run(File dir) throws Exception {
-        final Object handler = previewHandler();
-        if (handler == null) {
-            AiPlayerMod.LOG.info("export: no multiblock preview here, structures are left out");
-            return 0;
+    /** How many machines have a structure in the file, and how many could not be built. */
+    static final class Result {
+
+        final int written, failed;
+
+        Result(int written, int failed) {
+            this.written = written;
+            this.failed = failed;
         }
+    }
+
+    /**
+     * Writes nothing when the preview mod is not there. Throws when it is there and not one structure came out:
+     * after a pack update that means something this calls by name has moved.
+     */
+    static Result run(File dir) throws Exception {
+        if (!Loader.isModLoaded("blockrenderer6343")) {
+            AiPlayerMod.LOG.info("export: no multiblock preview here, structures are left out");
+            return new Result(0, 0);
+        }
+        final Object handler = previewHandler();
+        final MachineUpdates updates = MachineUpdates.find();
         List<?> controllers = (List<?>) handler.getClass()
             .getField("multiblocksList")
             .get(null);
         AiPlayerMod.LOG.info("export: {} multiblock controllers", controllers.size());
         File tmp = new File(dir, "structures.jsonl.part");
-        int written = 0, failed = 0;
+        int written = 0, failed = 0, seen = 0;
+        Throwable first = null;
         long deadline = System.currentTimeMillis() + BUDGET_MS;
         try (Writer w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8), 1 << 16)) {
             for (final Object prototype : new ArrayList<Object>(controllers)) {
                 if (System.currentTimeMillis() > deadline) {
-                    AiPlayerMod.LOG.warn("export: structures cut short after {} controllers", written);
+                    AiPlayerMod.LOG.warn("export: structures cut short after {} controllers", seen);
+                    failed += controllers.size() - seen;
                     break;
                 }
+                seen++;
                 try {
                     // The construction code expects the thread the game itself builds previews on.
-                    Callable<List<JsonObject>> job = () -> controller(handler, prototype);
+                    Callable<List<JsonObject>> job = () -> controller(handler, prototype, updates);
                     @SuppressWarnings("unchecked")
                     List<JsonObject> records = (List<JsonObject>) Minecraft.getMinecraft()
                         .func_152343_a(job)
@@ -84,26 +103,64 @@ final class StructureExport {
                     }
                     if (!records.isEmpty()) written++;
                 } catch (Throwable t) {
+                    if (first == null) first = t;
                     if (failed++ < 5) AiPlayerMod.LOG.warn("export: a structure could not be built: " + prototype.getClass().getName(), t);
                 }
             }
+        }
+        if (written == 0) {
+            tmp.delete();
+            throw new Exception("none of the " + controllers.size() + " multiblock structures could be built", first);
         }
         java.nio.file.Files.move(
             tmp.toPath(),
             new File(dir, "structures.jsonl").toPath(),
             java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         AiPlayerMod.LOG.info("export: {} multiblock structures, {} could not be built", written, failed);
-        return written;
+        return new Result(written, failed);
     }
 
-    private static Object previewHandler() {
-        try {
-            Class<?> c = Class.forName("blockrenderer6343.integration.gregtech.GTNEIMultiblockHandler");
-            List<ICraftingHandler> pages = new ArrayList<>(GuiCraftingRecipe.craftinghandlers);
-            pages.addAll(GuiCraftingRecipe.serialCraftingHandlers);
-            for (ICraftingHandler h : pages) if (c.isInstance(h)) return h;
-        } catch (Throwable ignored) {}
-        return null;
+    private static Object previewHandler() throws Exception {
+        Class<?> c = Class.forName("blockrenderer6343.integration.gregtech.GTNEIMultiblockHandler");
+        List<ICraftingHandler> pages = new ArrayList<>(GuiCraftingRecipe.craftinghandlers);
+        pages.addAll(GuiCraftingRecipe.serialCraftingHandlers);
+        for (ICraftingHandler h : pages) if (c.isInstance(h)) return h;
+        throw new Exception("NEI has no page of " + c.getName());
+    }
+
+    /** GregTech's switch, one per thread, for telling neighbouring machines about a placed block. */
+    private static final class MachineUpdates {
+
+        private final Object owner;
+        private final Method get, set;
+
+        private MachineUpdates(Class<?> type, Object owner) throws Exception {
+            this.owner = owner;
+            get = type.getMethod("isCurrentThreadEnabled");
+            set = type.getMethod("setCurrentThreadEnabled", boolean.class);
+        }
+
+        static MachineUpdates find() throws Exception {
+            try {
+                return new MachineUpdates(Class.forName("gregtech.api.threads.RunnableMachineUpdate"), null);
+            } catch (NoSuchMethodException movedInGt5_09_54_279) {
+                Object proxy = Class.forName("gregtech.GTMod")
+                    .getField("proxy")
+                    .get(null);
+                Object manager = proxy.getClass()
+                    .getMethod("getRunnableUpdateManager")
+                    .invoke(proxy);
+                return new MachineUpdates(manager.getClass(), manager);
+            }
+        }
+
+        boolean enabled() throws Exception {
+            return (Boolean) get.invoke(owner);
+        }
+
+        void enable(boolean on) throws Exception {
+            set.invoke(owner, on);
+        }
     }
 
     private static String plain(String s) {
@@ -113,7 +170,7 @@ final class StructureExport {
     }
 
     /** One controller at each of its tiers; tiers whose structure is the same are written once. */
-    private static List<JsonObject> controller(Object handler, Object prototype) throws Exception {
+    private static List<JsonObject> controller(Object handler, Object prototype, MachineUpdates updates) throws Exception {
         List<JsonObject> out = new ArrayList<>();
         ItemStack stack = (ItemStack) handler.getClass()
             .getMethod("getConstructableStack", Class.forName("com.gtnewhorizon.structurelib.alignment.constructable.IConstructable"))
@@ -135,7 +192,7 @@ final class StructureExport {
         for (int tier = 1; tier <= Math.min(maxTier, MOST_TIERS); tier++) {
             JsonObject shape;
             try {
-                shape = build(stack, tier);
+                shape = build(stack, tier, updates);
             } catch (Throwable t) {
                 if (tier == 1) throw new Exception("tier 1 of " + plain(stack.getDisplayName()), t);
                 break;
@@ -191,18 +248,15 @@ final class StructureExport {
     }
 
     /** Builds the structure at one tier in a throwaway world and reads it back: palette, runs, counts. */
-    private static JsonObject build(ItemStack controllerItem, int tier) throws Exception {
+    private static JsonObject build(ItemStack controllerItem, int tier, MachineUpdates updates) throws Exception {
         Class<?> worldClass = Class.forName("blockrenderer6343.client.world.TrackedDummyWorld");
         World world = (World) worldClass.getConstructor()
             .newInstance();
         EntityPlayer builder = (EntityPlayer) Class.forName("blockrenderer6343.client.utils.BRUtil")
             .getField("FAKE_PLAYER")
             .get(null);
-        Class<?> updates = Class.forName("gregtech.api.threads.RunnableMachineUpdate");
-        boolean was = (Boolean) updates.getMethod("isCurrentThreadEnabled")
-            .invoke(null);
-        updates.getMethod("setCurrentThreadEnabled", boolean.class)
-            .invoke(null, false);
+        boolean was = updates.enabled();
+        updates.enable(false);
         try {
             ItemStack item = controllerItem.copy();
             item.getItem()
@@ -248,8 +302,7 @@ final class StructureExport {
             }
             return read(world);
         } finally {
-            updates.getMethod("setCurrentThreadEnabled", boolean.class)
-                .invoke(null, was);
+            updates.enable(was);
         }
     }
 

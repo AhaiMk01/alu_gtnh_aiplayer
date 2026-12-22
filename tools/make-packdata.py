@@ -24,6 +24,7 @@ other subcommands wrote.
 import argparse
 import base64
 import datetime
+import gzip
 import io
 import json
 import os
@@ -35,6 +36,8 @@ import zipfile
 import zlib
 
 QUESTS_FORMAT = 1
+# The quest book is one file since GTNH 2.9.3 and was a folder with a file per quest before.
+QUEST_FILE = "config/betterquesting/DefaultQuests.json.gz"
 QUEST_DIR = "config/betterquesting/DefaultQuests/"
 LANG_FILE = "config/txloader/forceload/betterquesting/lang/%s.lang"
 # Must stay the same as shortId in mod/src/main/java/alu/aiplayer/world/Quests.java: the server reports progress
@@ -113,6 +116,14 @@ def untyped(value, kind=""):
 def uuid_of(high, low):
     """The UUID two signed 64-bit halves stand for."""
     return uuid.UUID(int=((int(high) & MASK64) << 64) | (int(low) & MASK64))
+
+
+def quest_uuid(doc):
+    return uuid_of(doc.get("questIDHigh", 0), doc.get("questIDLow", 0))
+
+
+def line_uuid(doc):
+    return uuid_of(doc.get("questLineIDHigh", 0), doc.get("questLineIDLow", 0))
 
 
 def short_id(u):
@@ -281,13 +292,49 @@ def id_order(quest_id):
     return (0, int(quest_id, 16), "") if len(quest_id) <= 12 else (1, 0, quest_id)
 
 
-def find_root(names):
-    """Where the game directory sits inside the pack ("instance/.minecraft/" in a launcher export)."""
-    marker = QUEST_DIR + "QuestSettings.json"
-    roots = sorted(n[: -len(marker)] for n in names if n.endswith(marker))
-    if not roots:
-        fail("the pack has no %s: is this a GTNH client pack?" % marker)
-    return roots[0]
+def read_quest_file(pack, name):
+    """The quest book of a pack since 2.9.3: (quests, [(chapter, its entries)], chapter UUIDs in the book's order)."""
+    try:
+        book = untyped(json.loads(gzip.decompress(pack.read(name)).decode("utf-8-sig")))
+    except (ValueError, OSError, EOFError, zlib.error) as e:
+        fail("cannot read %s in the pack: %s" % (name, e))
+    chapters = book.get("questLines") or []
+    in_order = sorted(chapters, key=lambda c: c.get("order", len(chapters)))
+    return book.get("questDatabase") or [], [(c, c.get("quests") or []) for c in chapters], [line_uuid(c) for c in in_order]
+
+
+def read_quest_folder(pack, names, base):
+    """The same for a pack before 2.9.3."""
+
+    def load(name):
+        try:
+            return untyped(json.loads(pack.read(name).decode("utf-8-sig")))
+        except (ValueError, KeyError) as e:
+            fail("cannot read %s in the pack: %s" % (name, e))
+
+    quests = [load(n) for n in names if n.startswith(base + "Quests/") and n.endswith(".json")]
+    chapters = []
+    for name in names:
+        if name.startswith(base + "QuestLines/") and name.endswith("/QuestLine.json"):
+            folder = name[: -len("QuestLine.json")]
+            chapters.append((load(name), [load(n) for n in names if n.startswith(folder) and n.endswith(".json") and n != name]))
+    order = []
+    if base + "QuestLinesOrder.txt" in names:
+        for row in pack.read(base + "QuestLinesOrder.txt").decode("utf-8-sig").split("\n"):
+            u = uuid_from_base64(row.partition(":")[0])
+            if u is not None:
+                order.append(u)
+    return quests, chapters, order
+
+
+def read_quest_book(pack, names):
+    """Where the game directory sits inside the pack ("instance/.minecraft/" in a launcher export), and its quest book."""
+    for marker in (QUEST_FILE, QUEST_DIR + "QuestSettings.json"):
+        roots = sorted(n[: -len(marker)] for n in names if n.endswith(marker))
+        if roots:
+            root = roots[0]
+            return root, read_quest_file(pack, root + marker) if marker == QUEST_FILE else read_quest_folder(pack, names, root + QUEST_DIR)
+    fail("the pack has neither %s nor %s: is this a GTNH client pack?" % (QUEST_FILE, QUEST_DIR))
 
 
 def cmd_quests(args):
@@ -299,15 +346,7 @@ def cmd_quests(args):
         fail("cannot read %s: %s" % (args.client, e))
     with pack:
         names = pack.namelist()
-        root = find_root(names)
-        base = root + QUEST_DIR
-
-        def load(name):
-            try:
-                return untyped(json.loads(pack.read(name).decode("utf-8-sig")))
-            except (ValueError, KeyError) as e:
-                fail("cannot read %s in the pack: %s" % (name, e))
-
+        root, (quest_docs, chapter_docs, book_order) = read_quest_book(pack, names)
         lang = {}
         lang_name = root + LANG_FILE % args.lang
         if lang_name in names:
@@ -315,40 +354,27 @@ def cmd_quests(args):
         else:
             print("warning: the pack has no %s; names and descriptions stay in English" % lang_name, file=sys.stderr)
 
-        raw_quests = {}  # short id -> (uuid, file contents)
-        for name in names:
-            if name.startswith(base + "Quests/") and name.endswith(".json"):
-                doc = load(name)
-                u = uuid_of(doc.get("questIDHigh", 0), doc.get("questIDLow", 0))
-                if short_id(u) in raw_quests:
-                    fail("two quest files have the id %s (%s)" % (short_id(u), name))
-                raw_quests[short_id(u)] = (u, doc)
-        if not raw_quests:
-            fail("found no quests under %sQuests/" % base)
+    raw_quests = {}  # short id -> (uuid, contents)
+    for doc in quest_docs:
+        u = quest_uuid(doc)
+        if short_id(u) in raw_quests:
+            fail("two quests have the id %s" % short_id(u))
+        raw_quests[short_id(u)] = (u, doc)
+    if not raw_quests:
+        fail("the quest book in the pack has no quests")
 
-        raw_lines = {}  # short id -> (uuid, properties, [(quest id, x, y)])
-        for name in names:
-            if not (name.startswith(base + "QuestLines/") and name.endswith("/QuestLine.json")):
-                continue
-            doc = load(name)
-            u = uuid_of(doc.get("questLineIDHigh", 0), doc.get("questLineIDLow", 0))
-            folder = name[: -len("QuestLine.json")]
-            members = []
-            for entry in names:
-                if entry.startswith(folder) and entry.endswith(".json") and entry != name:
-                    e = load(entry)
-                    members.append((short_id(uuid_of(e.get("questIDHigh", 0), e.get("questIDLow", 0))), e.get("x", 0), e.get("y", 0)))
-            raw_lines[short_id(u)] = (u, (doc.get("properties") or {}).get("betterquesting") or {}, members)
+    raw_lines = {}  # short id -> (uuid, properties, [(quest id, x, y)])
+    for doc, entries in chapter_docs:
+        u = line_uuid(doc)
+        members = [(short_id(quest_uuid(e)), e.get("x", 0), e.get("y", 0)) for e in entries]
+        raw_lines[short_id(u)] = (u, (doc.get("properties") or {}).get("betterquesting") or {}, members)
 
-        order = []
-        order_name = base + "QuestLinesOrder.txt"
-        if order_name in names:
-            for row in pack.read(order_name).decode("utf-8-sig").split("\n"):
-                u = uuid_from_base64(row.partition(":")[0])
-                if u is not None and short_id(u) in raw_lines and short_id(u) not in order:
-                    order.append(short_id(u))
-        # A chapter the order file does not list still belongs in the book: after the others.
-        order += sorted((i for i in raw_lines if i not in order), key=id_order)
+    order = []
+    for u in book_order:
+        if short_id(u) in raw_lines and short_id(u) not in order:
+            order.append(short_id(u))
+    # A chapter the order does not name still belongs in the book: after the others.
+    order += sorted((i for i in raw_lines if i not in order), key=id_order)
 
     def props(doc):
         return (doc.get("properties") or {}).get("betterquesting") or {}

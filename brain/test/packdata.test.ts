@@ -14,8 +14,8 @@ import { MemoryStore } from '../src/store/memory.ts'
 import { ALL_TOOLS, QuestProgressCache, runTool } from '../src/tools/index.ts'
 import type { ToolContext, ToolResult } from '../src/tools/index.ts'
 import { DEFAULT_MANUALS_DIR, FakeGame } from './agent-harness.ts'
-import { NIGHT_WATCH, TRAVEL_LINE, buildFixturePackdata, pythonMissing, runGenerator } from './fixture-pack.ts'
-import { tmpDir } from './helpers.ts'
+import { NIGHT_WATCH, TRAVEL_LINE, buildFixturePackdata, fixtureSingleFileEntries, pythonMissing, runGenerator } from './fixture-pack.ts'
+import { makeZip, tmpDir } from './helpers.ts'
 
 type Json = Record<string, any>
 
@@ -101,6 +101,29 @@ describe('本地资料', { skip: pythonMissing() }, () => {
       assert.deepEqual([daily.repeat, daily.taskLogic], [72000, 'OR'])
       assert.deepEqual(daily.tasks[0], { type: 'retrieval', items: [{ id: 'minecraft:bread', meta: 0, count: 1 }, { id: 'minecraft:cookie', meta: 0, count: 1 }], anyOne: true, consume: true })
       assert.deepEqual(daily.rewards, [{ type: 'xp', amount: 3, levels: true }, { type: 'questcompletion', quest: '60' }])
+    })
+
+    it('2.9.3 起整本任务书是一个压缩文件：生成的和一个任务一个文件的那种一模一样', (t) => {
+      const tmp = tmpDir()
+      t.after(tmp.cleanup)
+      const zip = path.join(tmp.dir, 'client.zip')
+      fs.writeFileSync(zip, makeZip(fixtureSingleFileEntries()))
+      const run = runGenerator(zip, tmp.dir)
+      assert.equal(run.status, 0, run.stderr)
+      const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, name), 'utf8')
+      assert.equal(read(tmp.dir, 'questlines.json'), read(made.packdata, 'questlines.json'))
+      assert.equal(read(tmp.dir, 'quests.jsonl'), read(made.packdata, 'quests.jsonl'))
+    })
+
+    it('两种任务书都没有的包：说清楚找的是哪两样，不写文件', (t) => {
+      const tmp = tmpDir()
+      t.after(tmp.cleanup)
+      const zip = path.join(tmp.dir, 'client.zip')
+      fs.writeFileSync(zip, makeZip([{ name: 'instance/.minecraft/options.txt', data: 'lang:zh_CN\n' }]))
+      const run = runGenerator(zip, path.join(tmp.dir, 'out'))
+      assert.equal(run.status, 1)
+      assert.match(run.stderr, /DefaultQuests\.json\.gz.*DefaultQuests\//)
+      assert.ok(!fs.existsSync(path.join(tmp.dir, 'out')))
     })
 
     it('meta.json 登记来源包名、生成时间和条数；别的子命令登记的内容原样留着', (t) => {

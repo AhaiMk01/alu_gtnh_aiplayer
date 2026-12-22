@@ -60,8 +60,10 @@ public final class NeiExport {
     private final Set<String> handlerKeys = new HashSet<>();
     private Writer recipes;
     private int recipeCount;
-    private int structures;
+    private StructureExport.Result structures = new StructureExport.Result(0, 0);
     private int carving;
+    /** The parts that could not be written, and why; tools/export-packdata reads it from meta.json. */
+    private final JsonObject failed = new JsonObject();
 
     private NeiExport(File dir) {
         this.dir = dir;
@@ -147,12 +149,14 @@ public final class NeiExport {
         try {
             structures = StructureExport.run(dir);
         } catch (Throwable t) {
-            AiPlayerMod.LOG.warn("export: the multiblock structures could not be written", t);
+            AiPlayerMod.LOG.error("export: the multiblock structures could not be written", t);
+            failed.addProperty("structures", why(t));
         }
         try {
             carving = CarvingExport.run(dir);
         } catch (Throwable t) {
-            AiPlayerMod.LOG.warn("export: the carving groups could not be written", t);
+            AiPlayerMod.LOG.error("export: the carving groups could not be written", t);
+            failed.addProperty("carving", why(t));
         }
         try (Writer w = writer("items.jsonl.part")) {
             for (JsonObject o : items.values()) {
@@ -180,6 +184,13 @@ public final class NeiExport {
             1 << 16);
     }
 
+    /** The error and what is under it: the calls by name wrap the one that says what went wrong. */
+    private static String why(Throwable t) {
+        Throwable root = t;
+        while (root.getCause() != null) root = root.getCause();
+        return root == t ? String.valueOf(t) : t + "; " + root;
+    }
+
     private static void replace(File from, File to) throws Exception {
         Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
@@ -205,8 +216,11 @@ public final class NeiExport {
         o.addProperty("items", items.size());
         o.addProperty("recipes", recipeCount);
         o.addProperty("pages", handlers.size());
-        o.addProperty("structures", structures);
+        o.addProperty("structures", structures.written);
+        if (structures.failed > 0) o.addProperty("structuresFailed", structures.failed);
         o.addProperty("carving", carving);
+        if (!failed.entrySet()
+            .isEmpty()) o.add("failed", failed);
         o.addProperty("pack", packVersion());
         o.addProperty("seconds", ms / 1000);
         meta.add("nei", o);

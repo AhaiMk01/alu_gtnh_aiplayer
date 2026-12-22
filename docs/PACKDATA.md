@@ -74,8 +74,9 @@ tools/make-packdata.py quests --client <客户端整合包>.zip --out brain/pack
 
 来源（都在客户端包里，游戏目录下）：
 
-- `config/betterquesting/DefaultQuests/Quests/**.json`：一个文件一个任务。
-- `config/betterquesting/DefaultQuests/QuestLines/<章节>/`：`QuestLine.json` 是章节本身，其余文件各是章节里的一个任务和它在画布上的位置；`QuestLinesOrder.txt` 是章节的顺序。
+- 2.9.3 起：`config/betterquesting/DefaultQuests.json.gz`，整本书在一个文件里。`questDatabase` 是全部任务；`questLines` 是章节，`order` 是它的先后，`quests` 是章节里的任务和各自在画布上的位置。
+- 2.9.2 和更早：`config/betterquesting/DefaultQuests/` 文件夹。`Quests/**.json` 一个文件一个任务；`QuestLines/<章节>/` 里 `QuestLine.json` 是章节本身，其余文件各是章节里的一个任务和它的位置；`QuestLinesOrder.txt` 是章节的顺序。
+- 脚本自己认是哪一种，两种出来的结果一样。
 - `config/txloader/forceload/betterquesting/lang/zh_CN.lang`：中文的名称和描述（`--lang` 可以换别的语言）。
 
 ### 任务 id
@@ -897,5 +898,6 @@ tools/export-packdata --only tooltips   # 只重取提示文字，同样照现�
 - `--only icons` 画的是 packdata 里那份 `items.jsonl`，只写 `icons/` 和 `meta.json` 的 `icons` 一节。
 - 提示文字和图标一样，是第一次启动时在别的都写完之后取的（多四十秒左右，在画图标之前），取坏了不影响别的，没取成会在最后单独再启动一次。
   `--only tooltips` 取的是 packdata 里那份 `items.jsonl`，只写 `tooltips.jsonl` 和 `meta.json` 的 `tooltips` 一节；`--only icons,tooltips` 一次启动两样都做。
-- `meta.json` 的 `nei` 一节记着这次导出的条数：`{format, generatedAt, lang, pack, items, recipes, pages, seconds, english, blocks}`；
+- 多方块结构和凿子的组哪一样没导成，别的照常放进 packdata，那一样留着原来的文件，最后以报错结束并写出原因（`meta.json` 里是 `nei.failed`）。结构一台都没搭成就算没导成：这多半是整合包更新以后，导出代码按名字调用的某个接口挪了地方。只有几台没搭成的照常导出，最后写明几台（`nei.structuresFailed`）。
+- `meta.json` 的 `nei` 一节记着这次导出的条数：`{format, generatedAt, lang, pack, items, recipes, pages, structures, carving, seconds, english, blocks}`；
   `icons` 一节是图标的：`{format, generatedAt, cell, icons, sheets, missing, seconds}`（图标数、图集张数、空着的格数、画了几秒）。

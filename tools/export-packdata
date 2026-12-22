@@ -11,6 +11,9 @@ The game is started twice: once in Chinese for everything, once in English for t
 mods fix their names when the game starts. The first start also reads every item's tooltip (tooltips.jsonl)
 and draws every item's icon (icons/).
 
+When the multiblock structures or the carving groups cannot be written, the rest is still put in place, the old
+file of that part stays, and this ends with an error that says why.
+
 --only does just the named parts again, for the items.jsonl that is already in DIR, and touches nothing else
 there (two or three minutes, most of it the game starting). With --probe the tooltips are also read with Ctrl
 and with Alt held and every part of them is written to client/export/tooltips-probe.jsonl, to look at; that
@@ -269,15 +272,17 @@ def main():
 
     os.makedirs(out, exist_ok=True)
     names = ["items.jsonl", "blocks.jsonl", "recipes.jsonl", "handlers.json"]
-    for extra in ("structures.jsonl", "carving.jsonl"):
-        if os.path.exists(os.path.join(WORK, extra)):
-            names.append(extra)
+    nei = json.load(open(os.path.join(WORK, "meta.json"), encoding="utf8"))["nei"]
+    failed = nei.get("failed", {})
+    for part in ("structures", "carving"):
+        # A file of a part that failed is from an earlier export.
+        if part not in failed and os.path.exists(os.path.join(WORK, part + ".jsonl")):
+            names.append(part + ".jsonl")
     for name in names:
         shutil.copy2(os.path.join(WORK, name), os.path.join(out, name + ".part"))
         os.replace(os.path.join(out, name + ".part"), os.path.join(out, name))
     meta_path = os.path.join(out, "meta.json")
     meta = json.load(open(meta_path, encoding="utf8")) if os.path.exists(meta_path) else {}
-    nei = json.load(open(os.path.join(WORK, "meta.json"), encoding="utf8"))["nei"]
     nei["english"] = sum(1 for _ in english)
     nei["blocks"] = len(read_lines(os.path.join(WORK, "blocks.jsonl")))
     meta["nei"] = nei
@@ -298,6 +303,13 @@ def main():
     print("done in %d s: %s" % (time.time() - t0, json.dumps(nei, ensure_ascii=False)))
     for part in ("tooltips", "icons"):
         say(part, PUBLISH[part](out))
+    if nei.get("structuresFailed"):
+        print("structures: %d machines written, %d could not be built; see client/client.log"
+              % (nei["structures"], nei["structuresFailed"]))
+    if failed:
+        raise SystemExit("\n".join("%s.jsonl was NOT exported, %s keeps the one it had: %s" % (part, out, why)
+                                   for part, why in failed.items()))
+
 
 if __name__ == "__main__":
     main()

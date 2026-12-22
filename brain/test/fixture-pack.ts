@@ -8,6 +8,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { makeZip } from './helpers.ts'
 
 const GENERATOR = path.resolve(import.meta.dirname, '../../tools/make-packdata.py')
@@ -392,6 +393,26 @@ export function fixturePackEntries(): { name: string; data: string }[] {
   }
   entries.push({ name: `${ROOT}config/txloader/forceload/betterquesting/lang/zh_CN.lang`, data: lang.join('\n') })
   return entries
+}
+
+/** 同一个包在 2.9.3 以后的样子：整本任务书是一个 DefaultQuests.json.gz，章节的先后写在各章的 order 里。 */
+export function fixtureSingleFileEntries(): { name: string; data: string | Buffer }[] {
+  const folders = fixturePackEntries()
+  // 直接拼原文：UUID 的两半超出了 JavaScript 数字的精度，解析一遍就变了
+  const text = (name: string) => folders.find((e) => e.name === name)!.data
+  const textsIn = (folder: string) => folders.filter((e) => e.name.startsWith(folder) && !e.name.endsWith('/QuestLine.json')).map((e) => e.data)
+  const listOf = (texts: string[]) => `{${texts.map((t, i) => `"${i}:10":${t}`).join(',')}}`
+  const inOrder = [LINE_LIST[0]!, LINE_LIST[2]!, LINE_LIST[1]!]
+  // 章节在文件里的位置和 order 故意不一样
+  const chapters = LINE_LIST.map((line) => {
+    const folder = `${QUESTS}QuestLines/${line.folder}/`
+    return `${text(`${folder}QuestLine.json`).slice(0, -1)},"order:3":${inOrder.indexOf(line)},"quests:9":${listOf(textsIn(folder))}}`
+  })
+  const book = `{"questSettings:10":${text(`${QUESTS}QuestSettings.json`)},"questDatabase:9":${listOf(textsIn(`${QUESTS}Quests/`))},"questLines:9":${listOf(chapters)},"format:8":"3.1.0"}`
+  return [
+    ...folders.filter((e) => !e.name.startsWith(QUESTS)),
+    { name: `${ROOT}config/betterquesting/DefaultQuests.json.gz`, data: gzipSync(book) },
+  ]
 }
 
 /** 这台机器上有没有 python3（生成器是 Python 写的；没有就跳过要用它的测试）。 */
