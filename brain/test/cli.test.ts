@@ -632,7 +632,11 @@ describe('命令行', () => {
     const sources = path.join(s.home, '.claude', 'skills', SKILL_NAME, 'SOURCES.md')
     assert.equal(fs.readFileSync(sources, 'utf8'), fs.readFileSync(SOURCES_FILE, 'utf8'))
     assert.match(printed.out, /read `SOURCES\.md` beside this file first/)
-    assert.match(fs.readFileSync(sources, 'utf8'), /^# GTNH sources outside this server\n/)
+    assert.match(fs.readFileSync(sources, 'utf8'), /^# Where to find an answer about GTNH\n/)
+    // 它叫人用的命令都得真有
+    const named = new Set([...fs.readFileSync(sources, 'utf8').matchAll(/`gtnh ([a-z_]+)/g)].map((m) => m[1]!))
+    assert.ok(named.size >= 5)
+    assert.deepEqual([...named].filter((c) => c !== 'status' && !LOOKUPS.some((l) => l.name === c)), [])
     assert.match((await s.run('skill', '--agent', 'claude')).out, /already up to date \(no-op\)/)
     // 少了哪一个再装一次都补上
     fs.rmSync(sources)

@@ -96,7 +96,7 @@ export function renderSkill(bin: string, manual: string): string {
     '',
     '## Beyond this server',
     '',
-    'The commands say what this pack contains. For how a mechanic works, what a version changed, or how players build and order things, read `SOURCES.md` beside this file first: the official wiki, the Chinese wiki, the mod repositories, changelogs and bug reports, the power and tier spreadsheets, and the community sites (Reddit, MC百科, 贴吧, B站), with the address forms that work and how to read each with `patchright-cli`. Numbers found there are checked against these commands before they reach the user.',
+    'The commands say what this pack contains. For how a mechanic works, what a version changed, how players build and order things, or a number the commands do not have, read `SOURCES.md` beside this file first. It goes from the question to the source, and says how to read each one. Numbers found there are checked against these commands before they reach the user.',
     '',
     '## Reading and writing arguments',
     '',
