@@ -29,6 +29,8 @@
 
 一行（请求或响应）最长 4 MiB。响应超过时 mod 不发它，改回 `too_large`，请求方缩小范围（区域、`limit`、分页）再问；客户端收到超长的行会断开连接。
 
+同时最多 32 个连接。满了以后新来的连接排队等，等到有人断开才得到 `hello` 的响应。2026-12-22 之前的 mod 最多 8 个，满了就直接断开。
+
 请求在服务器主线程的下一刻执行，响应通常在 50ms 内返回。耗时的事一律是“任务”（见下），请求只负责启动。
 
 ## 握手
@@ -62,7 +64,7 @@
 | 方法 | 参数 | 结果 |
 |---|---|---|
 | `server.info` | – | `{tick, tps, tickMs, worldTime, dayTime, isDay, raining, difficulty, players:[{name,uuid,dim,pos,isBot}], bots:[name]}` |
-| `world.player` | `{name, inventory?=false}` | 一个在线玩家（真人或 bot）站在哪、朝哪看、指着什么：`{name, isBot}` 加上下面的 PlayerView。不在线返回 `not_found`。`inventory:true` 时另带身上的东西：`heldSlot, held, inventory, freeSlots, armor, worn?`，写法同 `bot.status`。真人的只有服务器配置 `readPlayerInventories` 是 `true` 时才给，否则整次返回 `denied`；bot 的总是给 |
+| `world.player` | `{name, inventory?=false}` | 一个在线玩家（真人或 bot）站在哪、朝哪看、指着什么：`{name, isBot}` 加上下面的 PlayerView。不在线返回 `not_found`。`inventory:true` 时另带身上的东西：`heldSlot, held, inventory, freeSlots, armor, worn?`，写法同 `bot.status`。比 `bot.status` 多两样：别的 mod 给玩家加的装备格 `gear?:[{from, items:[Item]}]`（`from` 是 `Galacticraft`、`Baubles`、`Tinkers' Construct`、`Backpack`；空的不列，没读成的是 `{from, unread:true}`），和随身容器里装的东西：每件 Item 可带 `contents:[Item]`（探险背包、GregTech 工具箱、Backpack 的背包，以及别的把格子存在物品数据里的容器；里面的容器还可以有 `contents`，最多三层）。空的 `contents` 是确实空着，没有这一项是它不装东西或者看不出来。真人的只有服务器配置 `readPlayerInventories` 是 `true` 时才给，否则整次返回 `denied`；bot 的总是给 |
 | `world.block` | `{dim?,x,y,z, detail?=false, path?}` | `{id,meta,name,air,solid,liquid,replaceable,hardness,tileEntity,inventory,covers?,tanks?,orientation?}`；区块没加载时只有 `{loaded:false}`。`covers`、`tanks` 见下面“覆盖板和流体罐”。**`detail:true` 把这个方块自己知道的全部给出来**，见下面“一个方块的全部数据” |
 | `world.blocks` | `{dim?,x1,y1,z1,x2,y2,z2}`，每边最多 64 格 | 一个范围里的全部方块，画图用，见下 |
 | `world.scan` | `{dim?,x1,z1,x2,z2}`，最多 64×64 列 | 见下 |

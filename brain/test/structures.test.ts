@@ -233,9 +233,9 @@ describe('多方块结构：库函数（程序里 await tool(…) 调）', () =>
     s.put(10, 64, 10, S.copper)
     s.put(11, 65, 10, S.steel)
     const res = await s.lib('read_blocks', { x1: 11, y1: 65, z1: 11, x2: 10, y2: 64, z2: 10 })
-    assert.equal(res.content, '2×2×2 blocks (x×y×z) from (10,64,10): 1× [gregtech:gt.blockcasings/10], 1× [gregtech:gt.blockcasings2]. Every block is in the result data, for a program.')
+    assert.equal(res.content, '2×2×2 blocks (x×y×z) from (10,64,10): 1× [gregtech:gt.blockcasings/10] (y 64), 1× [gregtech:gt.blockcasings2] (y 65). Every block is in the result data, for a program.')
     // 下标 (dy*sz + dz)*sx + dx：(10,64,10) 是第 0 格，(11,65,10) 是第 5 格
     assert.deepEqual(res.data, { x: 10, y: 64, z: 10, sx: 2, sy: 2, sz: 2, palette: [{ id: 'minecraft:air', meta: 0 }, { id: S.copper.id, meta: 10 }, { id: S.steel.id, meta: 0 }], cells: [1, 0, 0, 0, 0, 2, 0, 0], unloaded: 0 })
-    assert.deepEqual(await s.lib('read_blocks', { x1: 0, y1: 0, z1: 0, x2: 64, y2: 1, z2: 1 }), { content: 'The box is 65×2×2 (x × y × z); each side can be at most 64. Read it in several pieces.', isError: true })
+    assert.deepEqual(await s.lib('read_blocks', { x1: 0, y1: 0, z1: 0, x2: 64, y2: 1, z2: 1 }), { content: 'The box is 65×2×2 (x × y × z); the x and z sides can be at most 64 and the whole at most 262144 blocks. Read it in several pieces.', isError: true })
   })
 })

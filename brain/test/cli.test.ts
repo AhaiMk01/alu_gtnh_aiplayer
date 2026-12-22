@@ -61,6 +61,14 @@ describe('命令行参数 ↔ 工具的参数', () => {
     assert.deepEqual(parse(['--max-chars', '500', '--bot', 'Alu', '--data']).common, { help: false, data: true, maxChars: 500, bot: 'Alu' })
   })
 
+  it('找东西的参数写成别的命令用的那个名字也认；两个都写就是写了两次；没有这种参数的命令照样拒绝', () => {
+    const named: ObjectSchema = { type: 'object', properties: { name: { type: 'string' } } }
+    assert.deepEqual(parse(['--name', '钢板']).input, { query: '钢板' })
+    assert.deepEqual(parseArgs(named, ['--query=锻造锤'], { positional: ['name'], words: true, bot: true }).input, { name: '锻造锤' })
+    assert.match(why(['--query', 'a', '--contains', 'b']), /given twice/)
+    assert.throws(() => parseArgs({ type: 'object', properties: { ids: { type: 'string' } } }, ['--query', 'x'], { bot: true }), /unknown flag --query/)
+  })
+
   it('物品写成结果里印的 id/meta：位置参数和 --id 都一次认两样', () => {
     assert.deepEqual(parse(['gregtech:gt.metaitem.01/17305'], ['id', 'meta']).input, { id: 'gregtech:gt.metaitem.01', meta: 17305 })
     assert.deepEqual(parse(['minecraft:chest', '2'], ['id', 'meta']).input, { id: 'minecraft:chest', meta: 2 })
@@ -304,6 +312,50 @@ describe('只读的 bridge', () => {
     await assert.rejects(new ReadOnlyBridge(client, { connectWaitMs: 5000 }).request('server.info'), (e) => e instanceof BridgeError && e.code === 'disconnected')
     client.stop()
     assert.ok(Date.now() - started < 3000, `等了 ${Date.now() - started} 毫秒`)
+  })
+})
+
+/** 连接满了的老身体：头 turned 个连接接了就断，之后的接到真的那个上。 */
+async function crowded(t: { after(fn: () => void): void }, port: number, turned: number): Promise<{ port: number; seen: () => number }> {
+  let seen = 0
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {})
+    if (++seen <= turned) return void socket.resetAndDestroy()
+    const through = net.connect(port, '127.0.0.1')
+    through.on('error', () => socket.destroy())
+    socket.pipe(through).pipe(socket)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => void server.close())
+  return { port: (server.address() as net.AddressInfo).port, seen: () => seen }
+}
+
+describe('服务器连接满了', () => {
+  const connect = (t: { after(fn: () => void): void }, port: number, token: string): BridgeClient => {
+    const client = new BridgeClient({ address: () => ({ host: '127.0.0.1', port }), token: () => token, clientName: 'cli/test', reconnectMinMs: 20, reconnectMaxMs: 50 })
+    t.after(() => client.stop())
+    return client
+  }
+
+  it('接了就断开时重试，轮到了照样查到', async (t) => {
+    const game = new MockBridge({ bots: ['Alu'] })
+    const door = await crowded(t, await game.start(), 3)
+    t.after(() => game.stop())
+    const info = (await new ReadOnlyBridge(connect(t, door.port, game.token)).request('server.info')) as { tps?: number }
+    assert.equal(typeof info.tps, 'number')
+    assert.equal(door.seen(), 4)
+  })
+
+  it('一直轮不到时说的是连接满了，不说游戏没开；口令不对不算，一次就说清', async (t) => {
+    const game = new MockBridge({ bots: ['Alu'] })
+    const port = await game.start()
+    t.after(() => game.stop())
+    const door = await crowded(t, port, Number.POSITIVE_INFINITY)
+    await assert.rejects(new ReadOnlyBridge(connect(t, door.port, game.token), { connectWaitMs: 400 }).request('server.info'), (e) => e instanceof BridgeError && /is up but kept closing/.test(e.message) && !/may be stopped/.test(e.message))
+    assert.ok(door.seen() > 1)
+    const started = Date.now()
+    await assert.rejects(new ReadOnlyBridge(connect(t, port, 'wrong')).request('server.info'), (e) => e instanceof BridgeError && /unauthorized/.test(e.message))
+    assert.ok(Date.now() - started < 3000)
   })
 })
 

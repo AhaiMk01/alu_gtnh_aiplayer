@@ -28,6 +28,8 @@ export interface Item {
   /** 服务器语言下的显示名，只给人和模型看，不用于匹配。 */
   name?: string
   seed?: Seed
+  /** 它里面装着的东西（背包、工具箱）。只有 world.player 带；空的数组是确实空着，没有这一项是它不装东西或者看不出来。 */
+  contents?: Item[]
 }
 
 /** CropsNH 的一种种子：种出来是什么，三项属性。没分析过的（scanned 是 false）游戏里叫“未知种子”。 */
@@ -477,7 +479,10 @@ export interface PlayerView {
 }
 
 /** 一个玩家身上有什么（world.player 带 inventory: true 时一起给）。真人的要服务器配置里 readPlayerInventories 是 true。 */
-export type Carrying = Pick<BotStatus, 'heldSlot' | 'held' | 'inventory' | 'armor' | 'worn' | 'freeSlots'>
+export type Carrying = Pick<BotStatus, 'heldSlot' | 'held' | 'inventory' | 'armor' | 'worn' | 'freeSlots'> & {
+  /** 别的 mod 给玩家加的装备格里的东西（星系的氧气装备、饰品），from 是哪个 mod。只有 world.player 带。unread：有这些格子但没读成。 */
+  gear?: { from: string; items?: Item[]; unread?: boolean }[]
+}
 
 export interface SeenBlock {
   x: number

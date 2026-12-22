@@ -390,7 +390,7 @@ export const findBlocks: Tool = {
 export const getPlayerInventory: Tool = {
   name: 'get_player_inventory',
   brief: '{player}: what a player carries -> inventory[], armor[], held',
-  description: 'What an online player carries and wears, if the server allows it to be read.',
+  description: 'What an online player carries and wears, also in the slots of other mods (oxygen gear, baubles) and inside the backpacks and toolboxes among it, if the server allows it to be read.',
   inputSchema: obj({ player: str('Player name.') }, ['player']),
   async run(ctx, input: { player: string }): Promise<ToolResult> {
     const got = await ctx.bridge.playerCarries(input.player)

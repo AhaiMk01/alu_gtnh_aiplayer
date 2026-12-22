@@ -287,4 +287,61 @@ describe('get_player_inventory', () => {
     assert.equal(old.isError, true)
     assert.match(old.content, /too old/)
   })
+
+  it('别的 mod 的装备格一件一件列；随身容器里的东西也列，容器里的容器接着列', async (t) => {
+    const s = setup(t)
+    const tank = (left: number) => ({ id: 'GalacticraftCore:item.oxygenTankHeavyFull', meta: 0, count: 1, name: 'Heavy Oxygen Tank', durability: left })
+    const coal = { id: 'minecraft:coal', meta: 0, name: 'Coal', count: 5 }
+    s.game.handlers['world.player'] = () => ({
+      ...carries,
+      inventory: [{ slot: 3, id: 'a:toolbox', meta: 0, count: 1, name: 'Toolbox', contents: [coal, { id: 'a:bag', meta: 0, count: 1, name: 'Bag', contents: [{ ...coal, count: 7 }] }] }],
+      worn: [{ slot: 'back', id: 'a:pack', meta: 0, count: 1, name: 'Pack', contents: [] }],
+      gear: [{ from: 'Galacticraft', items: [tank(0.27), tank(1)] }, { from: 'Baubles', unread: true }],
+    })
+    const lines = (await s.run('get_player_inventory', { player: 'Steve' })).content.split('\n')
+    const line = (start: string): string => lines.find((l) => l.startsWith(start)) ?? assert.fail(`no line ${start} in\n${lines.join('\n')}`)
+    assert.match(line('Galacticraft slots:'), /\(27% durability\), 1× .*\(100% durability\)$/)
+    assert.equal(line('Baubles slots:'), 'Baubles slots: could not be read')
+    assert.equal(line('Inside "Toolbox":'), 'Inside "Toolbox": 5× minecraft:coal "煤炭", 1× a:bag "Bag"')
+    assert.equal(line('Inside "Bag"'), 'Inside "Bag" in "Toolbox": 7× minecraft:coal "煤炭"')
+    assert.equal(line('Inside "Pack":'), 'Inside "Pack": empty')
+  })
+})
+
+describe('把流体的内部名当物品问', () => {
+  it('find_uses 和 find_recipes 认成那种流体，并说一声；带冒号的 id 照旧当物品', async (t) => {
+    const s = setup(t)
+    for (const name of ['find_uses', 'find_recipes']) {
+      const [asItem, asFluid] = [await s.run(name, { id: 'benzene' }), await s.run(name, { fluid: 'benzene' })]
+      assert.equal(asItem.isError ?? false, false, asItem.content)
+      assert.match(asItem.content, /No item has this id; it is the name of a fluid/)
+      assert.equal(asItem.content.replace(' (No item has this id; it is the name of a fluid.)', ''), asFluid.content)
+    }
+    assert.match((await s.run('find_uses', { id: 'mod:benzene' })).content, /No item mod:benzene is known/)
+  })
+})
+
+describe('read_blocks 读比 64 格高的盒子', () => {
+  it('身体一次最多给 64 格高：分几次问，拼成一个；每一段自己的调色板对得上', async (t) => {
+    const s = setup(t)
+    const asked: number[][] = []
+    s.game.handlers['world.blocks'] = (p) => {
+      const [y1, y2] = [Number(p.y1), Number(p.y2)]
+      assert.ok(y2 - y1 < 64)
+      asked.push([y1, y2])
+      // y=100 是石头，y=200 是玻璃，别处是空气；下标都是 1
+      const solid = [[100, 'minecraft:stone'], [200, 'minecraft:glass']].find(([y]) => Number(y) >= y1 && Number(y) <= y2)
+      if (!solid) return { palette: [{ id: 'minecraft:air', meta: 0 }], runs: [0, y2 - y1 + 1], unloaded: 0 }
+      const at = Number(solid[0]) - y1
+      return { palette: [{ id: 'minecraft:air', meta: 0 }, { id: solid[1], meta: 0 }], runs: [0, at, 1, 1, 0, y2 - y1 - at], unloaded: 0 }
+    }
+    const res = await s.run('read_blocks', { x1: 5, y1: 70, z1: 5, x2: 5, y2: 255, z2: 5 })
+    assert.equal(res.isError ?? false, false, res.content)
+    assert.deepEqual(asked, [[70, 133], [134, 197], [198, 255]])
+    assert.match(res.content, /minecraft:stone\] \(y 100\), 1× .*minecraft:glass\] \(y 200\)/)
+    const data = res.data as { sy: number; palette: { id: string }[]; cells: number[] }
+    assert.equal(data.sy, 186)
+    assert.deepEqual([data.palette[data.cells[30]!]!.id, data.palette[data.cells[130]!]!.id, data.cells.filter((c) => c !== 0).length], ['minecraft:stone', 'minecraft:glass', 2])
+    assert.equal((await s.run('read_blocks', { x1: 0, y1: 0, z1: 0, x2: 63, y2: 64, z2: 63 })).isError, true)
+  })
 })

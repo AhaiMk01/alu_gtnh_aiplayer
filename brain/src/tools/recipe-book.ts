@@ -971,7 +971,11 @@ function resolveAsked(packdata: PackData, recipes: RecipeBook, input: RecipeQuer
     return fail(`${picture} is NEI's picture of a fluid, not an item you can hold, and ${pictured.length} fluids have that name: ${fluidChoices(recipes, fluids, pictured)}. Ask with "fluid": the internal name in the brackets.`)
   }
   const item = resolveItem(recipes, { id, ...(input.meta !== undefined ? { meta: input.meta } : {}) }, nm, packdata.carving)
-  if ('content' in item) return item
+  if ('content' in item) {
+    // 物品的 id 都带冒号；没有的多半是流体的内部名（inspect_block 印的就是它）
+    const fluid = id.includes(':') ? undefined : fluids?.get(id)
+    return fluid ? asFluid(fluid, ' (No item has this id; it is the name of a fluid.)') : item
+  }
   return { kind: 'item', ...item, label: nm.label(item.id, item.meta), note: '' }
 }
 

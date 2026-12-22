@@ -74,7 +74,7 @@ export const CHANGING_METHODS: readonly string[] = [
 export type Connection = Pick<BridgeClient, 'start' | 'request' | 'isConnected' | 'onReady' | 'onStatus' | 'status'>
 
 export interface ReadOnlyOptions {
-  /** 头一次连接最多等多久。连不上（对面没人听）不用等满：那一次试完就知道了。 */
+  /** 最多等多久连上。连不上（对面没人听）不用等满：试一次就知道了；对面开着但连接满了才一直等到这么久。 */
   connectWaitMs?: number
   /** tools/local.env 的绝对路径：没配置游戏服务器时，报错直接说写进哪个文件。 */
   envFile?: string
@@ -85,12 +85,12 @@ export class ReadOnlyBridge implements Requester {
   private readonly connectWaitMs: number
   private readonly envFile: string
   private started = false
-  /** 头一次连接试完了没有（连上或没连上）。一条命令只试这一次：它查完就退出，没有等着重连的道理。 */
+  /** 连接试完了没有（连上或没连上）。对面没人听就只试一次；对面接了又断开的，客户端会接着重试，这里等着它。 */
   private settled: Promise<void> | undefined
 
   constructor(connection: Connection, options: ReadOnlyOptions = {}) {
     this.connection = connection
-    this.connectWaitMs = options.connectWaitMs ?? 5000
+    this.connectWaitMs = options.connectWaitMs ?? 15_000
     this.envFile = options.envFile ?? 'tools/local.env'
   }
 
@@ -125,6 +125,9 @@ export class ReadOnlyBridge implements Requester {
     if (state.state === 'unconfigured') {
       throw new BridgeError('disconnected', `where the game server is has not been set on this machine, so nothing in the live game can be read: put the line AIPLAYER_LIVE_SERVER=<the game server folder> (and AIPLAYER_LIVE_BRIDGE_PORT=<port> if it is not 25590) in ${this.envFile}, or set AIPLAYER_BRIDGE_TOKEN_FILE. Lookups in the local pack data still work`)
     }
+    if (state.turnedAway) {
+      throw new BridgeError('disconnected', `the game server at ${state.address} is up but kept closing the connection for ${Math.round(this.connectWaitMs / 1000)} s: all of its connections are probably taken. Run fewer commands at the same time and try again. Lookups in the local pack data still work`)
+    }
     throw new BridgeError('disconnected', `not connected to the game server at ${state.address}${state.lastError ? ` (${state.lastError})` : ''}; the game may be stopped. Lookups in the local pack data still work`)
   }
 
@@ -139,8 +142,8 @@ export class ReadOnlyBridge implements Requester {
       const timer = setTimeout(done, this.connectWaitMs)
       timer.unref()
       offs.push(this.connection.onReady(done))
-      // waiting：这一次没连上，客户端排了下一次重试；unconfigured：没有口令，根本不去连
-      offs.push(this.connection.onStatus((status) => (status.state === 'waiting' || status.state === 'unconfigured') && done()))
+      // waiting：这一次没连上，客户端排了下一次重试（被直接断开的值得等那一次）；unconfigured：没有口令，根本不去连
+      offs.push(this.connection.onStatus((status) => ((status.state === 'waiting' && !status.turnedAway) || status.state === 'unconfigured') && done()))
       this.connection.start()
       if (this.connection.isConnected() || this.connection.status().state === 'unconfigured') done()
     })

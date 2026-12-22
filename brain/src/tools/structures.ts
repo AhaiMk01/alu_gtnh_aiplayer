@@ -234,6 +234,34 @@ interface WorldBox {
 }
 
 /** 读世界里一个盒子的方块（world.blocks），展开成每格一个调色板下标。 */
+/** 身体一次最多给的边长。 */
+const BOX_SIDE = 64
+
+/** 高过一次能给的盒子（从地面看到世界顶）：一层一层问，拼成一个。 */
+async function readTallBox(ctx: ToolContext, a: At, b: At, dim: number | undefined): Promise<WorldBox> {
+  const low = Math.max(0, Math.min(a.y, b.y))
+  const high = Math.min(255, Math.max(a.y, b.y))
+  const parts: WorldBox[] = []
+  for (let y = low; y <= high; y += BOX_SIDE) parts.push(await readBox(ctx, { ...a, y }, { ...b, y: Math.min(high, y + BOX_SIDE - 1) }, dim))
+  const first = parts[0]!
+  if (parts.length === 1) return first
+  const box: WorldBox = { min: first.min, size: { ...first.size, y: high - low + 1 }, palette: [{ id: 'minecraft:air', meta: 0 }], cells: new Uint16Array(first.size.x * first.size.z * (high - low + 1)), unloaded: 0 }
+  const index = new Map<string, number>()
+  let at = 0
+  for (const part of parts) {
+    // 每一段有自己的调色板，0 都是空气
+    const to = part.palette.map((p, n) => {
+      if (n === 0) return 0
+      const key = itemKey(p)
+      if (!index.has(key)) index.set(key, box.palette.push(p) - 1)
+      return index.get(key)!
+    })
+    for (const cell of part.cells) box.cells[at++] = to[cell] ?? 0
+    box.unloaded += part.unloaded
+  }
+  return box
+}
+
 async function readBox(ctx: ToolContext, a: At, b: At, dim: number | undefined): Promise<WorldBox> {
   const min = { x: Math.min(a.x, b.x), y: Math.max(0, Math.min(a.y, b.y)), z: Math.min(a.z, b.z) }
   const max = { x: Math.max(a.x, b.x), y: Math.min(255, Math.max(a.y, b.y)), z: Math.max(a.z, b.z) }
@@ -441,21 +469,33 @@ export const checkStructure: Tool = {
 export const readBlocks: Tool = {
   name: 'read_blocks',
   brief: '{x1, y1, z1, x2, y2, z2}: every block of a box -> palette[], cells[]',
-  description: 'Every block of a box of the world (two opposite corners, each side at most 64). In a program: data is { x, y, z, sx, sy, sz, palette: [{ id, meta, name }], cells } where the box starts at (x, y, z), cells[(dy * sz + dz) * sx + dx] is an index into palette, and palette[0] is air.',
+  description: 'Every block of a box of the world (two opposite corners; x and z sides at most 64, 262144 blocks in all). In a program: data is { x, y, z, sx, sy, sz, palette: [{ id, meta, name }], cells } where the box starts at (x, y, z), cells[(dy * sz + dz) * sx + dx] is an index into palette, and palette[0] is air.',
   inputSchema: obj(
     { x1: int('x of one corner'), y1: int('y of one corner', { min: 0, max: 255 }), z1: int('z of one corner'), x2: int('x of the opposite corner'), y2: int('y of the opposite corner', { min: 0, max: 255 }), z2: int('z of the opposite corner') },
     ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'],
   ),
   async run(ctx: ToolContext, i: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }): Promise<ToolResult | string> {
     const sides = [Math.abs(i.x2 - i.x1) + 1, Math.abs(i.y2 - i.y1) + 1, Math.abs(i.z2 - i.z1) + 1]
-    if (sides.some((n) => n > 64)) return fail(`The box is ${sides.join('×')} (x × y × z); each side can be at most 64. Read it in several pieces.`)
+    if (sides[0]! > BOX_SIDE || sides[2]! > BOX_SIDE || sides[0]! * sides[1]! * sides[2]! > BOX_SIDE ** 3) {
+      return fail(`The box is ${sides.join('×')} (x × y × z); the x and z sides can be at most ${BOX_SIDE} and the whole at most ${BOX_SIDE ** 3} blocks. Read it in several pieces.`)
+    }
     const status = await ctx.bridge.botStatus(ctx.botName)
-    const box = await readBox(ctx, { x: i.x1, y: i.y1, z: i.z1 }, { x: i.x2, y: i.y2, z: i.z2 }, status.online === false ? undefined : status.dim)
+    const box = await readTallBox(ctx, { x: i.x1, y: i.y1, z: i.z1 }, { x: i.x2, y: i.y2, z: i.z2 }, status.online === false ? undefined : status.dim)
     const palette = box.palette.map((p, n) => (n === 0 ? { id: 'minecraft:air', meta: 0 } : { ...p, ...(nameOf(p, { block: true }) ? { name: nameOf(p, { block: true })! } : {}) }))
     const counts = new Map<number, number>()
-    for (const index of box.cells) if (index !== 0) counts.set(index, (counts.get(index) ?? 0) + 1)
+    const heights = new Map<number, [number, number]>()
+    box.cells.forEach((index, n) => {
+      if (index === 0) return
+      const y = box.min.y + Math.floor(n / (box.size.x * box.size.z))
+      counts.set(index, (counts.get(index) ?? 0) + 1)
+      heights.set(index, [heights.get(index)?.[0] ?? y, y])
+    })
+    const at = (index: number): string => {
+      const [low, high] = heights.get(index)!
+      return ` (y ${low}${high > low ? `–${high}` : ''})`
+    }
     const kinds = [...counts].sort((a, b) => b[1] - a[1])
-    const listed = kinds.slice(0, 12).map(([index, n]) => `${n}× ${palette[index]?.name ?? ''} [${itemKey(palette[index] ?? { id: '?', meta: 0 })}]`.replace('×  [', '× ['))
+    const listed = kinds.slice(0, 12).map(([index, n]) => `${n}× ${palette[index]?.name ?? ''} [${itemKey(palette[index] ?? { id: '?', meta: 0 })}]`.replace('×  [', '× [') + at(index))
     return {
       content: `${box.size.x}×${box.size.y}×${box.size.z} blocks (x×y×z) from ${formatPos(box.min)}: ${kinds.length === 0 ? 'all air' : listed.join(', ')}${kinds.length > 12 ? `, and ${kinds.length - 12} more kinds` : ''}.${box.unloaded > 0 ? ` ${box.unloaded} block(s) are in chunks that are not loaded.` : ''} Every block is in the result data, for a program.`,
       data: { x: box.min.x, y: box.min.y, z: box.min.z, sx: box.size.x, sy: box.size.y, sz: box.size.z, palette, cells: Array.from(box.cells), unloaded: box.unloaded },

@@ -52,7 +52,7 @@ public final class BridgeServer {
     private static final int MAX_LINE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_HELLO_BYTES = 4096;
     private static final int HELLO_TIMEOUT_MS = 5000;
-    private static final int MAX_CONNECTIONS = 8;
+    private static final int MAX_CONNECTIONS = 32;
     private static final int MAX_PENDING_PER_CONNECTION = 64;
     private static final int EVENT_BUFFER = 1000;
     private static final int MAX_REQUESTS_PER_TICK = 200;
@@ -124,11 +124,13 @@ public final class BridgeServer {
             if (ss == null || ss.isClosed()) return;
             Socket s = null;
             try {
-                s = ss.accept();
-                if (conns.size() >= MAX_CONNECTIONS) {
-                    s.close();
-                    continue;
+                // At the limit the next client waits in the listen queue until another leaves. Turned away, it could
+                // not tell a busy server from a stopped one.
+                while (conns.size() >= MAX_CONNECTIONS) {
+                    if (serverSocket == null) return;
+                    Thread.sleep(20);
                 }
+                s = ss.accept();
                 s.setTcpNoDelay(true);
                 s.setKeepAlive(true);
                 s.setSoTimeout(HELLO_TIMEOUT_MS);

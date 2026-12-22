@@ -26,6 +26,8 @@ patchright-cli -s=gtnh close                         # when the research is done
 
 Quote every URL. The `eval … | node` line is the page as a reader sees it; `text body` also prints scripts and styles, and `text "<selector>"` waits 30 seconds when the selector matches nothing. Page text runs to tens of thousands of characters: cut it with `head -c 6000` or read one part.
 
+If `patchright-cli` stops with `ModuleNotFoundError: patchright_cli`, a broken copy comes first on the PATH. List the copies (`where.exe patchright-cli`, or `which -a patchright-cli`) and call the other one by its full path.
+
 **A human check or a login wall ends that site for this session.** Loading it again makes it worse (Reddit goes from a check to a block). Stop, use the other sources, and tell the user that the site can be opened to them once: `patchright-cli -s=gtnh open "<url>"` shows the window, they pass the check or sign in there, and the `gtnh` session keeps that for later visits.
 
 ## The official wiki

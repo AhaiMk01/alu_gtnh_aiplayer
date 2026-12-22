@@ -29,12 +29,14 @@ changed. Then the arena's chunks are written whole, at y=200..201, already holdi
 What a player puts into the networks and the ender chest is left to tools/live-storage-counts.py (ordinary deposits).
 """
 import argparse
+import hashlib
 import os
 import shutil
 import sys
+import uuid
 
 import nbt
-from nbt import Byte, ByteArray, Int, IntArray, List, Long, Short
+from nbt import Byte, ByteArray, Double, Float, Int, IntArray, List, Long, Short
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -406,6 +408,42 @@ put((140, Y, 60), "minecraft:chest", 0, {"id": "Chest", "Items": chest_items(
 put((140, Y, 57), "StorageDrawers:fullDrawers1", 0, {
     "id": "StorageDrawers:tileDrawersStandard", "Dir": Byte(NORTH), "Cap": Int(32),
     "Slots": List([{"Count": Int(70), "ItemStack": seed("barley", 1, 1)}], 10)})
+
+# 13. A bot that has its things in every place other mods give a player (tools/live-kinds.py), in the form each mod
+#     saves them: Galacticraft's gear slots, Baubles (where this pack's Tinkers' accessories go too), Tinkers' knapsack, a pack on the back, a GregTech toolbox with a
+#     bag in it, and a bag of the Backpack mod, whose contents are a file of their own.
+CARRIER, BAG = "GearQA", "11111111-2222-4333-8444-555555555555"
+
+
+def slots(*stacks, key="Slot"):
+    return List([{**s, key: Byte(n)} for n, s in enumerate(stacks)], 10)
+
+
+bag = stack("Backpack:backpack", 100, tag={"backpack-UID": BAG, "name": "item.backpack.name"})
+saved = os.path.join(WORLD, "playerdata")
+os.makedirs(saved)
+os.makedirs(os.path.join(WORLD, "backpacks", "backpacks"))
+# The body gives no new bot a name that has a save, unless it was a bot's before.
+os.makedirs(os.path.join(WORLD, "aiplayer"))
+with open(os.path.join(WORLD, "aiplayer", "bots.json"), "w", encoding="utf-8") as fh:
+    fh.write('{"bots": [], "retired": ["%s"]}' % CARRIER.lower())
+owner = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + CARRIER).encode()).digest(), version=3)
+nbt.write_file(os.path.join(saved, f"{owner}.dat"), {
+    "Dimension": Int(0), "Pos": List([Double(145.5), Double(Y), Double(62.5)], 6),
+    "Motion": List([Double(0)] * 3, 6), "Rotation": List([Float(0)] * 2, 5), "Health": Short(20), "HealF": Float(20),
+    "foodLevel": Int(20), "playerGameType": Int(0),
+    "Inventory": slots(stack("gregtech:gt.Item_Toolbox", tag={"gt5u.toolbox:Contents": {
+        "Size": Int(16), "Items": slots(stack("minecraft:shears"), bag)}}), stack("minecraft:coal", count=3)),
+    "ExtendedInventoryGC": slots(stack("GalacticraftCore:item.oxygenMask"), stack("GalacticraftCore:item.oxygenGear"),
+                                 stack("GalacticraftCore:item.oxygenTankHeavyFull", 735),
+                                 stack("GalacticraftCore:item.oxygenTankHeavyFull", 0)),
+    "TConstruct": {"Inventory": slots(), "Knapsack": slots(stack("minecraft:bread", count=6)),
+                   "beginnerManual": Byte(1)},
+    "wearable": stack("adventurebackpack:adventureBackpack", tag={"wearableData": {
+        "type": Byte(0), "inventory": slots(stack("minecraft:torch", count=58))}})})
+nbt.write_file(os.path.join(saved, f"{CARRIER}.baub"), {"Baubles.Inventory": slots(stack("TConstruct:heartCanister", 1))})
+nbt.write_file(os.path.join(WORLD, "backpacks", "backpacks", f"{BAG}.dat"), {
+    "size": Int(36), "type": Byte(1), "backpackInventories": {"backpack": slots(stack("minecraft:redstone", count=41), key="slot")}})
 
 # ---- chunks ------------------------------------------------------------------------------------------------------
 written = []

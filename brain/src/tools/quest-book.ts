@@ -86,7 +86,7 @@ export async function listQuestLinesLocal(ctx: ToolContext, book: QuestBook, giv
   const waiting = done ? book.find({ state: 'unclaimed', done, ...(progress.unclaimed ? { unclaimed: progress.unclaimed } : {}) }).matches.length : 0
   const rewards = waiting > 0 ? `\n${waiting} finished quest(s) still have a reward ${progress.player} has not collected: find_quests with state "unclaimed" lists them.` : ''
   if (done) data.unclaimed = waiting
-  return { content: `${head}\n${rows.join('\n')}${rewards}${progress.note}`, data }
+  return { content: `${head}${progress.note}\n${rows.join('\n')}${rewards}`, data }
 }
 
 export interface FindQuestsInput {
@@ -148,7 +148,7 @@ export async function findQuestsLocal(ctx: ToolContext, book: QuestBook, i: Find
   })
   const marked = rows.some((r) => r.endsWith('}'))
   const legend = marked ? `; {…}: what is done by hand in the quest book: "hand in" (Detect/Submit takes items), "tick" (a checkbox), "pick one" (a reward to choose)` : ''
-  return `${head} (id "title" [chapter]: state; "(main)" marks the main line${legend})\n${rows.join('\n')}${left}${progress.note}`
+  return `${head} (id "title" [chapter]: state; "(main)" marks the main line${legend})${progress.note}\n${rows.join('\n')}${left}`
 }
 
 /**

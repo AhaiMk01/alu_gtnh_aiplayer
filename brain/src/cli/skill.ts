@@ -104,6 +104,7 @@ export function renderSkill(bin: string, manual: string): string {
     '- Results speak to a bot: "you" is the bot (choose with `--bot <name>`), "your owner" is the human player it works for.',
     "- Results name tools that act (craft_item, withdraw_items, build_blueprint, …). Those are the bot's. For anything to be done in the game, assign the bot a job.",
     '- A place is `--at x,y,z`. `find_in_storage` takes several items, each an `id/meta`, an ore name or an exact item name. Long results come a page at a time (`--page 2`). `--data` prints JSON where a command has it. JSON and long text can come from a file: `--project @plan.json`.',
+    '- Several commands can run at the same time, up to about 8. More than the game server takes at once wait their turn for up to 15 seconds.',
     '- A command that cannot reach the game says so and exits 1; the pack and plan commands keep working then.',
     '',
   ].join('\n')

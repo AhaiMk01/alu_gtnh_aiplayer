@@ -50,6 +50,9 @@ export interface ParseOptions {
   readFile?: (file: string) => string
 }
 
+/** 各个查询给“找什么”起的参数名。写成了别的命令用的那个，也当成这条命令的。 */
+const SEARCH_FLAGS = ['query', 'name', 'contains']
+
 const flagName = (key: string): string => `--${key}`
 
 /** 这条命令的位置是分开的 x、y、z 三个参数：--at 是它们合在一起的写法。 */
@@ -212,7 +215,8 @@ export function parseArgs(schema: ObjectSchema, argv: readonly string[], opts: P
       continue
     }
     const eq = arg.indexOf('=')
-    const name = (eq > 0 ? arg.slice(2, eq) : arg.slice(2)).replaceAll('-', '_')
+    const given = (eq > 0 ? arg.slice(2, eq) : arg.slice(2)).replaceAll('-', '_')
+    const name = !(given in props) && SEARCH_FLAGS.includes(given) ? (SEARCH_FLAGS.find((key) => key in props) ?? given) : given
     const inline = eq > 0 ? arg.slice(eq + 1) : undefined
     const flag = `--${eq > 0 ? arg.slice(2, eq) : arg.slice(2)}`
     const next = (): string => {

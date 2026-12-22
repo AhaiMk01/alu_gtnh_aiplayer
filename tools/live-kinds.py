@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real body against real CropsNH seeds, on THIS checkout's isolated testserver only: are the kinds that share one id
-and meta counted apart, in a chest, a drawer and an ME network, and does world.player tell what a player carries?
+and meta counted apart, in a chest, a drawer and an ME network, does world.player tell all a player carries, and does the
+bridge let clients beyond its limit wait their turn?
 
   python tools/make-storage-world.py --replace
   bash tools/testserver start
@@ -9,6 +10,7 @@ and meta counted apart, in a chest, a drawer and an ME network, and does world.p
 import json
 import os
 import sys
+import threading
 import time
 
 from bridge import Bridge, ROOT, _local_env
@@ -83,5 +85,53 @@ at = {(p["x"], p["y"], p["z"]): p for p in found[0]["places"]}
 check("world.stock counts each seed once", 94, found[0]["total"])
 check("and says which kinds are where", [(4, None, SLIME, 31, True)], kinds((at.get(TERM, {}).get("items") or [None])[0]))
 check("coal, asked for by meta, needs no list", [False], ["items" in p for p in found[1]["places"]])
+CARRIER = "GearQA"
+try:
+    online = b.call("bot.status", {"bot": CARRIER}).get("online")
+except RuntimeError:
+    online = False
+if not online:
+    b.call("bot.spawn", {"name": CARRIER})
+    time.sleep(2)
+has = b.call("world.player", {"name": CARRIER, "inventory": True})
+
+
+def named(items):
+    return [(i["id"].split(":")[1], i["count"]) for i in items or []]
+
+
+gear = {g["from"]: g.get("items") for g in has.get("gear", [])}
+check("Galacticraft's slots, each by itself", [("item.oxygenMask", 1), ("item.oxygenGear", 1), ("item.oxygenTankHeavyFull", 1), ("item.oxygenTankHeavyFull", 1)], named(gear.get("Galacticraft")))
+check("how much is left in each tank", 2, len({i.get("durability") for i in (gear.get("Galacticraft") or [])[2:]}))
+check("Baubles", [("heartCanister", 1)], named(gear.get("Baubles")))
+check("Tinkers' knapsack", [("bread", 6)], named(gear.get("Tinkers' Construct")))
+toolbox = next((i for i in has["inventory"] if i["id"] == "gregtech:gt.Item_Toolbox"), {})
+check("inside the toolbox", [("shears", 1), ("backpack", 1)], named(toolbox.get("contents")))
+check("inside the bag in it", [("redstone", 41)], named((toolbox.get("contents") or [{}])[-1].get("contents")))
+check("inside the pack on the back", [("torch", 58)], named((has.get("worn") or [{}])[0].get("contents")))
+check("coal holds nothing", [False], ["contents" in i for i in has["inventory"] if i["id"] == "minecraft:coal"])
+check("bot.status stays short", (False, False), ("gear" in b.call("bot.status", {"bot": CARRIER}), "contents" in json.dumps(b.call("bot.status", {"bot": CARRIER}))))
+
+# More clients than the bridge takes at once (32), each staying a moment.
+answers = []
+
+
+def visit():
+    try:
+        c = Bridge(port=bridge_port, token_file=os.path.join(config, "bridge-token.txt"))
+        c.call("server.info")
+        time.sleep(0.3)
+        c.sock.close()
+        answers.append("answered")
+    except Exception as e:  # noqa: BLE001
+        answers.append(repr(e))
+
+
+crowd = [threading.Thread(target=visit) for _ in range(60)]
+for c in crowd:
+    c.start()
+for c in crowd:
+    c.join()
+check("60 clients at once are all answered", ["answered"], sorted(set(answers)))
 print("failed: " + ", ".join(failures) if failures else "all passed")
 sys.exit(1 if failures else 0)

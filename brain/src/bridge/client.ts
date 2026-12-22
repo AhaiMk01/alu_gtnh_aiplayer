@@ -20,6 +20,8 @@ export interface BridgeStatus {
   connectedAt?: number
   /** 最近一次连接失败或断开的原因（给面板看）。 */
   lastError?: string
+  /** 最近一次连接是对面接了、还没答 hello 就断开的：服务器开着，多半是连接数满了（老的身体满了就直接断）。 */
+  turnedAway?: boolean
 }
 
 export interface ReadyInfo {
@@ -77,6 +79,9 @@ export class BridgeClient {
   private hello: HelloResult | undefined
   private connectedAt: number | undefined
   private lastError: string | undefined
+  private turnedAway = false
+  /** 这一次连接的 hello 有了答复但没成（口令不对、超时）：原因已经记下了，不算被直接断开。 */
+  private helloFailed = false
   private addressText = ''
 
   private readonly eventListeners = new Set<(event: BridgeEvent) => void>()
@@ -129,6 +134,7 @@ export class BridgeClient {
     if (this.state === 'connected' && this.hello) s.hello = this.hello
     if (this.state === 'connected' && this.connectedAt !== undefined) s.connectedAt = this.connectedAt
     if (this.lastError !== undefined && this.state !== 'connected') s.lastError = this.lastError
+    if (this.turnedAway && this.state !== 'connected') s.turnedAway = true
     return s
   }
 
@@ -198,6 +204,8 @@ export class BridgeClient {
       return
     }
 
+    this.turnedAway = false
+    this.helloFailed = false
     this.setState('connecting')
     this.chunks = []
     this.chunkBytes = 0
@@ -211,8 +219,10 @@ export class BridgeClient {
       socket.destroy(new Error(`connect timed out after ${this.connectTimeoutMs} ms`))
     }, this.connectTimeoutMs)
 
+    let answering = false
     socket.once('connect', () => {
       clearTimeout(connectTimer)
+      answering = true
       this.handshake(socket, token)
     })
     socket.on('data', (chunk: Buffer) => {
@@ -227,6 +237,7 @@ export class BridgeClient {
       this.socket = undefined
       const wasReady = this.ready
       this.ready = false
+      this.turnedAway = answering && !wasReady && !this.helloFailed
       this.failPending(new BridgeError('disconnected', 'connection to the game server was lost'))
       if (wasReady) {
         this.lastError = this.lastError ?? 'connection closed'
@@ -306,6 +317,7 @@ export class BridgeClient {
     const code = e instanceof BridgeError ? e.code : 'internal'
     // 连接断开导致的失败由 close 处理，这里不覆盖它记下的原因
     if (code === 'disconnected') return
+    this.helloFailed = true
     this.lastError = code === 'unauthorized' ? `口令被拒绝（unauthorized）：${e.message}` : `握手失败：${e.message}`
     this.log(this.lastError)
     // 口令不对时快速重试没有意义，直接用最长的间隔

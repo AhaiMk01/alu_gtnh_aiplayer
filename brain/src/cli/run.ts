@@ -65,6 +65,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     address: () => ({ host: settings.host, port: settings.port }),
     token: () => readBridgeToken({ token: settings.token, tokenFile: settings.tokenFile }, BRAIN_ROOT),
     clientName: `cli/${VERSION}`,
+    // 服务器连接满了时重试得勤一点：别的命令一秒左右就走，空出来的位置等不了多久
+    reconnectMinMs: 200,
+    reconnectMaxMs: 1000,
     log: (message) => debug(`[bridge] ${message}`),
   })
   // 产线计算器：只有 production_plan 用，用到才建

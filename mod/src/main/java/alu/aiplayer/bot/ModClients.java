@@ -228,13 +228,15 @@ public final class ModClients {
 
     /**
      * [{slot, id, meta, count, name, tanks?, data?, dataCut?}] for what is worn outside the armor slots: the tanks are
-     * the ones the player sees filling and emptying, data is the worn thing's own saved data, as it is.
+     * the ones the player sees filling and emptying, data is the worn thing's own saved data, as it is. With
+     * {@code contents} also what is inside it.
      */
-    public static JsonArray worn(EntityPlayerMP p) {
+    public static JsonArray worn(EntityPlayerMP p, boolean contents) {
         JsonArray out = new JsonArray();
         for (ModClient.Worn w : wornThings(p)) {
             JsonObject o = Names.describe(w.stack);
             o.addProperty("slot", w.slot);
+            if (contents) alu.aiplayer.world.Belongings.addContents(o, w.stack);
             JsonArray tanks = new JsonArray();
             for (FluidTank t : w.tanks) tanks.add(Machines.tank(t.getFluid(), t.getCapacity()));
             if (tanks.size() > 0) o.add("tanks", tanks);

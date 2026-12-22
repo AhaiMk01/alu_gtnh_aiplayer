@@ -78,8 +78,13 @@ public final class PlayerView {
         return o;
     }
 
-    /** What a player carries: the slot in hand, the inventory slot by slot, the armor, and what other mods have it wear. */
+    /** What a player carries: the slot in hand, the inventory slot by slot, the armor, and what is worn on the back. */
     public static void carried(JsonObject o, EntityPlayerMP p) {
+        carried(o, p, false);
+    }
+
+    /** The same; {@code whole} adds the gear slots of other mods and what is inside the containers among it all. */
+    public static void carried(JsonObject o, EntityPlayerMP p, boolean whole) {
         o.addProperty("heldSlot", p.inventory.currentItem);
         ItemStack held = p.inventory.getCurrentItem();
         o.add("held", held == null ? JsonNull.INSTANCE : Names.describe(held));
@@ -91,7 +96,7 @@ public final class PlayerView {
                 if (i < Inventories.CARRY_SLOTS) free++;
                 continue;
             }
-            JsonObject item = Names.describe(s);
+            JsonObject item = whole ? Belongings.describe(s) : Names.describe(s);
             item.addProperty("slot", i);
             inv.add(item);
         }
@@ -101,8 +106,12 @@ public final class PlayerView {
         for (ItemStack s : p.inventory.armorInventory) armor.add(s == null ? JsonNull.INSTANCE : Names.describe(s));
         o.add("armor", armor);
         // Worn somewhere other mods keep, outside the armor slots (a pack on the back), with the tanks it shows.
-        JsonArray worn = ModClients.worn(p);
+        JsonArray worn = ModClients.worn(p, whole);
         if (worn.size() > 0) o.add("worn", worn);
+        if (whole) {
+            JsonArray gear = Belongings.gear(p);
+            if (gear.size() > 0) o.add("gear", gear);
+        }
     }
 
     /** The containers in front of the player, the ones most squarely in view and nearest first. */

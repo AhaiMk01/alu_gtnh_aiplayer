@@ -271,7 +271,7 @@ public final class BridgeApi {
                 if (!bots.isBot(who) && !AiPlayerMod.config().readPlayerInventories) {
                     throw RpcException.denied("this server does not let players' inventories be read: readPlayerInventories is false in config/aiplayer/aiplayer.json");
                 }
-                PlayerView.carried(o, who);
+                PlayerView.carried(o, who, true);
             }
             return o;
         });

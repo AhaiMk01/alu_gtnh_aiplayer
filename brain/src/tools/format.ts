@@ -470,7 +470,20 @@ export function carryingLines(status: Carrying, itemLimit = 40): string[] {
   const armor = (status.armor ?? []).filter((a): a is Item => a !== null && a !== undefined)
   if (armor.length > 0) lines.push(`Armor: ${formatItems(armor, 4)}`)
   for (const w of status.worn ?? []) lines.push(`Worn ${wornText(w)}`)
+  // 一件一件列，不合并：两个氧气罐各剩多少要分得开
+  for (const g of status.gear ?? []) {
+    lines.push(`${g.from} slots: ${g.unread ? 'could not be read' : (g.items ?? []).map((i) => formatItem(mergeItems([i])[0]!)).join(', ')}`)
+  }
+  const carried = [...inv, ...armor, ...(status.worn ?? []), ...(status.gear ?? []).flatMap((g) => g.items ?? [])]
+  for (const item of carried) lines.push(...insideLines(item, itemLimit))
   return lines
+}
+
+/** 随身的容器里装着什么，一个容器一行；里面还有容器的，跟着再一行。 */
+function insideLines(item: Item, itemLimit: number, where = ''): string[] {
+  if (!item.contents) return []
+  const label = `"${nameOf(item) ?? itemKey(item)}"${where}`
+  return [`Inside ${label}: ${formatItems(item.contents, itemLimit)}`, ...item.contents.flatMap((i) => insideLines(i, itemLimit, ` in ${label}`))]
 }
 
 export function formatStatus(status: BotStatus, opts: { itemLimit?: number } = {}): string {
