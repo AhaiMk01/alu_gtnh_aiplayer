@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { errorText, isRecord } from '../util.ts'
+import { pageRole, slotRole } from './pages.ts'
 
 export interface RecipeHandler {
   /** 配方页的编号，recipes.jsonl 用它指回来。 */
@@ -80,6 +81,10 @@ export interface Recipe {
   alsoAt?: [eut: number, ticks: number][]
   among?: number
   amongOrMore?: boolean
+  /** 画面上原料、产物以外的格子，照这一页的含义分好（见 pages.ts）：也会得到的、还要有的、没弄清的。示例不留。 */
+  gives?: RecipeSlot[]
+  needs?: RecipeSlot[]
+  shown?: RecipeSlot[]
   /** 这一条不是配方，是地里长的矿（见 deposits.ts）：in 是哪些星球有，ores 是矿石，drops 是贫瘠矿石挖下来掉的。 */
   deposit?: { kind: 'vein' | 'small'; ores: RecipeSlot[]; drops: RecipeSlot[] }
 }
@@ -88,17 +93,8 @@ export const ANY_META = 32767
 /** 编程电路：配方里 n 为 0 的这个物品，meta 就是电路号。 */
 export const CIRCUIT_ID = 'gregtech:gt.integrated_circuit'
 
-export const VENDING_HANDLER = 'com.cubefury.vendingmachine.integration.nei.NeiRecipeHandler'
-
-/** 写着地里长什么矿的两页。 */
-const DEPOSIT_PAGES: Readonly<Record<string, 'vein' | 'small'>> = {
-  'gtneioreplugin.plugin.gregtech5.PluginGT5VeinStat': 'vein',
-  'gtneioreplugin.plugin.gregtech5.PluginGT5SmallOreStat': 'small',
-}
-
-/** This native NEI handler returns its products as other stacks, unlike most handlers. */
 function products(raw: Record<string, unknown>): unknown {
-  return raw.h === VENDING_HANDLER && Array.isArray(raw.out) && raw.out.length === 0 ? raw.other : raw.out
+  return Array.isArray(raw.out) && raw.out.length === 0 && typeof raw.h === 'string' && pageRole(raw.h) === 'product' ? raw.other : raw.out
 }
 
 const READ_CHUNK = 8 << 20
@@ -181,6 +177,12 @@ export function parseHandler(raw: unknown): RecipeHandler | undefined {
 export const itemPosting = (id: string, meta: number): string => (meta === ANY_META ? `${id}/*` : `${id}/${meta}`)
 const orePosting = (ore: string): string => `ore:${ore}`
 
+/** 倒排表里，点名这个物品的、写着这个 id 的任何 meta 的、写着它的某个矿辞名的那些条。 */
+function slotRefs(map: Map<string, number[]>, id: string, meta: number, ores: readonly string[]): number[] {
+  const lists = [itemPosting(id, meta), itemPosting(id, ANY_META), ...ores.map(orePosting)].flatMap((k) => map.get(k) ?? [])
+  return [...new Set(lists)].sort((a, b) => a - b)
+}
+
 function add(map: Map<string, number[]>, key: string, ref: number): void {
   const refs = map.get(key)
   if (refs === undefined) map.set(key, [ref])
@@ -201,6 +203,8 @@ export class RecipeBook {
   private readonly handlerOf: Uint16Array
   private readonly makes: Map<string, number[]>
   private readonly used: Map<string, number[]>
+  /** 物品 → 也会给它、但没有概率的那些条（pages.ts 的 gives）。 */
+  private readonly gives: Map<string, number[]>
   /** 物品 → 有一格把它排除在外（not）的配方。 */
   private readonly ruledOut: Map<string, number[]>
   /** 流体（注册名）→ 产出它的配方、用到它的配方。 */
@@ -239,6 +243,7 @@ export class RecipeBook {
     const handlerOf: number[] = []
     const makes = new Map<string, number[]>()
     const used = new Map<string, number[]>()
+    const gives = new Map<string, number[]>()
     const ruledOut = new Map<string, number[]>()
     const fluidMakes = new Map<string, number[]>()
     const fluidUsed = new Map<string, number[]>()
@@ -278,19 +283,26 @@ export class RecipeBook {
       }
       handlerOf.push(h)
       if (r.fake === true) fake++
-      if (DEPOSIT_PAGES[r.h] !== undefined) depositRefs.push(ref)
+      const role = pageRole(r.h)
+      if (role === 'vein' || role === 'small') depositRefs.push(ref)
       const outputs = products(r)
       if (Array.isArray(outputs)) for (const o of outputs) if (isRecord(o) && typeof o.id === 'string') add(makes, itemPosting(o.id, typeof o.meta === 'number' ? o.meta : 0), ref)
-      if (Array.isArray(r.in)) {
-        for (const i of r.in) {
+      const slotsInto = (raw: unknown, into: Map<string, number[]>): void => {
+        if (!Array.isArray(raw)) return
+        for (const i of raw) {
           if (!isRecord(i)) continue
-          if (typeof i.ore === 'string') add(used, orePosting(i.ore), ref)
+          if (typeof i.ore === 'string') add(into, orePosting(i.ore), ref)
           else if (typeof i.id === 'string') {
-            add(used, itemPosting(i.id, typeof i.meta === 'number' ? i.meta : 0), ref)
+            add(into, itemPosting(i.id, typeof i.meta === 'number' ? i.meta : 0), ref)
             for (const [id, meta] of pairs(i.not)) add(ruledOut, itemPosting(id, meta), ref)
           }
-          else for (const [id, meta] of pairs(i.any)) add(used, itemPosting(id, meta), ref)
+          else for (const [id, meta] of pairs(i.any)) add(into, itemPosting(id, meta), ref)
         }
+      }
+      slotsInto(r.in, used)
+      if (typeof role !== 'string' && Array.isArray(r.other)) {
+        slotsInto(r.other.filter((_, n) => slotRole(role, n) === 'needs'), used)
+        slotsInto(r.other.filter((_, n) => slotRole(role, n) === 'gives'), gives)
       }
       fluidsOf(r.fout, fluidMakes, ref)
       fluidsOf(r.fin, fluidUsed, ref)
@@ -325,7 +337,7 @@ export class RecipeBook {
       fs.closeSync(fd)
       throw e
     }
-    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, ruledOut, fake, depositRefs, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
+    const book = new RecipeBook(fd, handlers, Uint32Array.from(offsets), Uint32Array.from(lengths), Uint16Array.from(handlerOf), makes, used, gives, ruledOut, fake, depositRefs, { makes: fluidMakes, used: fluidUsed, names: fluidNames }, { dir: path.resolve(dir), recipes: recipesIdentity, handlers: handlersIdentity })
     return { book, bad, ms: Math.round(performance.now() - started) }
   }
 
@@ -337,6 +349,7 @@ export class RecipeBook {
     handlerOf: Uint16Array,
     makes: Map<string, number[]>,
     used: Map<string, number[]>,
+    gives: Map<string, number[]>,
     ruledOut: Map<string, number[]>,
     fake: number,
     depositRefs: readonly number[],
@@ -351,6 +364,7 @@ export class RecipeBook {
     this.handlerOf = handlerOf
     this.makes = makes
     this.used = used
+    this.gives = gives
     this.ruledOut = ruledOut
     this.fluidMakes = fluids.makes
     this.fluidUsed = fluids.used
@@ -401,10 +415,12 @@ export class RecipeBook {
    * ores 是这个物品登记在哪些矿辞名下（物品表里有）。
    */
   usesOf(id: string, meta: number, ores: readonly string[] = []): number[] {
-    const lists = [this.used.get(itemPosting(id, meta)), this.used.get(itemPosting(id, ANY_META)), ...ores.map((o) => this.used.get(orePosting(o)))].filter((l) => l !== undefined)
-    if (lists.length === 0) return []
-    if (lists.length === 1) return [...lists[0]!]
-    return [...new Set(lists.flat())].sort((a, b) => a - b)
+    return slotRefs(this.used, id, meta, ores)
+  }
+
+  /** 也会给这个物品、但画面上的概率没有导出的那些条（掉落、副产物、战利品袋……）。不算做它的配方。 */
+  givesOf(id: string, meta: number, ores: readonly string[] = []): number[] {
+    return slotRefs(this.gives, id, meta, ores)
   }
 
   /** 有一格把这个物品排除在外（那一格的 not 里有它）的配方的编号。 */
@@ -469,10 +485,20 @@ export class RecipeBook {
       recipe.among = r.among
       if (r.amongOrMore === true) recipe.amongOrMore = true
     }
-    const kind = DEPOSIT_PAGES[handler.key]
-    if (kind !== undefined) {
-      const shown = list(r.other, slot)
-      recipe.deposit = kind === 'vein' ? { kind, ores: shown, drops: [] } : { kind, ores: shown.slice(0, 1), drops: shown.slice(1) }
+    const role = pageRole(handler.key)
+    if (role === 'product') return recipe
+    if (role === 'vein') recipe.deposit = { kind: role, ores: list(r.other, slot), drops: [] }
+    else if (role === 'small') {
+      const [ore, ...drops] = list(r.other, slot)
+      recipe.deposit = { kind: role, ores: ore ? [ore] : [], drops }
+    } else if (Array.isArray(r.other)) {
+      r.other.forEach((raw, n) => {
+        const s = slot(raw)
+        if (!s) return
+        const is = slotRole(role, n)
+        // 要 0 个就是不要（最便宜的法杖，六种源质都写着 0）
+        if (is !== 'example' && !(is === 'needs' && s.n === 0)) (recipe[is] ??= []).push(s)
+      })
     }
     return recipe
   }

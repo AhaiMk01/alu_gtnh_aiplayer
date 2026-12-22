@@ -48,7 +48,7 @@ export const LOOKUP_GROUPS: Record<LookupGroup, string> = {
 /** 大脑的工具里开放给外面的那些，按用途排。 */
 export const LOOKUPS: readonly Lookup[] = [
   { name: 'find_item', group: 'pack', does: 'find items and fluids by Chinese or English name, id or ore name', positional: ['query'], words: true },
-  { name: 'find_recipes', group: 'pack', does: 'how an item or fluid is made (NEI "R") and on what; where an ore is mined', positional: ['id', 'meta'] },
+  { name: 'find_recipes', group: 'pack', does: 'how an item or fluid is made (NEI "R") and on what; what drops it; ore veins', positional: ['id', 'meta'] },
   { name: 'find_uses', group: 'pack', does: 'what an item or fluid is an ingredient of (NEI "U")', positional: ['id', 'meta'] },
   { name: 'total_materials', group: 'pack', does: 'what making a thing takes down its whole tree, against what is stored', positional: ['id', 'meta'] },
   { name: 'find_structure', group: 'pack', does: 'how a multiblock machine is built, tier by tier', positional: ['name'], words: true, noBot: true },

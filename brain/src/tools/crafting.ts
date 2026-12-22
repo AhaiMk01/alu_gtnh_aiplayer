@@ -105,7 +105,7 @@ function withMethodNote(ctx: ToolContext, i: { id?: string; meta?: number; fluid
 export const findRecipes: Tool = {
   name: 'find_recipes',
   description:
-    'How an item or a fluid is made (NEI\'s "R"). With only id/meta or "fluid": every way to make it (one kind of machine, or hand crafting), what each costs, the power tier, and whether a machine or crafting table near you can do it now. With "way", "contains", "circuit" or "page": the exact recipes with everything they take and give, and how many of each ingredient you carry. Every recipe has a # number for craft_item / process_items. For ores, where to mine them. How to choose: crafting manual.',
+    'How an item or a fluid is made (NEI\'s "R"). With only id/meta or "fluid": every way to make it (a kind of machine, or by hand), what each costs, the power tier, and whether a machine or crafting table near you can do it now. With "way", "contains", "circuit" or "page": the exact recipes with everything they take and give, and how many of each ingredient you carry. Every recipe has a # number for craft_item / process_items. Also what drops it; ore veins. How to choose: crafting manual.',
   inputSchema: obj({ ...recipeQuery, machine: pos('Optional machine position for its NEI overclock prediction.'), tier: str('Instead of machine: standard electric 1A model, e.g. MV; not multiblock/custom rules.') }),
   async run(ctx, i: { id?: string; meta?: number; fluid?: string; way?: string; contains?: string; circuit?: number; page?: number; machine?: BlockPos; tier?: string }) {
     if (i.machine && i.tier) return fail('Give machine or tier, not both.')

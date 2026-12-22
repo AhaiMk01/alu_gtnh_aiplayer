@@ -8,8 +8,8 @@
 import { BridgeError } from '../bridge/protocol.ts'
 import type { AttachedBlock, BlockPos, ContainerInfo, FindMatch, InventoryItem, MachineInfo } from '../bridge/protocol.ts'
 import { ANY_META, CIRCUIT_ID } from '../packdata/index.ts'
-import { VEIN_ROLES, depositOre, depositsOf } from '../packdata/deposits.ts'
-import { VENDING_HANDLER } from '../packdata/recipes.ts'
+import { VEIN_ROLES, depositOre, depositsOf, slotItems } from '../packdata/deposits.ts'
+import { MOB_PAGE, VENDING_HANDLER, VILLAGER_PAGE } from '../packdata/pages.ts'
 import type { CarvingBook, FluidInfo, FluidTable, GuideBook, PackData, Recipe, RecipeBook, RecipeHandler, RecipeSlot } from '../packdata/index.ts'
 import type { ItemTable, PackItemInfo } from '../packdata/items.ts'
 import { slotTakes, standInNames, standIns } from '../packdata/takes.ts'
@@ -148,7 +148,7 @@ export function mergedSlots(slots: readonly RecipeSlot[]): RecipeSlot[] {
 
 /** 两条配方是不是一模一样（导出的配方册里同一条常常重复好几遍）。 */
 export function signature(r: Recipe): string {
-  return JSON.stringify([r.handler.key, r.in.map((s) => [slotKey(s), s.n, s.g ?? -1]), r.out.map((o) => [o.id, o.meta, o.n, o.chance ?? 1]), r.fin.map((f) => [f.f, f.mb]), r.fout.map((f) => [f.f, f.mb]), r.eut ?? 0, r.ticks ?? 0, r.special ?? 0])
+  return JSON.stringify([r.handler.key, r.in.map((s) => [slotKey(s), s.n, s.g ?? -1]), r.out.map((o) => [o.id, o.meta, o.n, o.chance ?? 1]), r.fin.map((f) => [f.f, f.mb]), r.fout.map((f) => [f.f, f.mb]), r.eut ?? 0, r.ticks ?? 0, r.special ?? 0, [r.gives, r.needs, r.shown].map((slots) => slots?.map((s) => [slotKey(s), s.n]) ?? 0)])
 }
 
 // ── 身上有多少 ──
@@ -642,13 +642,37 @@ function exactName(o: { id: string; meta: number; name?: string }, nm: Namer): s
   return `${nm.label(o.id, o.meta, o.name).replace(/\]$/, '')}${ore !== undefined ? `, ${ore}` : ''}]`
 }
 
-function outputText(recipe: Recipe, nm: Namer): string {
+/** 一条配方里画着的全部物品格：原料、产物，和照页的含义分出来的那几样。 */
+function allSlots(r: Recipe): RecipeSlot[] {
+  return [...r.in, ...r.out.map((o): RecipeSlot => ({ kind: 'item', id: o.id, meta: o.meta, n: o.n, ...(o.name !== undefined ? { name: o.name } : {}) })), ...(r.gives ?? []), ...(r.needs ?? []), ...(r.shown ?? []), ...(r.deposit?.ores ?? [])]
+}
+
+/** 一行里最多写出这么多样“也会得到的”“还画着的”，其余只写个数（一个战利品袋上百样）。 */
+const SIDE_SHOWN = 6
+
+/** 几样东西写成一串，问的那一样放最前面。同名的画了几格也只写一次、个数不加：那是概率不同的几格，加起来不是一次给的个数。 */
+function sideText(slots: readonly RecipeSlot[], nm: Namer, target?: { id: string; meta: number }): string {
+  const asked = (s: RecipeSlot): number => (target && slotItems(s).some(([id, meta]) => id === target.id && meta === target.meta) ? 0 : 1)
+  const all = new Map<string, string>()
+  for (const s of [...slots].sort((a, b) => asked(a) - asked(b))) {
+    const name = slotName(s, nm, false)
+    if (!all.has(name)) all.set(name, `${quantity(s.n)}× ${name}`)
+  }
+  return `${[...all.values()].slice(0, SIDE_SHOWN).join(', ')}${all.size > SIDE_SHOWN ? ` and ${all.size - SIDE_SHOWN} more` : ''}`
+}
+
+/** 奥术合成那几页的源质是拿同一个物品画的，只有名字不同。 */
+const needText = (s: RecipeSlot, nm: Namer): string => (s.kind === 'item' && s.id === 'aspectrecipeindex:aspect' ? `${quantity(s.n)} ${slotName(s, nm, false)} vis` : `${quantity(s.n)}× ${slotName(s, nm, true)} (the page does not say whether it is used up)`)
+
+function outputText(recipe: Recipe, nm: Namer, target?: { id: string; meta: number }): string {
   const called = (x: { id: string; meta: number; name?: string }): string => x.name ?? nm.name(x.id, x.meta)
   const all = [...recipe.in.flatMap((s) => (s.kind === 'item' ? [s] : [])), ...recipe.out]
   const shared = (o: { id: string; meta: number; name?: string }): boolean => all.some((x) => (x.id !== o.id || x.meta !== o.meta) && called(x) === called(o))
   const items = recipe.out.map((o) => `${quantity(o.n)}× ${shared(o) ? exactName(o, nm) : called(o)}${o.chance !== undefined ? ` (${quantity(o.chance * 100)}% chance)` : ''}`)
   const fluids = recipe.fout.map((f) => `${quantity(f.mb)} mB ${f.name}`)
-  return [...items, ...fluids].join(', ') || (FUEL_PAGES.has(recipe.handler.key) ? 'power' : 'nothing listed')
+  const made = [...items, ...fluids].join(', ')
+  if (recipe.gives) return `${made ? `${made}; may also give ` : 'may give '}${sideText(recipe.gives, nm, target)}`
+  return made || (FUEL_PAGES.has(recipe.handler.key) ? 'power' : 'nothing listed')
 }
 
 /** 这条配方出几个要查的那个物品（有概率的按期望算）。 */
@@ -677,13 +701,18 @@ function depositLine(recipe: Recipe, nm: Namer): string {
   return `#${recipe.ref}: ${recipe.deposit!.kind === 'vein' ? 'ore vein' : 'small ore'} of ${ores || 'nothing listed'} — in ${where || 'no dimension listed'}`
 }
 
-const DEPOSIT_FACT = 'These are places the world generates the ore, not recipes. The book lists no height, size or chance for them.'
+/** 生物掉落的页拿刷怪蛋说是哪种生物；没有刷怪蛋的，导出的数据里认不出来。 */
+const spawnEgg = (recipe: Recipe): [id: string, meta: number] | undefined => recipe.in.flatMap(slotItems).find(([id]) => id === 'minecraft:spawn_egg')
 
-/** 地里哪里有这种矿：文字和数据。不是矿时是 undefined。 */
-function depositPart(recipes: RecipeBook, asked: { id: string; meta: number; info?: PackItemInfo }, nm: Namer): { found: Recipe[]; lines: string[]; data: Record<string, unknown>[] } | undefined {
-  const found = depositsOf(recipes, nm.items, { id: asked.id, meta: asked.meta, ...(asked.info?.ores ? { ores: asked.info.ores } : {}) })
-  if (found.length === 0) return undefined
-  return { found, lines: ['Mined from the ground (every stone\'s version of the ore counts):', ...found.map((r) => `- ${depositLine(r, nm)}`), DEPOSIT_FACT], data: found.map((r) => recipeData(r, nm)) }
+/** 原料格不是原料的那几页，箭头左边写什么；别的页是 undefined。 */
+function sourceText(recipe: Recipe, nm: Namer): string | undefined {
+  if (recipe.handler.key === MOB_PAGE) {
+    const egg = spawnEgg(recipe)
+    return egg ? `kill the mob of ${nm.label(egg[0], egg[1])}` : 'kill a mob the book does not name'
+  }
+  // 一页是一个村民的全部交易，价钱和货物对不上号
+  if (recipe.handler.key === VILLAGER_PAGE) return `trade with one villager, whose prices are ${sideText(recipe.in, nm)} (the book does not say which price buys which good)`
+  return recipe.gives && recipe.in.length === 0 && recipe.fin.length === 0 ? 'no ingredient shown' : undefined
 }
 
 export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): string {
@@ -708,7 +737,9 @@ export function recipeLine(recipe: Recipe, nm: Namer, opts: LineOptions = {}): s
     else if (isTool(s)) needs.push(`tool ${slotName(s, nm, true)}${have(s)} (may wear out or be consumed)`)
     else if (s.n === 0) needs.push(`${slotName(s, nm, true)}${have(s)} (stays in the machine, not used up)`)
   }
-  let line = `#${recipe.ref}: ${parts.join(' + ') || 'nothing consumed'}${needs.length > 0 ? `; needs ${needs.join(', ')}` : ''} → ${outputText(recipe, nm)}`
+  needs.push(...mergedSlots(recipe.needs ?? []).map((s) => needText(s, nm)))
+  let line = `#${recipe.ref}: ${sourceText(recipe, nm) ?? (parts.join(' + ') || 'nothing consumed')}${needs.length > 0 ? `; needs ${needs.join(', ')}` : ''} → ${outputText(recipe, nm, opts.target)}`
+  if (recipe.shown) line += ` [the page also shows ${sideText(recipe.shown, nm)}]`
   if (opts.target) {
     const made = yieldOf(recipe, opts.target)
     if (made > 0 && made !== 1) {
@@ -883,7 +914,9 @@ export function findItemLocal(items: ItemTable, recipes: RecipeBook | undefined,
       const made = recipes.makesOf(h.id, h.meta).length
       const used = recipes.usesOf(h.id, h.meta, h.ores).length
       const ground = depositsOf(recipes, items, h).length
+      const given = recipes.givesOf(h.id, h.meta, h.ores).length
       if (ground > 0) facts.push(`in the ground: ${ground} vein or small-ore entries (find_recipes lists where)`)
+      if (given > 0) facts.push(`a drop, by-product or trade in ${given} (find_recipes lists them)`)
       facts.push(made > 0 ? `${made} recipe(s) make it` : 'no recipe makes it', used > 0 ? `used in ${used}` : 'used in none')
     }
     if (h.ores && h.ores.length > 0) facts.push(`ore names: ${h.ores.slice(0, 4).join(', ')}${h.ores.length > 4 ? ` +${h.ores.length - 4}` : ''}`)
@@ -1080,35 +1113,81 @@ async function overclockNote(ctx: ToolContext, r: Recipe, input: RecipeQuery): P
   }
 }
 
-/** 用 way 点名要矿脉信息、贫瘠矿石信息那两页时，只给那两页的。 */
-function depositsByWay(ctx: ToolContext, input: RecipeQuery): ToolResult | undefined {
-  if (input.way === undefined || input.way.trim().length === 0) return undefined
+/** 做它的配方以外，书里还画着它的一页：地里的矿（deposits.ts），或者也会给它、但不算配方的页（掉落、副产物、战利品袋……）。 */
+interface SourcePage {
+  handler: RecipeHandler
+  entries: Recipe[]
+}
+
+function sourcePages(recipes: RecipeBook, asked: { id: string; meta: number; info?: PackItemInfo }, nm: Namer): SourcePage[] {
+  const ores = asked.info?.ores
+  const refs = recipes.givesOf(asked.id, asked.meta, ores)
+  const all = [...depositsOf(recipes, nm.items, { id: asked.id, meta: asked.meta, ...(ores ? { ores } : {}) }), ...refs.flatMap((ref) => recipes.get(ref) ?? [])]
+  const pages = new Map<RecipeHandler, Map<string, Recipe>>()
+  for (const r of all) {
+    const page = pages.get(r.handler) ?? new Map<string, Recipe>()
+    pages.set(r.handler, page)
+    if (!page.has(signature(r))) page.set(signature(r), r)
+  }
+  // 说得出是哪种生物的排前面
+  const unnamed = (r: Recipe): number => (r.handler.key === MOB_PAGE && !spawnEgg(r) ? 1 : 0)
+  return [...pages].map(([handler, entries]) => ({ handler, entries: [...entries.values()].sort((a, b) => unnamed(a) - unnamed(b)) }))
+}
+
+/** 不筛的时候，每一页最多先给这么多条（地里的矿一样矿也就几条，全给）。 */
+const SOURCE_ENTRIES_SHOWN = 2
+const DEPOSIT_FACT = 'A vein or small ore is a place the world generates the ore, not a recipe. The book lists no height, size or chance for it, and every stone\'s version of the ore counts.'
+const GIVES_FACT = 'What a page "may give" is not counted as a recipe: the page shows it, but its chance is not in the book.'
+
+/** 从哪里来的另外那些页，写成一段。way 点名某一页时只给那一页的，按 page 翻页；一条都没有时是 undefined。 */
+function sourcesPart(ctx: ToolContext, input: RecipeQuery): { lines: string[]; data: Record<string, unknown> } | undefined {
+  // 电路、机器、电压问的是配方怎么跑，和这些页无关
+  if (input.circuit !== undefined || input.machine || input.tier) return undefined
+  const way = input.way?.trim().toLowerCase()
+  const contains = input.contains?.trim().toLowerCase()
+  if (input.page !== undefined && !way && !contains) return undefined
   const { items, recipes, packdata } = requireBook(ctx)
   const nm = namer(items)
   const asked = resolveAsked(packdata, recipes, input, nm)
   if ('content' in asked || asked.kind !== 'item') return undefined
-  const found = depositPart(recipes, asked, nm)?.found ?? []
-  // 只认页名和完整的页编号：编号里带着 gregtech5、ore，按“含不含”认会截走问别的方式的
-  const way = input.way.trim().toLowerCase()
-  const shown = found.filter((r) => r.handler.key.toLowerCase() === way || r.handler.name.toLowerCase().includes(way))
-  if (shown.length === 0) return undefined
-  return { content: [`${asked.label} in the ground:`, ...shown.map((r) => `- ${depositLine(r, nm)}`), DEPOSIT_FACT].join('\n'), data: { deposits: shown.map((r) => recipeData(r, nm)) }, keepWhole: true }
+  const all = sourcePages(recipes, asked, nm)
+  // 只认页名和完整的页编号：编号里带着 gregtech5、forestry，按“含不含”认会混进没问的页
+  const pages = all
+    .filter((p) => !way || p.handler.key.toLowerCase() === way || p.handler.name.toLowerCase().includes(way))
+    .map((p) => (contains ? { ...p, entries: p.entries.filter((r) => allSlots(r).some((s) => slotMatches(s, contains, nm))) } : p))
+    .filter((p) => p.entries.length > 0)
+  if (pages.length === 0) return undefined
+  const line = (r: Recipe): string => `- ${r.deposit ? '' : `[${r.handler.name}] `}${recipeLine(r, nm, { target: { id: asked.id, meta: asked.meta } })}`
+  const lines = [`Besides recipes, the book shows ${asked.label} on ${pages.length === 1 ? 'this page' : 'these pages'}:`]
+  const shown: Recipe[] = []
+  if (way || contains) {
+    const list = pages.flatMap((p) => p.entries)
+    const paged = pageOf(list, input.page, RECIPES_PER_PAGE)
+    if (!paged) return undefined
+    shown.push(...paged.shown)
+    lines.push(...paged.shown.map(line))
+    if (paged.pages > 1) lines.push(`(entries ${paged.first}–${paged.first + paged.shown.length - 1} of ${list.length}, page ${paged.page} of ${paged.pages})`)
+  } else {
+    for (const p of pages) {
+      const some = p.entries[0]!.deposit ? p.entries : p.entries.slice(0, SOURCE_ENTRIES_SHOWN)
+      shown.push(...some)
+      lines.push(...some.map(line))
+      if (p.entries.length > some.length) lines.push(`  … ${p.entries.length - some.length} more on that page: way "${wayLabel(p.handler, pages)}"`)
+    }
+  }
+  if (shown.some((r) => r.deposit)) lines.push(DEPOSIT_FACT)
+  if (shown.some((r) => r.gives)) lines.push(GIVES_FACT)
+  return { lines, data: { sources: { pages: pages.map((p) => ({ way: wayLabel(p.handler, pages), name: p.handler.name, entries: p.entries.length })), entries: shown.map((r) => recipeData(r, nm)) } } }
 }
 
 export async function findRecipesLocal(ctx: ToolContext, input: RecipeQuery): Promise<ToolResult | string> {
-  const inGround = depositsByWay(ctx, input)
-  if (inGround) return inGround
   const result = await findRecipesAndTrades(ctx, input)
-  if (typeof result !== 'string' && result.isError) return result
-  // 筛过的问的是配方，不带矿脉
-  if (input.way !== undefined || input.contains !== undefined || input.circuit !== undefined || input.page !== undefined || input.machine || input.tier) return result
-  const { items, recipes, packdata } = requireBook(ctx)
-  const nm = namer(items)
-  const asked = resolveAsked(packdata, recipes, input, nm)
-  const ground = 'content' in asked || asked.kind !== 'item' ? undefined : depositPart(recipes, asked, nm)
-  if (!ground) return result
+  const sources = sourcesPart(ctx, input)
+  if (!sources) return result
   const base = typeof result === 'string' ? { content: result } : result
-  return { ...base, content: [base.content, ...ground.lines].join('\n'), data: { ...(base.data as Record<string, unknown> | undefined), deposits: ground.data }, keepWhole: true }
+  // 没有配方是这种做法、这一页，但另外的页里有：不算没查到
+  if (base.isError) return { content: sources.lines.join('\n'), data: sources.data, keepWhole: true }
+  return { ...base, content: [base.content, ...sources.lines].join('\n'), data: { ...(base.data as Record<string, unknown> | undefined), ...sources.data }, keepWhole: true }
 }
 
 async function findRecipesAndTrades(ctx: ToolContext, input: RecipeQuery): Promise<ToolResult | string> {
@@ -1215,7 +1294,7 @@ async function findRecipesInBook(ctx: ToolContext, input: RecipeQuery): Promise<
     }
     let list = chosen.flatMap((w) => w.recipes)
     const inWays = list.length
-    if (contains) list = list.filter((r) => r.in.some((s) => slotMatches(s, contains, nm)) || r.fin.some((f) => f.name.toLowerCase().includes(contains) || f.f.toLowerCase().includes(contains)))
+    if (contains) list = list.filter((r) => [...r.in, ...(r.needs ?? [])].some((s) => slotMatches(s, contains, nm)) || r.fin.some((f) => f.name.toLowerCase().includes(contains) || f.f.toLowerCase().includes(contains)))
     if (input.circuit !== undefined) list = list.filter((r) => circuitNumber(r) === input.circuit)
     const scope = `${chosen.length === ways.length ? '' : ` by ${chosen.map((w) => `"${wayLabel(w.handler, ways)}"`).join(', ')}`}${contains ? ` with an ingredient containing "${input.contains!.trim()}"` : ''}${input.circuit !== undefined ? ` with programmed circuit ${input.circuit}` : ''}`
     if (list.length === 0) return `No recipe for ${label}${scope} (${inWays} recipe(s) before the "contains"${input.circuit !== undefined ? ' and "circuit"' : ''} filter; ${total} in all). Try another word: part of an ingredient's Chinese or English name, id or ore name.`
@@ -1313,6 +1392,10 @@ export function recipeData(r: Recipe, nm: Namer): Record<string, unknown> {
     way: r.handler.name,
     ...(r.handler.key === VENDING_HANDLER ? { inputSemantics: 'NEI requirements, including retained items; see tradeRules inputs/nonConsumedItems for consumption' } : {}),
     ...(r.deposit ? { deposit: { kind: r.deposit.kind, ores: depositOres(r, nm) } } : {}),
+    // 画面上另外的格子（见 packdata/pages.ts）：gives 也会得到、概率没有导出；needs 还要有的；shown 没弄清是什么
+    ...(r.gives ? { gives: r.gives.map(slot) } : {}),
+    ...(r.needs ? { needs: mergedSlots(r.needs).map(slot) } : {}),
+    ...(r.shown ? { shown: mergedSlots(r.shown).map(slot) } : {}),
     in: mergedSlots(r.in).map(slot),
     out: r.out.map((o) => ({ id: o.id, meta: o.meta, name: o.name ?? nm.name(o.id, o.meta), count: o.n, ...(o.chance !== undefined ? { chance: o.chance } : {}) })),
     ...(r.fin.length > 0 ? { fluidsIn: r.fin.map(fluid) } : {}),
@@ -1357,7 +1440,7 @@ export async function findUsesLocal(ctx: ToolContext, input: RecipeQuery): Promi
     const list = chosen.flatMap((w) => w.refs).filter((ref) => {
       if (!contains && input.circuit === undefined) return true
       const r = recipes.get(ref)
-      return r && (input.circuit === undefined || circuitNumber(r) === input.circuit) && (!contains || r.in.some((s) => slotMatches(s, contains, nm)) || r.out.some((o) => slotMatches({ kind: 'item', ...o }, contains, nm)))
+      return r && (input.circuit === undefined || circuitNumber(r) === input.circuit) && (!contains || allSlots(r).some((s) => slotMatches(s, contains, nm)))
     })
     const paged = pageOf(list, input.page, RECIPES_PER_PAGE)
     total = list.length
@@ -1410,7 +1493,10 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
     // 其中有一格把它排除在外的（not）不算，除非这条配方别的格收它
     const out = recipes.rulesOut(asked.id, asked.meta)
     if (out.length > 0) {
-      const taken = (ref: number): boolean => recipes.get(ref)?.in.some((s) => slotTakes(items, s, asked)) ?? true
+      const taken = (ref: number): boolean => {
+        const r = recipes.get(ref)
+        return !r || [...r.in, ...(r.needs ?? [])].some((s) => slotTakes(items, s, asked))
+      }
       const dropped = new Set(out.filter((ref) => !taken(ref)))
       if (dropped.size > 0) refs = refs.filter((ref) => !dropped.has(ref))
     }
@@ -1455,9 +1541,7 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
         if (!r) return false
         const hit =
           (!contains ||
-            r.out.some((o) => slotMatches({ kind: 'item', id: o.id, meta: o.meta, n: o.n, ...(o.name ? { name: o.name } : {}) }, contains, nm)) ||
-            r.in.some((s) => slotMatches(s, contains, nm)) ||
-            (r.deposit?.ores.some((s) => slotMatches(s, contains, nm)) ?? false) ||
+            allSlots(r).some((s) => slotMatches(s, contains, nm)) ||
             [...r.fin, ...r.fout].some((f) => f.name.toLowerCase().includes(contains) || f.f.toLowerCase().includes(contains))) &&
           (input.circuit === undefined || circuitNumber(r) === input.circuit)
         if (hit) loaded!.set(ref, r)
@@ -1498,7 +1582,7 @@ async function findIngredientUses(ctx: ToolContext, input: RecipeQuery): Promise
       const first = r?.out[0]
       // 只出流体的配方（蒸馏）：拿它出的第一种流体当例子
       // 和问的那样同名的（岩盐宝石磨成岩盐粉）带上 id 和矿辞名，不然像是自己做自己
-      const name = first ? (label.startsWith(`${first.name ?? nm.name(first.id, first.meta)} [`) && !(first.id === target.id && first.meta === target.meta) ? exactName(first, nm) : (first.name ?? nm.name(first.id, first.meta))) : r?.fout[0]?.name
+      const name = first ? (label.startsWith(`${first.name ?? nm.name(first.id, first.meta)} [`) && !(first.id === target.id && first.meta === target.meta) ? exactName(first, nm) : (first.name ?? nm.name(first.id, first.meta))) : (r?.fout[0]?.name ?? (r?.gives?.[0] ? slotName(r.gives[0], nm, false) : undefined))
       if (name && !examples.includes(name)) examples.push(name)
       if (examples.length >= 3) break
     }
