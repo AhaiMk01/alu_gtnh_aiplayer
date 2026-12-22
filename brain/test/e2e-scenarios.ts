@@ -2436,10 +2436,12 @@ it('端到端：压缩机的物品自动输出开着，做出的钢块全进了�
   await waitFor('the first turn ended', () => llm.requests.length === 2, 15_000).catch((e) => assert.fail(`${e.message}${diag()}`))
 
   // 2. 做完：任务是“完成”，结果里做了 6 个、一个没取回、在下面的输入总线里。它照结果里的位置去取，取完说一句
+  const told = { text: '做好了 6 个钢块，压缩机把它们推进了下面的输入总线，我取回来了。' }
   llm.enqueue(
     { toolCalls: [{ name: 'withdraw_items', input: { container: { x: BUS.x, y: BUS.y, z: BUS.z }, items: [{ id: BLOCK.id, meta: BLOCK.meta, count: 6 }] } }] },
-    { text: '' },
-    { text: '做好了 6 个钢块，压缩机把它们推进了下面的输入总线，我取回来了。' },
+    // 机器忙的时候，取东西可能在这一步之前就完成了，结果跟着这一步一起到：那就这时说
+    () => (seen(llm.requests.length - 1).includes('任务 t2（withdraw）完成了') ? told : { text: '' }),
+    told,
   )
   bridge.completeTask('Alu')
   await waitFor('told the owner', () => bridge.commandLog.some((c) => c.command.includes('我取回来了')), 15_000).catch((e) => assert.fail(`${e.message}\n${all()}${diag()}`))
