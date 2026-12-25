@@ -239,6 +239,7 @@ export const anthropicMessages: Adapter = {
   options: [
     {
       key: 'authStyle',
+      label: 'key 放在哪个请求头',
       description: 'API key 放在哪个请求头。第三方网关常用 bearer',
       type: 'enum',
       values: ['x-api-key', 'bearer'],
@@ -247,12 +248,14 @@ export const anthropicMessages: Adapter = {
     },
     {
       key: 'promptCaching',
+      label: '缓存提示词',
       description: '给系统提示词和工具定义加缓存标记（省钱）',
       type: 'boolean',
       default: true,
     },
     {
       key: 'cacheConversation',
+      label: '缓存对话历史',
       description: '同时缓存对话历史：一轮里多步工具调用时更省。需要上一项开着',
       type: 'boolean',
       default: false,

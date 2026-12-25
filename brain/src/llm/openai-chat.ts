@@ -276,6 +276,7 @@ export const openaiChat: Adapter = {
   options: [
     {
       key: 'maxTokensField',
+      label: '输出上限的字段名',
       description: '输出上限用哪个字段名。较新的 OpenAI 模型要 max_completion_tokens',
       type: 'enum',
       values: ['max_tokens', 'max_completion_tokens'],
@@ -283,6 +284,7 @@ export const openaiChat: Adapter = {
     },
     {
       key: 'systemRole',
+      label: '系统提示词的角色',
       description: '系统提示词用哪个角色发送',
       type: 'enum',
       values: ['system', 'developer'],
@@ -290,6 +292,7 @@ export const openaiChat: Adapter = {
     },
     {
       key: 'replayReasoning',
+      label: '带回思考内容',
       description: '把响应里的 reasoning_content 在后续请求里带回去（个别服务要求）',
       type: 'boolean',
       default: false,

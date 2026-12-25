@@ -773,6 +773,39 @@ p.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .provider-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .provider-head .name { font-weight: 650; }
 
+/* ── 设置 → 模型：上面每条线一行，下面按服务商分组，一个模型一行 ── */
+.model-line { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 20px; padding: 10px 0; }
+.model-line + .model-line { border-top: 1px solid var(--line); }
+.model-lines { padding-block: 4px; }
+.model-line label { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
+.model-line p { margin: 2px 0 0; }
+.model-line .test-result p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--text); }
+.library-head { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 10px; }
+.library-head h2 { margin: 0; }
+.library { padding: 0; }
+.provider { padding: 10px 16px; }
+.provider + .provider { border-top: 1px solid var(--line-strong); }
+.provider-top { margin-right: -8px; display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: baseline; }
+.provider-top h3 { margin-right: 10px; }
+.provider-facts { flex: 1; display: flex; flex-wrap: wrap; gap: 0 14px; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.model-list { list-style: none; margin: 2px 0 0; padding: 0; }
+.model-head { display: flex; align-items: center; gap: 10px; margin: 0 -8px; padding-left: 8px; border-radius: 6px; }
+.model-head:hover { background: var(--raised); }
+.model-open { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 6px 0; border: 0; background: transparent; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.model-open:hover:not(:disabled) { background: transparent; }
+.model-open::before { content: ""; align-self: center; width: 6px; height: 6px; margin: 0 -2px 0 2px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.model-open[aria-expanded="true"]::before { transform: rotate(45deg); }
+.model-summary { font-size: 12.5px; color: var(--muted); }
+.model-users { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.model-failure .test-result { margin: 2px 0 8px; }
+.model-form { margin: 4px 0 10px; padding: 4px 14px 14px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); }
+.model-form .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.model-form details.fold { margin-top: 12px; }
+.model-form .form-actions { margin-top: 16px; }
+.model-vision { margin-top: 32px; }
+.model-choices { margin-top: 6px; padding: 0; }
+.model-choices option { padding: 3px 9px; }
+
 /* ── 知识、建造、设置：标题、二级标签、左列表右详情 ── */
 .page-title { font-size: 20px; font-weight: 700; margin: 0 0 10px; }
 .page > [data-tab] { max-width: 1040px; }
@@ -781,7 +814,6 @@ p.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 form.card > h2:not(:first-child) { margin-top: 18px; }
 .card > .row:last-child, form.card > .row:last-child { margin-top: 12px; }
 .card > h2 + .muted, .card > .card-head + .muted { margin-top: -4px; }
-.models-head { margin: 14px 0 2px; }
 button[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); }
 .machines { margin: 10px 0; max-height: 220px; overflow-y: auto; }
 .item.by-hand { outline: 1px dashed #6a531d; }
@@ -1008,6 +1040,14 @@ a.pick:hover { text-decoration: none; background: var(--raised); }
   .todo-actions { grid-column: 2; }
   .todo-add-row { flex-wrap: wrap; }
   .split, .split.guide { grid-template-columns: minmax(0, 1fr); }
+  .model-line { grid-template-columns: minmax(0, 1fr); }
+  .model-form { padding-inline: 10px; }
+  .model-form .fields { grid-template-columns: minmax(0, 1fr); }
+  .model-vision { margin-top: 10px; }
+  .provider-top h3 { flex: 1; min-width: 0; }
+  .provider-facts { order: 1; flex-basis: 100%; }
+  .model-head { flex-wrap: wrap; }
+  .model-open { flex-basis: 60%; }
   .guide-side { position: static; }
   .gtree-wrap { max-height: 260px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
   .method { grid-template-areas: "main" "meta" "actions"; grid-template-columns: minmax(0, 1fr); }
