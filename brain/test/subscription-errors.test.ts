@@ -32,6 +32,7 @@ test('overload and temporary transport failures enter backoff, exhausted subscri
   }
   for (const [error, kind] of [
     [claudeResultError({ subtype: 'success', result: 'Usage limit reached', api_error_status: 429 }), 'rate_limit'],
+    [claudeResultError({ subtype: 'success', terminal_reason: 'five_hour_line_reached', result: 'Stopped' }), 'rate_limit'],
     [claudeResultError({ subtype: 'success', terminal_reason: 'api_error', result: 'Invalid model', api_error_status: 400 }), 'bad_request'],
     [codexRpcError({ message: 'No more requests', codexErrorInfo: 'usageLimitExceeded' }), 'rate_limit'],
     [codexRpcError({ message: 'Invalid config', code: -32602 }), 'bad_request'],

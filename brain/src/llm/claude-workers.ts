@@ -20,6 +20,7 @@ export function claudeResultError(event: FailedResult, assistantError?: SDKAssis
     case 'blocking_limit':
     case 'rapid_refill_breaker':
     case 'prompt_too_long': return new LlmError('context_length', message)
+    case 'five_hour_line_reached': return new LlmError('rate_limit', message, { retryable: false })
   }
   if (assistantError === 'billing_error') {
     return new LlmError('rate_limit', message, { retryable: false })
